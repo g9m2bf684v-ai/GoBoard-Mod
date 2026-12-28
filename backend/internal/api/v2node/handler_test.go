@@ -1,0 +1,324 @@
+package v2node
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vmihailenco/msgpack/v5"
+
+	"goboard/internal/store/db"
+	v2 "goboard/internal/v2node"
+)
+
+type fakeBackend struct {
+	server       *db.Server
+	machine      *v2.Machine
+	users        []v2.User
+	config       *v2.NodeConfig
+	alive        map[int64]int
+	pushed       map[int64][2]int64
+	aliveData    map[int64][]string
+	enroll       *v2.EnrollResult
+	machineCfg   *v2.MachineConfig
+	nodeErrors   []v2.NodeError
+	seenToken    string
+	seenNodeID   int64
+	seenNodeType string
+	seenAuth     bool
+	failAuth     bool
+}
+
+func (f *fakeBackend) AuthenticateNode(_ context.Context, id int64, typ, token, _ string) (*v2.NodeAuth, error) {
+	f.seenAuth = true
+	f.seenNodeID, f.seenNodeType, f.seenToken = id, typ, token
+	if f.failAuth {
+		return nil, v2.ErrUnauthorized
+	}
+	return &v2.NodeAuth{Server: f.server}, nil
+}
+
+func (f *fakeBackend) AuthenticateMachine(context.Context, string) (*v2.Machine, error) {
+	if f.failAuth {
+		return nil, v2.ErrUnauthorized
+	}
+	return f.machine, nil
+}
+
+func (f *fakeBackend) Enroll(_ context.Context, code, _, _, _ string) (*v2.EnrollResult, error) {
+	if code != "good" {
+		return nil, v2.ErrUnauthorized
+	}
+	return f.enroll, nil
+}
+
+func (f *fakeBackend) Users(context.Context, *db.Server) ([]v2.User, error) { return f.users, nil }
+func (f *fakeBackend) Config(context.Context, *db.Server) (*v2.NodeConfig, error) {
+	if f.config == nil {
+		return &v2.NodeConfig{Protocol: "vless", ServerPort: 443}, nil
+	}
+	return f.config, nil
+}
+func (f *fakeBackend) Push(_ context.Context, _ *db.Server, data map[int64][2]int64) error {
+	f.pushed = data
+	return nil
+}
+func (f *fakeBackend) Alive(_ context.Context, _ *db.Server, data map[int64][]string) error {
+	f.aliveData = data
+	return nil
+}
+func (f *fakeBackend) AliveList(context.Context, *db.Server) (map[int64]int, error) {
+	if f.alive == nil {
+		return map[int64]int{}, nil
+	}
+	return f.alive, nil
+}
+func (f *fakeBackend) MachineConfig(context.Context, *v2.Machine, string, string, string) (*v2.MachineConfig, error) {
+	if f.machineCfg == nil {
+		return &v2.MachineConfig{LogLevel: "info", PullInterval: 60, Nodes: []v2.MachineNode{}}, nil
+	}
+	return f.machineCfg, nil
+}
+func (f *fakeBackend) ReportNodeErrors(_ context.Context, _ *v2.Machine, list []v2.NodeError) error {
+	f.nodeErrors = list
+	return nil
+}
+
+func testRouter(t *testing.T, b Backend) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	NewHandler(b).Register(r)
+	return r
+}
+
+func request(t *testing.T, r http.Handler, method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func newFake() *fakeBackend {
+	server := &db.Server{ID: 7, Name: "hk-1", Protocol: "vless", Enabled: true}
+	return &fakeBackend{
+		server:  server,
+		machine: &v2.Machine{ID: 3, Name: "machine-1", LogLevel: "info"},
+		users:   []v2.User{{ID: 2, UUID: "u2", SpeedLimit: 100, DeviceLimit: 3}, {ID: 1, UUID: "u1"}},
+		enroll:  &v2.EnrollResult{MachineID: 3, Token: "gvm_abc"},
+	}
+}
+
+const nodeQuery = "?node_type=v2node&node_id=7&token=node-token"
+
+func TestUniProxyUserJSONAndETag(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodGet, "/api/v1/server/UniProxy/user"+nodeQuery, "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+		t.Fatalf("content-type = %q", got)
+	}
+	var body struct {
+		Users []v2.User `json:"users"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Users) != 2 || body.Users[0].UUID != "u2" || body.Users[1].ID != 1 {
+		t.Fatalf("users = %+v", body.Users)
+	}
+	etag := w.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag")
+	}
+	w2 := request(t, r, http.MethodGet, "/api/v1/server/UniProxy/user"+nodeQuery, "", map[string]string{"If-None-Match": `W/` + etag})
+	if w2.Code != http.StatusNotModified || w2.Body.Len() != 0 {
+		t.Fatalf("304 status = %d body=%q", w2.Code, w2.Body.String())
+	}
+	if !b.seenAuth || b.seenNodeID != 7 || b.seenNodeType != "v2node" || b.seenToken != "node-token" {
+		t.Fatalf("auth args = %+v", b)
+	}
+}
+
+func TestUniProxyUserMsgpack(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodGet, "/api/v1/server/UniProxy/user"+nodeQuery, "", map[string]string{"X-Response-Format": "msgpack"})
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "application/x-msgpack") {
+		t.Fatalf("status=%d type=%q body=%q", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+	var body v2.UsersEnvelope
+	if err := msgpack.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Users) != 2 || body.Users[0].ID != 2 {
+		t.Fatalf("msgpack users = %+v", body.Users)
+	}
+	if strings.HasPrefix(w.Body.String(), "[") {
+		t.Fatal("msgpack body unexpectedly starts with JSON")
+	}
+}
+
+func TestUniProxyUnauthorizedIsBare404(t *testing.T) {
+	b := newFake()
+	b.failAuth = true
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodGet, "/api/v1/server/UniProxy/user"+nodeQuery, "", nil)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if w.Body.Len() != 0 {
+		t.Fatalf("unauthorized response must be empty, got %q", w.Body.String())
+	}
+}
+
+func TestUniProxyPushAndAlivePayloads(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, `{"1":[10,20],"2":[30,40]}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("push status=%d body=%s", w.Code, w.Body.String())
+	}
+	if b.pushed[1] != [2]int64{10, 20} || b.pushed[2] != [2]int64{30, 40} {
+		t.Fatalf("pushed = %+v", b.pushed)
+	}
+	w = request(t, r, http.MethodPost, "/api/v1/server/UniProxy/alive"+nodeQuery, `{"1":["1.2.3.4_7"]}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("alive status=%d body=%s", w.Code, w.Body.String())
+	}
+	if got := b.aliveData[1]; len(got) != 1 || got[0] != "1.2.3.4_7" {
+		t.Fatalf("alive = %#v", b.aliveData)
+	}
+	w = request(t, r, http.MethodGet, "/api/v2/server/config"+nodeQuery, "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("config status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestNodeConfigETag(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodGet, "/api/v2/server/config"+nodeQuery, "", nil)
+	if w.Code != http.StatusOK || w.Header().Get("ETag") == "" {
+		t.Fatalf("config status=%d headers=%v", w.Code, w.Header())
+	}
+	etag := w.Header().Get("ETag")
+	w2 := request(t, r, http.MethodGet, "/api/v2/server/config"+nodeQuery, "", map[string]string{"If-None-Match": etag})
+	if w2.Code != http.StatusNotModified {
+		t.Fatalf("second config status=%d", w2.Code)
+	}
+}
+
+func TestPushInvalidBodyIs400(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, `[]`, nil)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestMachineEnrollAndConfig(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodPost, "/api/v2/server/machine/enroll", `{"code":"good","hostname":"h","version":"v1"}`, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"token":"gvm_abc"`) {
+		t.Fatalf("enroll status=%d body=%s", w.Code, w.Body.String())
+	}
+	w = request(t, r, http.MethodPost, "/api/v2/server/machine/enroll", `{"code":"bad"}`, nil)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("bad enroll status=%d", w.Code)
+	}
+	w = request(t, r, http.MethodGet, "/api/v2/server/machine/config?version=v1", "", map[string]string{"Authorization": "Bearer gvm_abc"})
+	if w.Code != http.StatusOK || w.Header().Get("ETag") == "" {
+		t.Fatalf("machine config status=%d body=%s headers=%v", w.Code, w.Body.String(), w.Header())
+	}
+	etag := w.Header().Get("ETag")
+	w2 := request(t, r, http.MethodGet, "/api/v2/server/machine/config?version=v1", "", map[string]string{"Authorization": "Bearer gvm_abc", "If-None-Match": etag})
+	if w2.Code != http.StatusNotModified {
+		t.Fatalf("machine config 304 status=%d", w2.Code)
+	}
+}
+
+func TestNodeErrors(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodPost, "/api/v2/server/machine/node-errors", `{"errors":[{"node_id":7,"error":"port busy"}]}`, map[string]string{"Authorization": "Bearer gvm_abc"})
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if len(b.nodeErrors) != 1 || b.nodeErrors[0].NodeID != 7 || b.nodeErrors[0].Error != "port busy" {
+		t.Fatalf("node errors = %+v", b.nodeErrors)
+	}
+}
+
+func TestAliveList(t *testing.T) {
+	b := newFake()
+	b.alive = map[int64]int{1: 3}
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodGet, "/api/v1/server/UniProxy/alivelist"+nodeQuery, "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d", w.Code)
+	}
+	var out struct {
+		Alive map[int64]int `json:"alive"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Alive[1] != 3 {
+		t.Fatalf("alive = %v", out.Alive)
+	}
+}
+
+func TestWrongClassAndBadActionAre404(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	if w := request(t, r, http.MethodGet, "/api/v1/server/Deepbwork/user"+nodeQuery, "", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("wrong class status=%d", w.Code)
+	}
+	if w := request(t, r, http.MethodGet, "/api/v1/server/UniProxy/unknown"+nodeQuery, "", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown action status=%d", w.Code)
+	}
+}
+
+func TestBodyIsNotReadBeforeAuth(t *testing.T) {
+	b := newFake()
+	b.failAuth = true
+	r := testRouter(t, b)
+	// A body reader that fails the test if read would catch an auth bypass.
+	body := &failReader{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, body)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound || body.read {
+		t.Fatalf("status=%d bodyRead=%v", w.Code, body.read)
+	}
+}
+
+type failReader struct{ read bool }
+
+func (f *failReader) Read([]byte) (int, error) { f.read = true; return 0, errors.New("must not read") }
+func (f *failReader) Close() error             { return nil }
+
+func TestMachineConfigFailureDoesNotLeak(t *testing.T) {
+	b := newFake()
+	b.failAuth = true
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodGet, "/api/v2/server/machine/config", "", map[string]string{"Authorization": "Bearer gvm_x"})
+	if w.Code != http.StatusNotFound || w.Body.Len() != 0 {
+		t.Fatalf("status=%d body=%q", w.Code, w.Body.String())
+	}
+}

@@ -1,0 +1,23 @@
+{
+  "name": "goboard-front",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.17.0",
+  "scripts": {
+    "dev:user": "pnpm --filter @goboard/user dev",
+    "dev:admin": "pnpm --filter @goboard/admin dev",
+    "dev:staff": "pnpm --filter @goboard/staff dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test && node scripts/i18n.mjs",
+    "i18n:missing": "node scripts/i18n.mjs missing",
+    "i18n:fix": "node scripts/i18n.mjs fix",
+    "shots": "pnpm --filter @goboard/e2e shots",
+    "doc:html": "node scripts/doc.mjs",
+    "doc:serve": "node scripts/doc.mjs serve"
+  },
+  "devDependencies": {
+    "marked": "^18.4.4",
+    "vite": "catalog:"
+  }
+}

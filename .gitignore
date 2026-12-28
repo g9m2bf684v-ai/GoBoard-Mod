@@ -1,0 +1,26 @@
+# Local editor and OS files
+.idea/
+.DS_Store
+Thumbs.db
+
+# Dependencies and build output
+node_modules/
+/dist/
+/front/apps/*/dist/
+/front/packages/*/dist/
+/backend/bin/
+/web/
+*.tsbuildinfo
+*.log
+
+# Local deployment configuration and generated secrets
+.env
+.env.*
+!.env.example
+
+# Test coverage
+/coverage.out
+/coverage.html
+
+# Local tooling (Go/Node/pnpm caches used during development)
+/.tools/

@@ -1,0 +1,329 @@
+// Package v2node registers the v2node-compatible node API. It is a separate
+// surface from the soga node API so existing soga/GoBoardNode deployments keep
+// working unchanged.
+package v2node
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vmihailenco/msgpack/v5"
+
+	"goboard/internal/store/db"
+	v2 "goboard/internal/v2node"
+)
+
+const (
+	// maxNodeBody is the same order of magnitude as the source panel's node
+	// upload limit. Large user counts still fit, but a node cannot allocate
+	// unbounded memory.
+	maxNodeBody    = 64 << 20
+	maxMachineBody = 64 << 10
+)
+
+// Backend is the subset of the v2node service used by the HTTP contract. It is
+// an interface so the protocol tests can exercise every header/payload rule
+// without a database.
+type Backend interface {
+	AuthenticateNode(ctx context.Context, nodeID int64, nodeType, token, ip string) (*v2.NodeAuth, error)
+	AuthenticateMachine(ctx context.Context, token string) (*v2.Machine, error)
+	Enroll(ctx context.Context, code, hostname, version, ip string) (*v2.EnrollResult, error)
+	Users(ctx context.Context, server *db.Server) ([]v2.User, error)
+	Config(ctx context.Context, server *db.Server) (*v2.NodeConfig, error)
+	Push(ctx context.Context, server *db.Server, data map[int64][2]int64) error
+	Alive(ctx context.Context, server *db.Server, data map[int64][]string) error
+	AliveList(ctx context.Context, server *db.Server) (map[int64]int, error)
+	MachineConfig(ctx context.Context, machine *v2.Machine, ip, version, hostname string) (*v2.MachineConfig, error)
+	ReportNodeErrors(ctx context.Context, machine *v2.Machine, list []v2.NodeError) error
+}
+
+// Handler implements the v2node HTTP endpoints.
+type Handler struct{ Backend Backend }
+
+func NewHandler(backend Backend) *Handler { return &Handler{Backend: backend} }
+
+// Register mounts the v2node API on the same HTTP server as the panel.
+func (h *Handler) Register(r *gin.Engine) {
+	r.Any("/api/v1/server/:class/:action", h.uniProxy)
+	r.Any("/api/v2/server/config", h.nodeConfig)
+	r.POST("/api/v2/server/machine/enroll", h.enroll)
+	r.GET("/api/v2/server/machine/config", h.machineConfig)
+	r.POST("/api/v2/server/machine/node-errors", h.nodeErrors)
+}
+
+func fail(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, v2.ErrUnauthorized):
+		c.AbortWithStatus(http.StatusNotFound)
+	case errors.Is(err, v2.ErrBadData):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid data"})
+	default:
+		slog.ErrorContext(c.Request.Context(), "v2node 接口处理失败", "route", c.FullPath(), "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
+}
+
+func limitBody(c *gin.Context, max int64) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, max)
+}
+
+func queryNode(c *gin.Context) (int64, string) {
+	id, _ := strconv.ParseInt(c.Query("node_id"), 10, 64)
+	return id, c.Query("node_type")
+}
+
+// nodeToken reads the node credential from query, X-Token or Authorization.
+func nodeToken(c *gin.Context) string {
+	if v := strings.TrimSpace(c.Query("token")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(c.GetHeader("X-Token")); v != "" {
+		return v
+	}
+	v := strings.TrimSpace(c.GetHeader("Authorization"))
+	if len(v) > 7 && strings.EqualFold(v[:7], "Bearer ") {
+		v = strings.TrimSpace(v[7:])
+	}
+	return v
+}
+
+// machineToken is the machine credential precedence used by the source
+// panel: Authorization: Bearer first, then the token query parameter.
+func machineToken(c *gin.Context) string {
+	v := strings.TrimSpace(c.GetHeader("Authorization"))
+	if len(v) > 7 && strings.EqualFold(v[:7], "Bearer ") {
+		return strings.TrimSpace(v[7:])
+	}
+	return strings.TrimSpace(c.Query("token"))
+}
+
+func (h *Handler) authenticateNode(c *gin.Context) (*v2.NodeAuth, bool) {
+	id, typ := queryNode(c)
+	auth, err := h.Backend.AuthenticateNode(c.Request.Context(), id, typ, nodeToken(c), c.ClientIP())
+	if err != nil {
+		fail(c, err)
+		return nil, false
+	}
+	return auth, true
+}
+
+func (h *Handler) uniProxy(c *gin.Context) {
+	if !strings.EqualFold(c.Param("class"), "UniProxy") {
+		fail(c, v2.ErrUnauthorized)
+		return
+	}
+	limitBody(c, maxNodeBody)
+	auth, ok := h.authenticateNode(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	server := auth.Server
+	switch strings.ToLower(c.Param("action")) {
+	case "user":
+		users, err := h.Backend.Users(ctx, server)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		writeUsers(c, users)
+	case "push":
+		body, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			fail(c, v2.ErrBadData)
+			return
+		}
+		data, err := v2.ParseTraffic(body)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		if err := h.Backend.Push(ctx, server, data); err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": true})
+	case "alive":
+		body, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			fail(c, v2.ErrBadData)
+			return
+		}
+		data, err := v2.ParseAlive(body)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		if err := h.Backend.Alive(ctx, server, data); err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": true})
+	case "alivelist":
+		list, err := h.Backend.AliveList(ctx, server)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"alive": list})
+	case "config":
+		config, err := h.Backend.Config(ctx, server)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		writeTaggedJSON(c, config, true)
+	default:
+		fail(c, v2.ErrUnauthorized)
+	}
+}
+
+func (h *Handler) nodeConfig(c *gin.Context) {
+	limitBody(c, maxMachineBody)
+	auth, ok := h.authenticateNode(c)
+	if !ok {
+		return
+	}
+	config, err := h.Backend.Config(c.Request.Context(), auth.Server)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	writeTaggedJSON(c, config, true)
+}
+
+func (h *Handler) enroll(c *gin.Context) {
+	limitBody(c, maxMachineBody)
+	var in struct {
+		Code     string `json:"code"`
+		Hostname string `json:"hostname"`
+		Version  string `json:"version"`
+	}
+	if err := json.NewDecoder(c.Request.Body).Decode(&in); err != nil {
+		fail(c, v2.ErrUnauthorized)
+		return
+	}
+	out, err := h.Backend.Enroll(c.Request.Context(), in.Code, in.Hostname, in.Version, c.ClientIP())
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *Handler) machineConfig(c *gin.Context) {
+	machine, err := h.Backend.AuthenticateMachine(c.Request.Context(), machineToken(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	cfg, err := h.Backend.MachineConfig(c.Request.Context(), machine, c.ClientIP(), c.Query("version"), c.Query("hostname"))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	writeTaggedJSON(c, cfg, false)
+}
+
+func (h *Handler) nodeErrors(c *gin.Context) {
+	limitBody(c, maxMachineBody)
+	machine, err := h.Backend.AuthenticateMachine(c.Request.Context(), machineToken(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	var in struct {
+		Errors []v2.NodeError `json:"errors"`
+	}
+	if err := json.NewDecoder(c.Request.Body).Decode(&in); err != nil {
+		fail(c, v2.ErrBadData)
+		return
+	}
+	if err := h.Backend.ReportNodeErrors(c.Request.Context(), machine, in.Errors); err != nil {
+		fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func writeUsers(c *gin.Context, users []v2.User) {
+	body := v2.UsersEnvelope{Users: users}
+	if users == nil {
+		body.Users = []v2.User{}
+	}
+	if strings.Contains(strings.ToLower(c.GetHeader("X-Response-Format")), "msgpack") {
+		encoded, err := msgpack.Marshal(body)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		tag := strongETag(encoded)
+		c.Header("ETag", tag)
+		if matchETag(c.GetHeader("If-None-Match"), tag) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		c.Data(http.StatusOK, "application/x-msgpack", encoded)
+		return
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	tag := strongETag(encoded)
+	c.Header("ETag", tag)
+	if matchETag(c.GetHeader("If-None-Match"), tag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	c.Data(http.StatusOK, "application/json", encoded)
+}
+
+func writeTaggedJSON(c *gin.Context, value any, weak bool) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	tag := strongETag(encoded)
+	c.Header("ETag", tag)
+	if matchETag(c.GetHeader("If-None-Match"), tag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	c.Data(http.StatusOK, "application/json", encoded)
+}
+
+// strongETag returns a quoted SHA-256 prefix, matching GoBoard's node ETags.
+func strongETag(body []byte) string {
+	sum := sha256.Sum256(body)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
+
+// matchETag compares an If-None-Match header with an ETag. Weak validators,
+// lists and whitespace are accepted; this is intentionally more forgiving
+// than exact equality so reverse proxies which add W/ do not defeat 304.
+func matchETag(header, tag string) bool {
+	if header == "" {
+		return false
+	}
+	for candidate := range strings.SplitSeq(header, ",") {
+		candidate = strings.TrimSpace(candidate)
+		candidate = strings.TrimPrefix(candidate, "W/")
+		candidate = strings.Trim(candidate, `"`)
+		if candidate != "" && candidate == strings.Trim(tag, `"`) {
+			return true
+		}
+	}
+	return false
+}

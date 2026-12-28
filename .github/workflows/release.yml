@@ -1,0 +1,132 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: goboard_test
+          MYSQL_USER: goboard
+          MYSQL_PASSWORD: goboard
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build frontend
+        run: |
+          corepack enable
+          cd front
+          pnpm install --frozen-lockfile
+          pnpm -r typecheck
+          pnpm -r build
+      - name: Backend tests with MySQL 8
+        env:
+          CGO_ENABLED: 1
+          GOBOARD_TEST_DSN: 'goboard:goboard@tcp(127.0.0.1:3306)/goboard_test?parseTime=true&charset=utf8mb4'
+        run: |
+          cd backend
+          go test -race -count=1 ./...
+      - name: Go vet
+        run: |
+          cd backend
+          go vet ./...
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build frontend
+        run: |
+          corepack enable
+          cd front
+          pnpm install --frozen-lockfile
+          pnpm -r build
+      - name: Build static release
+        env:
+          CGO_ENABLED: 0
+          GOOS: linux
+        run: |
+          set -euo pipefail
+          (cd backend && go mod vendor -o "$RUNNER_TEMP/vendor")
+          {
+            echo "=== Go"
+            cat "$(go env GOROOT)/LICENSE"
+            cd "$RUNNER_TEMP/vendor"
+            find . -type f ! -name '*.go' \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'PATENTS*' \) | sort | while read -r file; do
+              printf '\n=== %s\n' "${file#./}"
+              cat "$file"
+            done
+            cd "$GITHUB_WORKSPACE/front"
+            printf '\n=== tailwindcss\n'
+            cat apps/user/node_modules/tailwindcss/LICENSE
+            for app in user admin staff; do
+              printf '\n=== web/%s\n' "$app"
+              cat "apps/$app/dist/.vite/license.md"
+              rm -r "apps/$app/dist/.vite"
+            done
+          } > "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
+          cd "$GITHUB_WORKSPACE"
+          for arch in amd64 arm64; do
+            out=$PWD/dist/$arch/goboard
+            mkdir -p "$out/web"
+            (cd backend && GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.Version=$GITHUB_REF_NAME" -o "$out/goboard" ./cmd/goboard)
+            cp -r front/apps/user/dist "$out/web/user"
+            cp -r front/apps/admin/dist "$out/web/admin"
+            cp -r front/apps/staff/dist "$out/web/staff"
+            cp goboard.service LICENSE "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt" "$out/"
+            sed 's|^GOBOARD_WEB_DIR=.*|GOBOARD_WEB_DIR=/usr/local/goboard/web|' backend/.env.example > "$out/goboard.env"
+            tar --owner=0 --group=0 -czf "dist/goboard-linux-$arch.tar.gz" -C "dist/$arch" goboard
+          done
+      - name: Build installer asset and checksums
+        run: |
+          set -euo pipefail
+          sed "s|^REPO=.*|REPO=\${GOBOARD_REPO:-${GITHUB_REPOSITORY}}|" install.sh > dist/install.sh
+          chmod +x dist/install.sh
+          (cd dist && sha256sum goboard-linux-*.tar.gz install.sh > checksums.txt)
+          cat dist/checksums.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/goboard-linux-amd64.tar.gz \
+            dist/goboard-linux-arm64.tar.gz \
+            dist/install.sh \
+            dist/checksums.txt \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag

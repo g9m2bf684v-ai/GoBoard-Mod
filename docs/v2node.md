@@ -1,0 +1,142 @@
+# v2node node API
+
+GoBoard keeps its existing soga node API and adds the gvboard-compatible v2node
+API. A target `server` row carries the protocol (VMess, VLESS, Trojan,
+Hysteria 2, AnyTLS, Mieru, legacy Shadowsocks). A `v2node_node` row marks that
+the row may be served by v2node and stores its v2node-only TLS/listen settings.
+
+## Admin API
+
+All admin routes below are mounted under the normal secure admin path, for
+example `/api/v1/admin`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v2node/nodes` | List servers enabled for v2node |
+| GET | `/servers/:id/v2node` | Read node settings and the derived node token |
+| PUT | `/servers/:id/v2node` | Enable/update v2node settings |
+| DELETE | `/servers/:id/v2node` | Disable v2node for a node |
+| GET | `/machines` | List machines |
+| POST | `/machines` | Create a machine and return its one-time code |
+| PUT | `/machines/:id` | Change name, nodes, log level, remark |
+| POST | `/machines/:id/enroll` | Revoke old token and create a new code |
+| POST | `/machines/:id/revoke` | Revoke the machine token |
+| DELETE | `/machines/:id` | Delete a machine; its nodes remain v2node nodes |
+| POST | `/machines/sort` | Save machine order |
+
+`PUT /servers/:id/v2node` accepts:
+
+```json
+{
+  "listen_ip": "0.0.0.0",
+  "trusted_x_forwarded_for": ["10.0.0.0/8"],
+  "cert_mode": "http",
+  "cert_file": "",
+  "key_file": "",
+  "provider": "",
+  "dns_env": "",
+  "tls_cert": "",
+  "tls_key": "",
+  "reject_unknown_sni": false,
+  "mtu": 1400,
+  "server_port_range": "",
+  "user_hint_is_mandatory": false
+}
+```
+
+`cert_mode` accepts `http`, `dns`, `self`, `file`, `remote` and `none`. TLS
+nodes default to `http` when it is omitted. `file` needs both file paths,
+`dns` needs a provider, and `remote` needs certificate and key text. For Mieru,
+MTU defaults to 1400 and must be 1280–1500. `audit_enable` is reserved and
+currently rejected because the v2node audit rule contract is not implemented.
+
+The response includes `node_token`. This is
+`hex(HMAC-SHA256(GOBOARD node_key, decimal node_id))`, the same derivation as
+the source gvboard. The `node_id` is the GoBoard `server.id`, not the soga
+`server.node_id`.
+
+
+## Admin UI
+
+The admin **Machines** page (`/machines`) manages v2node machines and nodes:
+
+- create/update/delete a machine, assign v2node-enabled servers and change log level/remark;
+- create or re-enroll a machine and copy the one-time enrollment code;
+- revoke a machine, which invalidates its token and enrollment state;
+- move machines up/down (persisted `node_machine.sort`);
+- enable a server for v2node, edit listen/certificate/DNS/MTU/port/audit settings and copy its `node_token`;
+- disable a server's v2node settings; the API refuses while a machine still owns it;
+- reorder enabled v2node nodes (persisted `v2node_node.sort`).
+
+The admin server API remains the source for normal soga fields. The v2node page only
+writes `v2node_node` rows and machine assignments, so a server can continue serving
+soga while v2node is prepared.
+
+## Node API
+
+| Method | Path |
+|---|---|
+| any | `/api/v1/server/UniProxy/user` |
+| any | `/api/v1/server/UniProxy/push` |
+| any | `/api/v1/server/UniProxy/alive` |
+| any | `/api/v1/server/UniProxy/alivelist` |
+| any | `/api/v1/server/UniProxy/config` |
+| any | `/api/v2/server/config` |
+| POST | `/api/v2/server/machine/enroll` |
+| GET | `/api/v2/server/machine/config` |
+| POST | `/api/v2/server/machine/node-errors` |
+
+Node requests use `node_type=v2node`, `node_id=<server.id>` and a node token
+(query `token`, `X-Token`, or `Authorization: Bearer`). Machine requests use
+the `gvm_` credential in the Authorization header (node routes also accept it
+in the query). Invalid credentials always return a bare 404.
+
+`UniProxy/user` returns `{"users":[...]}` and supports
+`X-Response-Format: msgpack`. It returns UUID for every protocol and adds
+`username`/`password` for Mieru. The user ID is the GoBoard user ID because
+GoBoard has one plan/subscription per user. ETag/304 is implemented for the
+user list and both node/machine config endpoints; weak validators and value
+lists are accepted.
+
+`push` accepts the v2board map form:
+
+```json
+{"12": [1024, 2048], "13": [0, 4096]}
+```
+
+`alive` accepts the map form:
+
+```json
+{"12": ["1.2.3.4_7", "5.6.7.8_7"]}
+```
+
+`alivelist` returns the current distinct-IP count per user from GoBoard's
+online tracker. Traffic and alive reports are written through GoBoard's
+existing traffic and online services, so v2node and soga nodes share one
+accounting path. GoBoard has no Redis and its traffic queue is at-most-once;
+the v2node endpoint does not add a second accumulator.
+
+## Protocol coverage
+
+| Protocol | Status |
+|---|---|
+| VMess, VLESS, Trojan | TCP/WS/gRPC; VLESS also XHTTP |
+| Hysteria 2 | supported |
+| AnyTLS | supported |
+| Mieru | supported for v2node builds that support Mieru |
+| Shadowsocks legacy | supported |
+| Shadowsocks 2022 | **rejected** until key derivation is reconciled |
+| SOCKS5 | rejected (not a v2node protocol) |
+| TUIC, NaiveProxy | not implemented by this GoBoard version |
+| AmneziaWG | not implemented by this GoBoard version |
+
+The following are intentionally rejected when enabling v2node: h2/HTTP
+transports (the soga transport set is wider than v2node's), Shadowsocks TLS
+obfs, and VLESS encryption with more than one key. Shadowsocks 2022 uses
+`base64(SHA-256(uuid))` in GoBoard but `base64(uuid)` in the public v2node
+build; mixing them would silently break clients, so those nodes stay on soga
+until one derivation is chosen.
+
+TLS settings include the certificate mode/file fields, REALITY
+`dest`/`server_port` split, ECH key, short ids and VLESS ML-KEM settings. The
+soga transport features that v2node does not implement are not emitted.
