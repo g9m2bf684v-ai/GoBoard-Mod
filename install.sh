@@ -1,67 +1,213 @@
 #!/bin/bash
-# GoBoard one-click installer and operations menu.
-# Install:  bash <(curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh)
-# The release asset replaces REPO with the publishing repository automatically.
-set -euo pipefail
+# GoBoard-Mod one-click installer and operations menu.
+# Public:  curl -fsSL https://raw.githubusercontent.com/OWNER/REPO/main/install.sh | sudo bash -s -- --domain panel.example.com
+# Private: fetch this file with the GitHub API and pass --token / GITHUB_TOKEN.
+# The release asset replaces the REPO= line with the publishing repository.
+set -Eeuo pipefail
 
-REPO=${GOBOARD_REPO:-vaxilu/GoBoard}
+REPO=${GOBOARD_REPO:-g9m2bf684v-ai/GoBoard-Mod}
 BIN_DIR=/usr/local/goboard
 CONF=/etc/goboard/goboard.env
 UNIT=/etc/systemd/system/goboard.service
+DOMAIN_FILE=/etc/goboard/domain
 BACKUP_DEFAULT=/usr/local/goboard/backups
 ROLLBACK_DIR=/usr/local/goboard/.rollback
 ROLLBACK_KEEP=5
 SERVICE=goboard
+LOCK_FILE=${GOBOARD_LOCK_FILE:-/var/lock/goboard-installer.lock}
+HEALTH_TIMEOUT=${GOBOARD_HEALTH_TIMEOUT:-30}
+
+GITHUB_TOKEN=${GITHUB_TOKEN:-}
+GOBOARD_VERSION=${GOBOARD_VERSION:-}
+DOMAIN=${GOBOARD_DOMAIN:-}
+PORT=""
+EMAIL=""
+COMMAND=""
+COMMAND_ARG=""
+REST_ARGS=()
+INTERACTIVE=0
 tmp=""
+release_json=""
+TOKEN_CONFIG=""
+RECOVERY_HINT=""
+ROUTINES_WRAPPER=""
 
 cleanup() {
     [[ -n ${tmp:-} && -d $tmp ]] && rm -rf "$tmp"
+    [[ -n ${release_json:-} && -f $release_json ]] && rm -f "$release_json"
+    [[ -n ${TOKEN_CONFIG:-} && -f $TOKEN_CONFIG ]] && rm -f "$TOKEN_CONFIG"
+    [[ -n ${ROUTINES_WRAPPER:-} && -f $ROUTINES_WRAPPER ]] && rm -f "$ROUTINES_WRAPPER" || true
+    return 0
 }
 trap cleanup EXIT
 
 die() {
     echo "错误：$*" >&2
+    if [[ -n ${RECOVERY_HINT:-} ]]; then
+        printf '%s\n' "$RECOVERY_HINT" >&2
+    fi
     exit 1
 }
 
-confirm() {
-    local answer
-    read -rp "$1 [y/N]: " answer || return 1
-    [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
+warn() {
+    echo "警告：$*" >&2
 }
 
-# ask <variable> <prompt> <pattern>: the current value of the variable is the default
-ask() {
-    local answer
-    while true; do
-        read -rp "$2${!1:+ [${!1}]}: " answer || die "已取消"
-        answer=${answer:-${!1}}
-        [[ $answer =~ $3 ]] && break
-        echo "输入不正确，请重试。"
-    done
-    printf -v "$1" %s "$answer"
-}
-
-ask_password() {
-    while true; do
-        IFS= read -rsp "MySQL 密码：" db_password || die "已取消"
-        echo
-        # The configuration file is sourced by sh and systemd; these two characters behave differently there.
-        [[ $db_password && $db_password != *[\'\\]* ]] && break
-        echo "密码不能为空，也不能包含 ' 或 \\。"
-    done
+require_cmd() {
+    command -v "$1" >/dev/null 2>&1 || die "缺少命令 $1，请先安装"
 }
 
 require_root() {
-    [[ $EUID -eq 0 ]] || die "请使用 root 运行：sudo bash install.sh"
+    [[ $EUID -eq 0 ]] || die "请使用 root 运行：sudo bash install.sh（或 sudo goboard）"
 }
 
 require_systemd() {
     [[ -d /run/systemd/system ]] || die "仅支持使用 systemd 的 Linux 系统"
 }
 
+tty_available() {
+    [[ -r /dev/tty ]]
+}
+
 require_tty() {
-    [[ -t 0 ]] || die "请通过终端运行（使用 bash <(curl ...)，不要用 curl | bash）"
+    tty_available || die "需要交互终端（/dev/tty 不可用）。curl | bash 不会读取脚本 stdin；请通过 SSH 终端运行，或在自动安装时提供 --domain 等参数和所需的数据库环境变量。"
+}
+
+confirm() {
+    local answer
+    require_tty
+    read -rp "$1 [y/N]: " answer </dev/tty || return 1
+    [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
+}
+
+# ask <variable> <prompt> <pattern>: the current value of the variable is the default
+ask() {
+    local answer current
+    current=${!1-}
+    require_tty
+    while true; do
+        read -rp "$2${current:+ [$current]}: " answer </dev/tty || die "已取消"
+        answer=${answer:-$current}
+        [[ $answer =~ $3 ]] && break
+        echo "输入不正确，请重试。" >&2
+    done
+    printf -v "$1" %s "$answer"
+}
+
+ask_password() {
+    require_tty
+    while true; do
+        IFS= read -rsp "MySQL 密码：" db_password </dev/tty || die "已取消"
+        echo
+        # The configuration file is sourced by sh and systemd; these characters behave differently there.
+        [[ $db_password && $db_password != *[\'\\]* ]] && break
+        echo "密码不能为空，也不能包含 ' 或 \\。" >&2
+    done
+}
+
+validate_domain() {
+    local d=$1
+    [[ -n $d ]] || die "--domain 不能为空"
+    [[ $d != *://* && $d != */* && $d != *' '* ]] || die "--domain 只填写主机名，不要带协议、路径或空格"
+    local re='^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
+    [[ $d =~ $re ]] || die "域名格式不正确：$d"
+    ((${#d} <= 253)) || die "域名过长：$d"
+}
+
+validate_email() {
+    local e=$1
+    [[ -n $e && $e =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]] || die "邮箱格式不正确：$e"
+}
+
+validate_repo() {
+    local r=$1
+    [[ $r =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo 应为 owner/repo，例如 g9m2bf684v-ai/GoBoard-Mod"
+}
+
+validate_tag() {
+    local t=$1
+    [[ $t == latest || $t =~ ^[A-Za-z0-9._-]+$ ]] || die "版本标签格式不正确：$t"
+}
+
+parse_args() {
+    local value
+    while (($#)); do
+        case $1 in
+            -h|--help)
+                COMMAND=help
+                shift
+                return 0
+                ;;
+            --domain) [[ $# -ge 2 ]] || die "--domain 需要参数"; DOMAIN=$2; shift 2 ;;
+            --domain=*) DOMAIN=${1#*=}; shift ;;
+            --port) [[ $# -ge 2 ]] || die "--port 需要参数"; PORT=$2; shift 2 ;;
+            --port=*) PORT=${1#*=}; shift ;;
+            --email) [[ $# -ge 2 ]] || die "--email 需要参数"; EMAIL=$2; shift 2 ;;
+            --email=*) EMAIL=${1#*=}; shift ;;
+            --repo) [[ $# -ge 2 ]] || die "--repo 需要参数"; REPO=$2; shift 2 ;;
+            --repo=*) REPO=${1#*=}; shift ;;
+            --token) [[ $# -ge 2 ]] || die "--token 需要参数"; GITHUB_TOKEN=$2; shift 2 ;;
+            --token=*) GITHUB_TOKEN=${1#*=}; shift ;;
+            --version) [[ $# -ge 2 ]] || die "--version 需要参数"; GOBOARD_VERSION=$2; shift 2 ;;
+            --version=*) GOBOARD_VERSION=${1#*=}; shift ;;
+            backup-settings)
+                COMMAND="backup-settings"
+                shift
+                REST_ARGS=("$@")
+                return 0
+                ;;
+            --)
+                shift
+                while (($#)); do
+                    if [[ -z $COMMAND ]]; then COMMAND=$1; shift; continue; fi
+                    if [[ $COMMAND == import || $COMMAND == restore || $COMMAND == logs ]] && [[ -z $COMMAND_ARG ]]; then
+                        COMMAND_ARG=$1
+                        shift
+                        continue
+                    fi
+                    die "多余的参数：$1"
+                done
+                return 0
+                ;;
+            -*)
+                die "未知参数：$1（使用 --help 查看用法）"
+                ;;
+            *)
+                if [[ -z $COMMAND ]]; then
+                    COMMAND=$1
+                elif [[ $COMMAND == import || $COMMAND == restore || $COMMAND == logs ]] && [[ -z $COMMAND_ARG ]]; then
+                    COMMAND_ARG=$1
+                else
+                    die "多余的参数：$1"
+                fi
+                shift
+                ;;
+        esac
+    done
+}
+
+validate_cli() {
+    validate_repo "$REPO"
+    [[ -n $GITHUB_TOKEN ]] || true
+    [[ -z $DOMAIN ]] || validate_domain "$DOMAIN"
+    if [[ -n $PORT ]]; then
+        [[ $PORT =~ ^[0-9]{1,5}$ ]] || die "端口必须在 1 到 65535 之间"
+        ((10#$PORT >= 1 && 10#$PORT <= 65535)) || die "端口必须在 1 到 65535 之间"
+    fi
+    [[ -z $EMAIL ]] || validate_email "$EMAIL"
+    [[ -z $GOBOARD_VERSION ]] || validate_tag "$GOBOARD_VERSION"
+    case ${COMMAND:-} in
+        ""|install|menu|update|rollback|backup|import|restore|status|logs|backup-settings|start|stop|restart|admin-path|help|import-xboard|service) ;;
+        *) die "未知命令：$COMMAND" ;;
+    esac
+}
+
+acquire_lock() {
+    [[ -n ${LOCK_FILE:-} ]] || die "LOCK_FILE 未设置"
+    require_cmd flock
+    mkdir -p "$(dirname "$LOCK_FILE")"
+    exec 9>"$LOCK_FILE"
+    flock -n 9 || die "另一个 install.sh / goboard 正在运行（锁：$LOCK_FILE），请等待它结束"
 }
 
 arch_name() {
@@ -72,38 +218,221 @@ arch_name() {
     esac
 }
 
-# Download and verify the release, unpack next to the target (some servers mount /tmp noexec).
-download() {
-    local arch base tar checksums expected actual
-    arch=$(arch_name)
-    if [[ -n ${GOBOARD_VERSION:-} ]]; then
-        base="$REPO/releases/download/$GOBOARD_VERSION"
-    else
-        base="$REPO/releases/latest/download"
+current_version() {
+    "$BIN_DIR/goboard" version 2>/dev/null || echo unknown
+}
+
+current_installed() {
+    [[ -e $CONF && -x $BIN_DIR/goboard ]]
+}
+
+init_github_auth() {
+    TOKEN_CONFIG=""
+    if [[ -n ${GITHUB_TOKEN:-} ]]; then
+        TOKEN_CONFIG=$(mktemp)
+        chmod 600 "$TOKEN_CONFIG"
+        printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" >"$TOKEN_CONFIG"
     fi
+}
+
+# github_api_get_try <path> <outfile> [fatal]. Returns non-zero on transport or HTTP error.
+github_api_get_try() {
+    local path=$1 out=$2 fatal=${3:-0} code rc
+    local args=(-sS -L --retry 2 --max-time 30 -H 'Accept: application/vnd.github+json' \
+        -H 'X-GitHub-Api-Version: 2022-11-28' -w '%{http_code}' -o "$out")
+    [[ -n $TOKEN_CONFIG ]] && args+=(-K "$TOKEN_CONFIG")
+    set +e
+    code=$(curl "${args[@]}" "https://api.github.com$path")
+    rc=$?
+    set -e
+    last_http_code=$code
+    last_curl_rc=$rc
+    if ((rc != 0)); then
+        if ((fatal)); then die "无法连接 GitHub API（curl 退出码 $rc）；请检查网络/DNS/代理"; fi
+        return 1
+    fi
+    [[ $code == 200 ]] || return 1
+}
+
+github_api_get() {
+    local path=$1 out=$2
+    if github_api_get_try "$path" "$out" 0; then
+        return 0
+    fi
+    if ((last_curl_rc != 0)); then
+        die "无法连接 GitHub API（curl 退出码 $last_curl_rc）；请检查网络/DNS/代理"
+    fi
+    case $last_http_code in
+        401|403)
+            die "GitHub API 认证失败（HTTP $last_http_code）。仓库如果是 private，请传 --token 或 GITHUB_TOKEN（需要 contents:read / repo 权限），并确认 token 已过期；不要把 token 写进日志。"
+            ;;
+        404)
+            die "GitHub API 返回 404。请确认：仓库 $REPO 存在且当前 token 有权限；如果是 private 仓库必须传 --token/GITHUB_TOKEN；Release 及 tag（--version）已创建；仓库尚未公开时不能不带 token 下载。"
+            ;;
+        *)
+            die "GitHub API 请求失败（HTTP $last_http_code，路径 $path）"
+            ;;
+    esac
+}
+
+# github_download <absolute-url> <outfile> [accept]
+github_download() {
+    local url=$1 out=$2 accept=${3:-application/octet-stream} code rc
+    local args=(-sS -L --retry 3 --max-time 300 -H "Accept: $accept" -w '%{http_code}' -o "$out")
+    [[ -n $TOKEN_CONFIG ]] && args+=(-K "$TOKEN_CONFIG")
+    set +e
+    code=$(curl "${args[@]}" "$url")
+    rc=$?
+    set -e
+    if ((rc != 0)); then
+        die "下载失败（curl 退出码 $rc）：${url%%\?*}"
+    fi
+    if [[ $code != 200 ]]; then
+        case $code in
+            401|403) die "下载 Release/仓库文件失败（HTTP $code）。仓库可能为 private：请传 --token 或 GITHUB_TOKEN，并确认 token 有 contents:read 权限。" ;;
+            404) die "下载 Release/仓库文件失败（HTTP 404）。请确认该 tag 的 Release 已发布并上传了 install.sh / 二进制 / checksums.txt；private 仓库还必须带 token。" ;;
+            *) die "下载失败（HTTP $code）：${url%%\?*}" ;;
+        esac
+    fi
+}
+
+json_tag_name() {
+    local file=$1 value=""
+    if command -v jq >/dev/null 2>&1; then
+        value=$(jq -r '.tag_name // empty' "$file" 2>/dev/null || true)
+    elif command -v python3 >/dev/null 2>&1; then
+        value=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(d.get("tag_name",""))' "$file" 2>/dev/null || true)
+    elif command -v perl >/dev/null 2>&1; then
+        value=$(perl -MJSON::PP -0777 -e 'my $f=shift; open my $h,"<",$f or exit 1; local $/; my $d=decode_json(<$h>); print defined $d->{tag_name} ? $d->{tag_name} : "";' "$file" 2>/dev/null || true)
+    else
+        value=$(sed -n 's/^  "tag_name": "\(.*\)",$/\1/p' "$file" | head -n 1)
+    fi
+    [[ $value != null ]] || value=""
+    printf '%s' "$value"
+}
+
+json_asset_url() {
+    local file=$1 name=$2 value=""
+    if command -v jq >/dev/null 2>&1; then
+        value=$(jq -r --arg n "$name" '[.assets[]? | select(.name == $n) | .url] | first // empty' "$file" 2>/dev/null || true)
+    elif command -v python3 >/dev/null 2>&1; then
+        value=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(next((a.get("url","") for a in d.get("assets",[]) if a.get("name")==sys.argv[2]), ""))' "$file" "$name" 2>/dev/null || true)
+    elif command -v perl >/dev/null 2>&1; then
+        value=$(perl -MJSON::PP -0777 -e 'my($f,$n)=@ARGV; open my $h,"<",$f or exit 1; local $/; my $d=decode_json(<$h>); for my $a (@{$d->{assets}//[]}) { if (($a->{name}//"") eq $n) { print $a->{url}//""; last } }' "$file" "$name" 2>/dev/null || true)
+    else
+        value=$(awk -v n="$name" '
+            /"assets": \[/ { inside=1; next }
+            inside && /^[[:space:]]*\][[:space:]]*,?$/ { inside=0 }
+            inside && /^[[:space:]]*"url": "/ { line=$0; sub(/^.*"url": "/,"",line); sub(/".*$/,"",line); url=line }
+            inside && /^[[:space:]]*"name": "/ { line=$0; sub(/^.*"name": "/,"",line); sub(/".*$/,"",line); if (line==n) { print url; exit } }
+        ' "$file")
+    fi
+    [[ $value != null ]] || value=""
+    printf '%s' "$value"
+}
+
+resolve_release() {
+    local path
+    if [[ -n ${RESOLVED_TAG:-} && -n ${release_json:-} && -f $release_json ]]; then
+        return 0
+    fi
+    if [[ -n ${GOBOARD_VERSION:-} && $GOBOARD_VERSION != latest ]]; then
+        path="/repos/$REPO/releases/tags/$GOBOARD_VERSION"
+    else
+        path="/repos/$REPO/releases/latest"
+    fi
+    release_json=$(mktemp)
+    github_api_get "$path" "$release_json"
+    RESOLVED_TAG=$(json_tag_name "$release_json")
+    [[ -n $RESOLVED_TAG ]] || die "Release JSON 中没有 tag_name；请确认 Release 已发布"
+    new_version=$RESOLVED_TAG
+}
+
+release_asset_url() {
+    local name=$1 url
+    url=$(json_asset_url "$release_json" "$name")
+    [[ -n $url ]] || die "Release $RESOLVED_TAG 中没有资产 $name；请确认 CI 已上传（tags 必须为 v* 或数字标签）"
+    printf '%s' "$url"
+}
+
+# Download the selected release, verify SHA-256 and unpack next to the target
+# (some servers mount /tmp noexec). The temp config/asset remains until exit.
+download_release() {
+    local arch tar expected actual asset_url install_asset=""
+    resolve_release
+    arch=$(arch_name)
+    tar="goboard-linux-$arch.tar.gz"
     tmp=$(mktemp -d /usr/local/.goboard.XXXXXX)
     chmod 755 "$tmp"
-    tar="goboard-linux-$arch.tar.gz"
-    echo "正在下载 GoBoard ($arch)..."
-    curl -fsSL --retry 3 -o "$tmp/$tar" "$base/$tar" ||
-        die "下载失败，请检查服务器是否能访问 GitHub"
-    curl -fsSL --retry 3 -o "$tmp/checksums.txt" "$base/checksums.txt" ||
-        die "下载校验文件失败"
+    echo "正在下载 GoBoard-Mod $RESOLVED_TAG ($arch)..." >&2
+    asset_url=$(release_asset_url checksums.txt)
+    github_download "$asset_url" "$tmp/checksums.txt"
     expected=$(awk -v f="$tar" '$2 == f { print $1; exit }' "$tmp/checksums.txt")
-    [[ -n $expected ]] || die "校验文件中没有 $tar"
+    [[ -n $expected ]] || die "checksums.txt 中没有 $tar"
+    asset_url=$(release_asset_url "$tar")
+    github_download "$asset_url" "$tmp/$tar"
     if command -v sha256sum >/dev/null 2>&1; then
         actual=$(sha256sum "$tmp/$tar" | awk '{ print $1 }')
-    else
+    elif command -v shasum >/dev/null 2>&1; then
         actual=$(shasum -a 256 "$tmp/$tar" | awk '{ print $1 }')
+    else
+        die "缺少 sha256sum / shasum，无法校验安装包"
     fi
-    [[ $actual == "$expected" ]] || die "安装包校验失败"
-    tar -xzf "$tmp/$tar" -C "$tmp"
-    [[ -x $tmp/goboard/goboard ]] || die "安装包中没有 goboard 程序"
+    [[ $actual == "$expected" ]] || die "SHA-256 校验失败：期望 $expected，实际 $actual"
+    echo "SHA-256 OK: $tar" >&2
+    tar -xzf "$tmp/$tar" -C "$tmp" || die "解压安装包失败"
+    [[ -x $tmp/goboard/goboard ]] || die "安装包中没有可执行的 goboard 程序"
+    # The release asset is our installer; verify its syntax before it can replace /usr/local/bin/goboard.
+    install_asset=$(json_asset_url "$release_json" install.sh)
+    if [[ -n $install_asset ]]; then
+        # Run in a subshell: a failed optional asset must not abort the whole release download.
+        if (github_download "$install_asset" "$tmp/install.sh" && bash -n "$tmp/install.sh"); then
+            chmod 755 "$tmp/install.sh"
+        else
+            rm -f "$tmp/install.sh"
+            warn "Release 中的 install.sh 资产缺失或语法检查失败，稍后将尝试从仓库 main 获取"
+        fi
+    fi
     new_version=$("$tmp/goboard/goboard" version 2>/dev/null || true)
-    [[ -n $new_version ]] || new_version=unknown
+    [[ -n $new_version ]] || new_version=$RESOLVED_TAG
+}
+
+# Backward-compatible name used by some older callers.
+download() { download_release "$@"; }
+
+fetch_main_installer() {
+    local out
+    out=$(mktemp)
+    github_download "https://api.github.com/repos/$REPO/contents/install.sh?ref=main" "$out" "application/vnd.github.raw"
+    if ! bash -n "$out"; then
+        rm -f "$out"
+        die "从仓库 main 下载的 install.sh 未通过 bash -n，已保留当前脚本"
+    fi
+    printf '%s' "$out"
+}
+
+install_self_script() {
+    local src="" remote=""
+    if [[ -n ${tmp:-} && -f $tmp/install.sh ]]; then
+        src=$tmp/install.sh
+    elif [[ -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]:-} && -r ${BASH_SOURCE[0]:-} ]]; then
+        src=${BASH_SOURCE[0]}
+    else
+        remote=$(fetch_main_installer)
+        src=$remote
+    fi
+    [[ -s $src ]] || die "找不到可安装的 goboard 菜单脚本"
+    bash -n "$src" || { [[ -n $remote ]] && rm -f "$remote"; die "goboard 菜单脚本未通过 bash -n"; }
+    mkdir -p /usr/local/bin
+    if [[ ! -f /usr/local/bin/goboard ]] || ! cmp -s "$src" /usr/local/bin/goboard; then
+        install -D -m 755 "$src" /usr/local/bin/goboard
+        echo "已安装命令：/usr/local/bin/goboard（可直接运行 goboard）" >&2
+    fi
+    if [[ -n $remote ]]; then rm -f "$remote"; fi
 }
 
 # with_conf <file> <command...>: run a command with the settings in the file
+# shellcheck disable=SC1090
 with_conf() (
     set -a
     . "$1"
@@ -112,6 +441,8 @@ with_conf() (
 )
 
 env_value() {
+    [[ -f $CONF ]] || return 0
+    # shellcheck disable=SC2016
     with_conf "$CONF" sh -c 'printf "%s" "${'"$1"':-}"'
 }
 
@@ -131,6 +462,7 @@ set_env_value() {
 
 ensure_conf() {
     local key value pair
+    [[ -e $CONF ]] || return 0
     for pair in "GOBOARD_WEB_DIR=$BIN_DIR/web" "GOBOARD_BACKUP_DIR=$BACKUP_DEFAULT" "GOBOARD_MYSQLDUMP=mysqldump" "GOBOARD_MYSQL=mysql"; do
         key=${pair%%=*}; value=${pair#*=}
         if [[ -z $(env_value "$key") ]]; then
@@ -159,16 +491,25 @@ install_files() {
     systemctl daemon-reload
 }
 
+service_exists() {
+    local unit=$1
+    systemctl list-unit-files --type=service --no-legend "$unit.service" 2>/dev/null | grep -q "^$unit\.service"
+}
+
+service_active() {
+    systemctl is-active --quiet "$1" 2>/dev/null
+}
+
 start_service() {
-    local listen
+    local listen waited
     listen=$(env_value GOBOARD_LISTEN)
     [[ -n $listen ]] || listen=127.0.0.1:8080
     [[ $listen == :* ]] && listen=127.0.0.1$listen
     systemctl daemon-reload
     systemctl enable --quiet "$SERVICE"
     systemctl restart "$SERVICE"
-    echo "正在等待 GoBoard 启动..."
-    for _ in {1..60}; do
+    echo "正在等待 GoBoard 启动..." >&2
+    for ((waited = 0; waited < HEALTH_TIMEOUT; waited++)); do
         sleep 1
         if ! systemctl is-active --quiet "$SERVICE"; then
             journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
@@ -179,12 +520,17 @@ start_service() {
             return 0
         fi
     done
-    echo "GoBoard 运行中，但尚未就绪；可执行 journalctl -u $SERVICE -f 查看日志。" >&2
+    journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
+    echo "GoBoard 运行中，但 ${HEALTH_TIMEOUT}s 内未就绪；可执行 journalctl -u $SERVICE -f 查看日志。" >&2
     return 1
 }
 
 stop_service() {
     systemctl stop "$SERVICE" 2>/dev/null || true
+}
+
+restart_service() {
+    start_service
 }
 
 service_logs() {
@@ -199,30 +545,97 @@ run_goboard() {
     runuser -u goboard -- "$BIN_DIR/goboard" "$@"
 }
 
+run_goboard_tty() {
+    require_tty
+    runuser -u goboard -- "$BIN_DIR/goboard" "$@" </dev/tty
+}
+
 backup_dir() {
     env_value GOBOARD_BACKUP_DIR
 }
 
-# Create a backup and print its absolute path. Upload failure is reported but the
-# local file still counts as a usable backup and rollback point.
-backup_now() {
+# Parse the backup path printed by the backend or fall back to the newest file.
+parse_backup_path() {
+    local out=$1 dir=$2 file
+    file=$(printf '%s\n' "$out" | sed -n 's/^已保存到 \(.*\)（.*$/\1/p' | tail -n 1)
+    if [[ -z $file || ! -f $file ]]; then
+        file=$(find "$dir" -maxdepth 1 -type f -name '*.sql.gz' -printf '%T@ %p\n' 2>/dev/null |
+            sort -nr | head -n 1 | cut -d' ' -f2-)
+    fi
+    printf '%s' "$file"
+}
+
+verify_backup_file() {
+    local file=$1
+    [[ -n $file && -f $file && -s $file ]] || die "备份文件不存在或为空：${file:-<empty>}"
+    if [[ $file == *.gz ]] && command -v gzip >/dev/null 2>&1; then
+        gzip -t "$file" || die "备份文件 gzip 校验失败：$file"
+    fi
+}
+
+# backup_capture [ENV=value ...] prints the verified backup path on stdout and logs on stderr.
+backup_capture() {
     local out rc file dir
     [[ -x $BIN_DIR/goboard ]] || die "GoBoard 尚未安装"
     dir=$(backup_dir)
     [[ -n $dir ]] || die "尚未设置 GOBOARD_BACKUP_DIR"
     set +e
-    out=$(run_goboard backup 2>&1)
+    out=$(with_conf "$CONF" runuser -u goboard -- env "$@" "$BIN_DIR/goboard" backup 2>&1)
     rc=$?
     set -e
     [[ -n $out ]] && echo "$out" >&2
-    file=$(printf '%s\n' "$out" | sed -n 's/^已保存到 \(.*\)（.*$/\1/p' | tail -1)
-    if [[ -z $file || ! -f $file ]]; then
-        file=$(find "$dir" -maxdepth 1 -type f -name 'goboard-*.sql.gz' -printf '%T@ %p\n' 2>/dev/null |
-            sort -nr | head -1 | cut -d' ' -f2-)
-    fi
+    file=$(parse_backup_path "$out" "$dir")
     [[ -n $file && -f $file ]] || return 1
-    [[ $rc -eq 0 ]] || echo "备份已保存，但上传或其他步骤报告了错误；更新仍可使用本地备份。" >&2
+    verify_backup_file "$file"
+    [[ $rc -eq 0 ]] || warn "备份已保存，但上传或其他步骤报告了错误；仍可使用本地备份"
     printf '%s\n' "$file"
+}
+
+backup_now() {
+    backup_capture
+}
+
+list_backups() {
+    local dir
+    dir=$(backup_dir)
+    echo "备份目录：$dir"
+    if [[ -d $dir ]]; then
+        find "$dir" -maxdepth 1 -type f -name '*.sql.gz' -printf '%TY-%Tm-%Td %TH:%TM %10s %f\n' 2>/dev/null | sort -r
+    else
+        echo "目录不存在"
+    fi
+}
+
+# Build a temporary mysqldump wrapper that adds --single-transaction --routines --triggers.
+make_routines_mysqldump() {
+    local configured real wrapper
+    configured=$(env_value GOBOARD_MYSQLDUMP)
+    configured=${configured:-mysqldump}
+    real=$(command -v "$configured" 2>/dev/null || true)
+    [[ -n $real ]] || real=$(command -v mysqldump 2>/dev/null || true)
+    [[ -n $real && -x $real ]] || die "找不到 mysqldump；请设置 GOBOARD_MYSQLDUMP"
+    wrapper=$(mktemp "$BIN_DIR/.goboard-mysqldump.XXXXXX")
+    chmod 755 "$wrapper"
+    printf '#!/bin/sh\nexec %q --single-transaction --routines --triggers "$@"\n' "$real" >"$wrapper"
+    chmod 755 "$wrapper"
+    printf '%s' "$wrapper"
+}
+
+manual_backup() {
+    local wrapper file size
+    [[ -e $CONF ]] || die "尚未安装 GoBoard"
+    ensure_conf
+    wrapper=$(make_routines_mysqldump)
+    ROUTINES_WRAPPER=$wrapper
+    set +e
+    file=$(backup_capture "GOBOARD_MYSQLDUMP=$wrapper")
+    local rc=$?
+    set -e
+    rm -f "$wrapper"
+    ROUTINES_WRAPPER=""
+    ((rc == 0)) || die "备份失败"
+    size=$(stat -c '%s' "$file" 2>/dev/null || stat -f '%z' "$file" 2>/dev/null || echo '?')
+    printf '备份文件：%s\n大小：%s 字节\n' "$file" "$size"
 }
 
 prune_rollbacks() {
@@ -305,10 +718,10 @@ mysql_restore_file() {
     rm -f "$tmpf"
 }
 
-# Restore a dump. Prefer the new CLI (it creates the mandatory pre-restore backup);
-# fall back to the mysql client for older binaries that do not have it yet.
+# Restore a dump. Prefer the new CLI (it creates a pre-restore backup); fall back
+# to the mysql client for older binaries. Caller must stop the service first.
 restore_db_file() {
-    local file=$1 work
+    local file=$1 work suffix
     if runuser -u goboard -- "$BIN_DIR/goboard" restore --file "$file" --yes; then
         return 0
     fi
@@ -316,7 +729,7 @@ restore_db_file() {
         die "服务正在运行，不能恢复数据库。请先停止服务。"
     fi
     echo "goboard restore 不可用或失败，改用 mysql 客户端恢复..." >&2
-    local suffix=.sql
+    suffix=.sql
     [[ $file == *.gz ]] && suffix=.sql.gz
     work=$(mktemp --suffix="$suffix")
     cp "$file" "$work"
@@ -328,12 +741,20 @@ restore_db_file() {
     rm -f "$work"
 }
 
+# rollback_to_point <point> [with_db]. with_db=0 restores only binary/web and
+# preserves the current database (safe mode); with_db=1 (default) also restores the snapshot.
 rollback_to_point() {
-    local point=$1
-    [[ -x $point/goboard && -f $point/db.sql.gz ]] || die "回滚点不完整：$point"
-    echo "正在回滚到 $(cat "$point/version" 2>/dev/null || echo unknown)..."
+    local point=$1 with_db=${2:-1} version
+    version=$(cat "$point/version" 2>/dev/null || echo unknown)
+    [[ -x $point/goboard ]] || die "回滚点缺少二进制：$point"
+    if ((with_db)); then
+        [[ -f $point/db.sql.gz ]] || die "回滚点缺少 DB 快照：$point"
+    fi
+    echo "正在回滚到 $version（$( ((with_db)) && echo '二进制+Web+DB' || echo '仅二进制+Web，保留当前 DB')）..."
     stop_service
-    restore_db_file "$point/db.sql.gz"
+    if ((with_db)); then
+        restore_db_file "$point/db.sql.gz"
+    fi
     cp -a "$point/goboard" "$BIN_DIR/goboard"
     chmod 755 "$BIN_DIR/goboard"
     if [[ -d $point/web ]]; then
@@ -345,7 +766,7 @@ rollback_to_point() {
     fi
     systemctl daemon-reload
     start_service || die "回滚后服务启动失败，请查看日志"
-    echo "已回滚到 $(cat "$point/version" 2>/dev/null || echo unknown)。"
+    echo "已回滚到 $version。"
 }
 
 choose_rollback_point() {
@@ -353,11 +774,12 @@ choose_rollback_point() {
     mapfile -t points < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -r)
     ((${#points[@]})) || die "没有可用的回滚点"
     local i choice
-    echo "可用的回滚点："
+    echo "可用的回滚点（最新在前）："
     for i in "${!points[@]}"; do
         printf '  %d) %s 版本 %s\n' "$((i + 1))" "$(basename "${points[$i]}")" "$(cat "${points[$i]}/version" 2>/dev/null || echo unknown)"
     done
-    read -rp "选择要回滚的点 [1]: " choice || die "已取消"
+    require_tty
+    read -rp "选择要回滚的点 [1]: " choice </dev/tty || die "已取消"
     choice=${choice:-1}
     [[ $choice =~ ^[0-9]+$ && $choice -ge 1 && $choice -le ${#points[@]} ]] || die "选择无效"
     rollback_point_path=${points[$((choice - 1))]}
@@ -370,54 +792,331 @@ choose_backup_file() {
     mapfile -t files < <(find "$dir" -maxdepth 1 -type f -name '*.sql.gz' -printf '%T@ %p\n' 2>/dev/null |
         sort -nr | cut -d' ' -f2-)
     ((${#files[@]})) || die "备份目录中没有 .sql.gz 文件"
-    echo "可用的备份："
+    echo "可用的备份（最新在前）："
     for i in "${!files[@]}"; do
         printf '  %d) %s\n' "$((i + 1))" "$(basename "${files[$i]}")"
     done
-    read -rp "选择要恢复的备份 [1]: " choice || die "已取消"
+    require_tty
+    read -rp "选择要恢复的备份 [1]: " choice </dev/tty || die "已取消"
     choice=${choice:-1}
     [[ $choice =~ ^[0-9]+$ && $choice -ge 1 && $choice -le ${#files[@]} ]] || die "选择无效"
     backup_file=${files[$((choice - 1))]}
 }
 
-# write the initial configuration from the release template
+domain_value() {
+    if [[ -n ${DOMAIN:-} ]]; then
+        printf '%s' "$DOMAIN"
+    elif [[ -f $DOMAIN_FILE ]]; then
+        tr -d '\r\n' <"$DOMAIN_FILE"
+    else
+        env_value GOBOARD_DOMAIN
+    fi
+}
+
+save_domain() {
+    local d=$1
+    [[ -n $d ]] || return 0
+    install -d -m 755 /etc/goboard
+    printf '%s\n' "$d" >"$DOMAIN_FILE.tmp"
+    chmod 600 "$DOMAIN_FILE.tmp"
+    mv -f "$DOMAIN_FILE.tmp" "$DOMAIN_FILE"
+}
+
+panel_port() {
+    local listen port
+    listen=$(env_value GOBOARD_LISTEN)
+    if [[ -z $listen ]]; then
+        listen=127.0.0.1:8080
+    fi
+    if [[ $listen == *:* ]]; then
+        port=${listen##*:}
+        [[ $port =~ ^[0-9]+$ ]] || port=8080
+    else
+        port=8080
+    fi
+    printf '%s' "$port"
+}
+
+detect_proxy() {
+    local nginx="" caddy=""
+    command -v nginx >/dev/null 2>&1 && nginx=nginx
+    command -v caddy >/dev/null 2>&1 && caddy=caddy
+    if [[ -n $nginx && -n $caddy ]]; then
+        if service_active nginx; then echo nginx; elif service_active caddy; then echo caddy; else echo nginx; fi
+    elif [[ -n $nginx ]]; then
+        echo nginx
+    elif [[ -n $caddy ]]; then
+        echo caddy
+    else
+        echo none
+    fi
+}
+
+nginx_site_path() {
+    if [[ -d /etc/nginx/conf.d ]]; then
+        printf '%s' /etc/nginx/conf.d/goboard.conf
+    elif [[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]]; then
+        printf '%s' /etc/nginx/sites-available/goboard.conf
+    else
+        printf ''
+    fi
+}
+
+write_nginx_site() {
+    local ssl=${1:-0} domain=$2 port=$3 conf=$4
+    local cert=/etc/ssl/goboard/fullchain.pem key=/etc/ssl/goboard/privkey.pem
+    mkdir -p /etc/ssl/goboard 2>/dev/null || true
+    if ((ssl)); then
+        cat >"$conf" <<NGINX
+# Managed by GoBoard-Mod installer. Backup is kept beside this file.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $domain;
+    return 301 https://\$host\$request_uri;
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name $domain;
+    ssl_certificate $cert;
+    ssl_certificate_key $key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 20m;
+    location / {
+        proxy_pass http://127.0.0.1:$port;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 75s;
+    }
+}
+NGINX
+    else
+        cat >"$conf" <<NGINX
+# Managed by GoBoard-Mod installer. Backup is kept beside this file.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $domain;
+    client_max_body_size 20m;
+    location / {
+        proxy_pass http://127.0.0.1:$port;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 75s;
+    }
+}
+NGINX
+    fi
+    if [[ -d /etc/nginx/sites-enabled ]]; then
+        ln -sfn "$conf" /etc/nginx/sites-enabled/goboard.conf 2>/dev/null || true
+    fi
+}
+
+configure_nginx() {
+    local domain=$1 email=$2 port=$3 conf backup acme
+    conf=$(nginx_site_path)
+    [[ -n $conf ]] || { warn "找不到 /etc/nginx/conf.d 或 sites-available，未配置 Nginx 反代"; return 1; }
+    install -d -m 755 "$(dirname "$conf")"
+    backup=""
+    if [[ -f $conf ]]; then
+        backup="$conf.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+        cp -a "$conf" "$backup"
+    fi
+    write_nginx_site 0 "$domain" "$port" "$conf"
+    if ! nginx -t >/tmp/goboard-nginx-test.log 2>&1; then
+        echo "Nginx 配置检查失败：" >&2
+        cat /tmp/goboard-nginx-test.log >&2
+        if [[ -n $backup ]]; then cp -a "$backup" "$conf"; else rm -f "$conf"; fi
+        rm -f /tmp/goboard-nginx-test.log
+        return 1
+    fi
+    rm -f /tmp/goboard-nginx-test.log
+    systemctl reload nginx 2>/dev/null || nginx -s reload
+    if [[ -n $email ]] && command -v certbot >/dev/null 2>&1; then
+        echo "正在用 Certbot 为 $domain 申请/安装证书..." >&2
+        if ! certbot --nginx -d "$domain" --non-interactive --agree-tos -m "$email" --redirect --no-eff-email; then
+            warn "Certbot 未成功（可能 DNS 尚未指向本机或 80 端口未放行）；HTTP 配置已保留，可修复后运行 certbot --nginx -d $domain"
+        fi
+    elif [[ -n $email ]] && { command -v acme.sh >/dev/null 2>&1 || [[ -x /root/.acme.sh/acme.sh ]]; }; then
+        acme=$(command -v acme.sh 2>/dev/null || echo /root/.acme.sh/acme.sh)
+        if "$acme" --issue --nginx -d "$domain" --keylength ec-256; then
+            install -d -m 755 /etc/ssl/goboard
+            if "$acme" --install-cert -d "$domain" --ecc \
+                --key-file /etc/ssl/goboard/privkey.pem \
+                --fullchain-file /etc/ssl/goboard/fullchain.pem \
+                --reloadcmd "systemctl reload nginx"; then
+                cp -a "$conf" "$conf.http"
+                write_nginx_site 1 "$domain" "$port" "$conf"
+                if ! nginx -t >/tmp/goboard-nginx-test.log 2>&1; then
+                    cat /tmp/goboard-nginx-test.log >&2
+                    cp -a "$conf.http" "$conf"
+                    rm -f /tmp/goboard-nginx-test.log
+                    warn "acme.sh 证书已安装，但 Nginx TLS 配置检查失败，已恢复 HTTP 配置"
+                else
+                    rm -f /tmp/goboard-nginx-test.log
+                    systemctl reload nginx 2>/dev/null || nginx -s reload
+                fi
+            fi
+        else
+            warn "acme.sh 申请证书失败；HTTP 配置已保留"
+        fi
+    elif [[ -n $email ]]; then
+        warn "已配置 Nginx 反代，但未检测到 certbot / acme.sh；请安装后手动申请证书"
+    fi
+    return 0
+}
+
+configure_caddy() {
+    local domain=$1 email=$2 port=$3 file backup="" marker_begin='# BEGIN GOBEARD-MOD' marker_end='# END GOBEARD-MOD'
+    file=/etc/caddy/Caddyfile
+    [[ -d /etc/caddy ]] || { warn "找不到 /etc/caddy，未配置 Caddy 反代"; return 1; }
+    install -d -m 755 /etc/caddy
+    if [[ -f $file ]]; then
+        backup="$file.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+        cp -a "$file" "$backup"
+    fi
+    # Remove a previous managed block while preserving the rest of Caddyfile.
+    if [[ -f $file ]]; then
+        awk -v b="$marker_begin" -v e="$marker_end" '
+            $0 == b { skip=1; next }
+            $0 == e { skip=0; next }
+            !skip { print }
+        ' "$file" >"$file.tmp"
+        mv "$file.tmp" "$file"
+    else
+        : >"$file"
+    fi
+    {
+        printf '\n%s\n' "$marker_begin"
+        printf '%s {\n' "$domain"
+        printf '    reverse_proxy 127.0.0.1:%s\n' "$port"
+        if [[ -n $email ]]; then printf '    tls %s\n' "$email"; fi
+        printf '}\n%s\n' "$marker_end"
+    } >>"$file"
+    if ! caddy validate --config "$file" --adapter caddyfile >/tmp/goboard-caddy-test.log 2>&1; then
+        cat /tmp/goboard-caddy-test.log >&2
+        if [[ -n $backup ]]; then cp -a "$backup" "$file"; else rm -f "$file"; fi
+        rm -f /tmp/goboard-caddy-test.log
+        return 1
+    fi
+    rm -f /tmp/goboard-caddy-test.log
+    systemctl reload caddy 2>/dev/null || systemctl restart caddy
+    return 0
+}
+
+# configure_web <domain> [email]. Chooses the active proxy, stores the domain,
+# writes a dedicated site and validates it before reloading. No proxy = warning, not failure.
+configure_web() {
+    local domain=${1:-} email=${2:-} proxy port
+    [[ -n $domain ]] || domain=$(domain_value)
+    [[ -n $domain ]] || return 0
+    validate_domain "$domain"
+    save_domain "$domain"
+    port=$(panel_port)
+    proxy=$(detect_proxy)
+    case $proxy in
+        nginx) configure_nginx "$domain" "$email" "$port" ;;
+        caddy) configure_caddy "$domain" "$email" "$port" ;;
+        none) warn "未检测到 Nginx/Caddy，已保存域名 $domain，但尚未创建反向代理；请安装反代或手动配置到 127.0.0.1:$port" ;;
+        *) warn "无法确定反代类型" ;;
+    esac
+    if [[ -f $CONF ]]; then
+        set_env_value "$CONF" GOBOARD_DOMAIN "'$domain'"
+    fi
+}
+
 write_fresh_conf() {
+    local host=$db_host port value
     cp "$tmp/goboard/goboard.env" "$tmp/goboard.env"
     set_env_value "$tmp/goboard.env" GOBOARD_JWT_SECRET "'$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')'"
-    local host=$db_host
     [[ $host == *:* ]] && host="[$host]"
     set_env_value "$tmp/goboard.env" GOBOARD_DSN "'$db_user:$db_password@tcp($host:$db_port)/$db_name'"
+    set_env_value "$tmp/goboard.env" GOBOARD_LISTEN "'127.0.0.1:${PORT:-8080}'"
     set_env_value "$tmp/goboard.env" GOBOARD_WEB_DIR "'$BIN_DIR/web'"
     set_env_value "$tmp/goboard.env" GOBOARD_BACKUP_DIR "'$BACKUP_DEFAULT'"
     set_env_value "$tmp/goboard.env" GOBOARD_MYSQLDUMP "'mysqldump'"
     set_env_value "$tmp/goboard.env" GOBOARD_MYSQL "'mysql'"
+    if [[ -n ${DOMAIN:-} ]]; then
+        set_env_value "$tmp/goboard.env" GOBOARD_DOMAIN "'$DOMAIN'"
+    fi
 }
 
 fresh_install() {
-    local db_host=127.0.0.1 db_port=3306 db_name=goboard db_user=goboard db_password='' email='' output password
+    local db_host="${GOBOARD_DB_HOST:-127.0.0.1}" db_port="${GOBOARD_DB_PORT:-3306}" db_name="${GOBOARD_DB_NAME:-goboard}"
+    local db_user="${GOBOARD_DB_USER:-goboard}" db_password="${GOBOARD_DB_PASSWORD:-}" output password admin_email="$EMAIL"
+    local domain port
+    [[ ! -e $CONF ]] || die "$CONF 已存在。请使用 update/menu 或先备份配置再重装。"
     [[ ! -e $BIN_DIR/goboard && ! -e $UNIT ]] ||
         die "找不到 $CONF，但 $BIN_DIR 或 $UNIT 已存在。请恢复配置后再升级，或移走旧文件后重新安装。"
-    download
-    echo "GoBoard 需要 MySQL 8.0.19 或更高版本（不支持 MariaDB），请提前创建数据库和用户。"
+
+    domain=$(domain_value)
+    if [[ -z $domain ]]; then
+        if tty_available; then
+            ask domain "面板域名（如 panel.example.com）" '^[A-Za-z0-9.-]+$'
+        else
+            die "全新安装需要 --domain <host>；没有 TTY 时还必须提供 GOBOARD_DB_HOST/PORT/NAME/USER/PASSWORD 和 --email（或 GOBOARD_ADMIN_EMAIL）"
+        fi
+    fi
+    validate_domain "$domain"
+    DOMAIN=$domain
+
+    if [[ -z $admin_email ]]; then
+        admin_email=${GOBOARD_ADMIN_EMAIL:-}
+    fi
+    if [[ -z $admin_email ]]; then
+        if tty_available; then
+            ask admin_email "管理员邮箱" '^[^[:space:]@]+@[^[:space:]@]+$'
+        else
+            die "没有 TTY 时必须提供 --email（或 GOBOARD_ADMIN_EMAIL）"
+        fi
+    fi
+    validate_email "$admin_email"
+    EMAIL=$admin_email
+
+    port=$PORT
+    if [[ -z $port ]]; then port=8080; fi
+    PORT=$port
+
+    if [[ -z $db_password ]] && ! tty_available; then
+        die "没有 TTY 时必须提供 GOBOARD_DB_PASSWORD"
+    fi
+    if [[ -n $db_password && $db_password == *[\'\\]* ]]; then
+        die "MySQL 密码不能包含单引号或反斜杠（配置文件使用单引号）"
+    fi
+    download_release
+    echo "GoBoard-Mod 需要 MySQL 8.0.19 或更高版本（不支持 MariaDB），请提前创建数据库和用户。" >&2
     while true; do
-        echo
-        ask db_host "MySQL 地址" '^[A-Za-z0-9.:_-]+$'
-        ask db_port "MySQL 端口" '^[0-9]{1,5}$'
-        ask db_name "数据库名" '^[A-Za-z0-9_-]+$'
-        ask db_user "MySQL 用户" "^[^[:space:]:'\\\\]+\$"
-        ask_password
-        ask email "管理员邮箱" '^[^[:space:]@]+@[^[:space:]@]+$'
+        if tty_available; then
+            ask db_host "MySQL 地址" '^[A-Za-z0-9.:_-]+$'
+            ask db_port "MySQL 端口" '^[0-9]{1,5}$'
+            ask db_name "数据库名" '^[A-Za-z0-9_-]+$'
+            ask db_user "MySQL 用户" "^[^[:space:]:'\\\\]+\$"
+            if [[ -z $db_password ]]; then ask_password; fi
+        else
+            [[ -n $db_host && -n $db_port && -n $db_name && -n $db_user && -n $db_password ]] ||
+                die "没有 TTY：请设置 GOBOARD_DB_HOST/PORT/NAME/USER/PASSWORD"
+        fi
         echo
         write_fresh_conf
-        echo "正在创建数据表和管理员..."
-        if output=$(with_conf "$tmp/goboard.env" "$tmp/goboard/goboard" create-admin "$email") &&
+        echo "正在创建数据表和管理员..." >&2
+        if output=$(with_conf "$tmp/goboard.env" "$tmp/goboard/goboard" create-admin "$admin_email") &&
             password=$(grep -oE '[A-Z2-7]{26}' <<<"$output"); then
             break
         fi
-        echo "数据库初始化失败，请检查上面的信息后重试。"
+        if ! tty_available; then die "数据库初始化失败；请检查 GOBOARD_DB_*"; fi
+        echo "数据库初始化失败，请检查上面的信息后重试。" >&2
+        db_password=""
     done
+
     echo
-    echo "管理员邮箱： $email"
+    echo "管理员邮箱： $admin_email"
     echo "管理员密码： $password"
     echo "请立即保存该密码，之后不会再次显示。"
     echo
@@ -425,86 +1124,500 @@ fresh_install() {
     install -D -o root -g goboard -m 640 "$tmp/goboard.env" "$CONF"
     ensure_conf
     install_files
+    save_domain "$domain"
     if ! start_service; then
         die "GoBoard 启动失败，请查看日志"
     fi
+    configure_web "$domain" "$admin_email" || true
+    install_self_script
     cat <<MSG
 
 GoBoard $new_version 已安装并运行。
 
+面板地址： https://$domain/（若配置了 Nginx/Caddy；否则监听 127.0.0.1:${PORT}）
 后台地址： $(run_goboard admin-path 2>/dev/null || echo "启动后执行 goboard admin-path")
 监听地址： $(env_value GOBOARD_LISTEN)
 配置文件： $CONF
 自动备份： $(backup_dir)（默认每天 03:30，保留 7 份）
 日志：     journalctl -u goboard -f
 
-请配置 HTTPS 反向代理后使用。
+后续可直接运行 goboard 打开管理菜单。
 MSG
 }
 
 update() {
-    local old_version point
-    [[ -e $CONF ]] || die "尚未安装 GoBoard，请直接运行安装脚本"
-    old_version=$("$BIN_DIR/goboard" version 2>/dev/null) || old_version=unknown
-    download
-    echo "正在升级 GoBoard：$old_version -> $new_version"
+    local old_version point interact="${INTERACTIVE:-0}"
+    current_installed || die "尚未安装 GoBoard-Mod，请运行安装脚本 --domain ..."
     ensure_conf
+    old_version=$(current_version)
+    resolve_release
+    echo "当前版本：$old_version；Release 版本：$new_version" >&2
+    if [[ $old_version == "$new_version" ]]; then
+        if ((interact)); then
+            confirm "已经是最新版本 $new_version。是否仍然重新安装？" || return 0
+        else
+            echo "已经是最新版本 $new_version，跳过更新。"
+            return 0
+        fi
+    fi
+    if ((interact)); then
+        confirm "确认从 $old_version 升级到 $new_version？" || return 0
+    fi
+    download_release
+    echo "正在升级 GoBoard-Mod：$old_version -> $new_version..." >&2
     make_rollback_point
     point=$rollback_point_path
     stop_service
+    if [[ -n ${PORT:-} ]]; then
+        set_env_value "$CONF" GOBOARD_LISTEN "'127.0.0.1:$PORT'"
+    fi
     install_files
     if ! start_service; then
         echo "新版本启动失败，正在自动回滚..." >&2
-        rollback_to_point "$point" || die "自动回滚失败，请手动处理，回滚点：$point"
+        rollback_to_point "$point" 1 || die "自动回滚失败，请手动处理，回滚点：$point"
         die "已回滚到 $old_version"
     fi
-    echo "GoBoard $new_version 正在运行。"
+    install_self_script
+    if [[ -n ${DOMAIN:-} ]]; then
+        configure_web "$DOMAIN" "${EMAIL:-}" || true
+    fi
+    echo "GoBoard-Mod $new_version 正在运行。"
 }
 
-manual_backup() {
-    local file
-    [[ -e $CONF ]] || die "尚未安装 GoBoard"
-    ensure_conf
-    file=$(backup_now) || die "备份失败"
-    echo "备份文件：$file"
-}
-
-list_backups() {
-    local dir
-    dir=$(backup_dir)
-    echo "备份目录：$dir"
-    if [[ -d $dir ]]; then
-        find "$dir" -maxdepth 1 -type f -name '*.sql.gz' -printf '%TY-%Tm-%Td %TH:%TM %10s %f\n' 2>/dev/null | sort -r
-    else
-        echo "目录不存在"
+package_manager() {
+    if command -v apt-get >/dev/null 2>&1; then echo apt
+    elif command -v dnf >/dev/null 2>&1; then echo dnf
+    elif command -v yum >/dev/null 2>&1; then echo yum
+    else echo none
     fi
 }
 
-backup_menu() {
+package_refresh() {
+    local pm
+    pm=$(package_manager)
+    case $pm in
+        apt) apt-get update -qq ;;
+        dnf) dnf -q makecache ;;
+        yum) yum -q makecache ;;
+        *) return 0 ;;
+    esac
+}
+
+package_current() {
+    local pkg=$1 pm
+    pm=$(package_manager)
+    case $pm in
+        apt)
+            dpkg-query -W -f='${Status}|${Version}\n' "$pkg" 2>/dev/null |
+                awk -F'|' '$1 == "install ok installed" { print $2; exit }'
+            ;;
+        dnf|yum)
+            rpm -q --qf '%{VERSION}-%{RELEASE}' "$pkg" 2>/dev/null || true
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+package_installed() {
+    local pkg=$1 pm
+    pm=$(package_manager)
+    case $pm in
+        apt) [[ -n $(package_current "$pkg") ]] ;;
+        dnf|yum) rpm -q "$pkg" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+package_candidate() {
+    local pkg=$1 pm
+    pm=$(package_manager)
+    case $pm in
+        apt) apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/ { print $2; exit }' || true ;;
+        dnf|yum)
+            if command -v dnf >/dev/null 2>&1; then
+                dnf -q repoquery --latest-limit 1 --qf '%{version}-%{release}' "$pkg" 2>/dev/null | head -n 1
+            else
+                yum -q repoquery --latest-limit 1 --qf '%{version}-%{release}' "$pkg" 2>/dev/null | head -n 1
+            fi
+            ;;
+        *) true ;;
+    esac
+}
+
+package_upgrade() {
+    local pkg=$1 pm
+    pm=$(package_manager)
+    case $pm in
+        apt) DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "$pkg" ;;
+        dnf) dnf -y upgrade "$pkg" ;;
+        yum) yum -y upgrade "$pkg" ;;
+        *) die "未检测到 apt / dnf，无法更新软件包" ;;
+    esac
+}
+
+first_existing_unit() {
+    local name
+    for name in "$@"; do
+        if service_exists "$name"; then printf '%s' "$name"; return 0; fi
+    done
+    return 1
+}
+
+mysql_unit() {
+    first_existing_unit mysql mysqld mariadb || true
+}
+
+rabbitmq_installed() {
+    service_exists rabbitmq-server || command -v rabbitmqctl >/dev/null 2>&1 || command -v rabbitmq-server >/dev/null 2>&1
+}
+
+nginx_installed() {
+    command -v nginx >/dev/null 2>&1
+}
+
+caddy_installed() {
+    command -v caddy >/dev/null 2>&1
+}
+
+mysql_current_version() {
+    if command -v mysqld >/dev/null 2>&1; then
+        mysqld --version 2>/dev/null | head -n 1
+    elif command -v mysql >/dev/null 2>&1; then
+        mysql --version 2>/dev/null | head -n 1
+    else
+        echo "未安装"
+    fi
+}
+
+mysql_is_mariadb() {
+    mysql_current_version | grep -qi mariadb
+}
+
+mysql_package() {
+    local pkg
+    for pkg in mysql-server mysql-server-8.0 mysql-community-server; do
+        if package_installed "$pkg"; then printf '%s' "$pkg"; return 0; fi
+    done
+    return 1
+}
+
+rabbitmq_current_version() {
+    if command -v rabbitmqctl >/dev/null 2>&1; then
+        rabbitmqctl version 2>/dev/null | head -n 1
+    elif command -v rabbitmq-server >/dev/null 2>&1; then
+        rabbitmq-server --version 2>/dev/null | head -n 1
+    else
+        echo "未安装"
+    fi
+}
+
+nginx_current_version() {
+    if command -v nginx >/dev/null 2>&1; then nginx -v 2>&1 | head -n 1; else echo "未安装"; fi
+}
+
+caddy_current_version() {
+    if command -v caddy >/dev/null 2>&1; then caddy version 2>/dev/null | head -n 1; else echo "未安装"; fi
+}
+
+certbot_current_version() {
+    if command -v certbot >/dev/null 2>&1; then certbot --version 2>&1 | head -n 1; else echo "未安装"; fi
+}
+
+acme_installed() {
+    command -v acme.sh >/dev/null 2>&1 || [[ -x /root/.acme.sh/acme.sh ]]
+}
+
+version_core() {
+    local v=$1
+    if [[ $v =~ ([0-9]+)\.([0-9]+) ]]; then
+        printf '%s.%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    else
+        printf '%s' "$v"
+    fi
+}
+
+latest_goboard_optional() {
+    local file tag=""
+    file=$(mktemp)
+    if github_api_get_try "/repos/$REPO/releases/latest" "$file" 0; then
+        tag=$(json_tag_name "$file")
+    fi
+    rm -f "$file"
+    printf '%s' "${tag:-不可用}"
+}
+
+print_version_stack() {
+    local gb_latest mysql_pkg mysql_cand rabbit_cand nginx_cand caddy_cand
+    gb_latest=$(latest_goboard_optional)
+    mysql_pkg=$(mysql_package 2>/dev/null || true)
+    mysql_cand=""
+    if [[ -n $mysql_pkg ]]; then mysql_cand=$(package_candidate "$mysql_pkg"); fi
+    rabbit_cand=""
+    if package_installed rabbitmq-server; then rabbit_cand=$(package_candidate rabbitmq-server); fi
+    nginx_cand=""
+    if package_installed nginx; then nginx_cand=$(package_candidate nginx); fi
+    caddy_cand=""
+    if package_installed caddy; then caddy_cand=$(package_candidate caddy); fi
+    printf '\n%-18s %-34s %-34s\n' "组件" "当前" "可用"
+    printf '%-18s %-34s %-34s\n' "GoBoard-Mod" "$(current_version)" "$gb_latest"
+    printf '%-18s %-34s %-34s\n' "MySQL" "$(mysql_current_version)" "${mysql_cand:--}"
+    printf '%-18s %-34s %-34s\n' "RabbitMQ" "$(rabbitmq_current_version)" "${rabbit_cand:--}"
+    printf '%-18s %-34s %-34s\n' "Nginx" "$(nginx_current_version)" "${nginx_cand:--}"
+    printf '%-18s %-34s %-34s\n' "Caddy" "$(caddy_current_version)" "${caddy_cand:--}"
+    printf '%-18s %-34s %-34s\n' "Certbot" "$(certbot_current_version)" "-"
+    if acme_installed; then printf '%-18s %-34s %-34s\n' "acme.sh" "已安装" "-"; else printf '%-18s %-34s %-34s\n' "acme.sh" "未安装" "-"; fi
+}
+
+all_in_one_check() {
+    echo "正在检查当前栈版本（不改动任何组件）..."
+    print_version_stack
+    echo
+    echo "选择要更新的项目请在 '系统组件更新' 子菜单中执行；不会自动 reboot VPS。"
+}
+
+mysql_update_menu() {
+    local pkg current candidate unit core
+    require_tty
+    if mysql_is_mariadb; then
+        die "检测到 MariaDB。GoBoard-Mod 需要 MySQL 8.0.19+，不会自动在 MariaDB 上升级；请先迁移。"
+    fi
+    if ! package_installed mysql-server && ! package_installed mysql-server-8.0 && ! package_installed mysql-community-server; then
+        echo "未通过 apt/dnf 安装 MySQL 包，跳过。当前版本：$(mysql_current_version)"
+        return 0
+    fi
+    pkg=$(mysql_package)
+    current=$(mysql_current_version)
+    candidate=$(package_candidate "$pkg" 2>/dev/null || true)
+    [[ $candidate == "(none)" ]] && candidate=""
+    echo "MySQL 当前：$current"
+    echo "可升级版本：${candidate:-无}"
+    if [[ -z $candidate || $candidate == "$current" ]]; then
+        echo "MySQL 已是可用最新版本，无需升级。"
+        return 0
+    fi
+    core=$(version_core "$candidate")
+    if [[ $core != "8.0" ]]; then
+        echo "检测到候选版本为 $candidate（$core），不是 8.0.x。为避免意外跨 major（8.4/9.x）或切换 MariaDB，本次不自动升级；请按官方文档手动处理。"
+        return 0
+    fi
+    unit=$(mysql_unit)
+    [[ -n $unit ]] || { echo "未检测到本机 MySQL systemd 服务（可能使用远程数据库），跳过。"; return 1; }
+    confirm "先做完整数据库备份，再升级 MySQL 包 $pkg（$current -> $candidate）？" || return 0
+    manual_backup || die "升级前数据库备份失败，已中止 MySQL 升级"
+    package_refresh
+    package_upgrade "$pkg" || die "MySQL 包升级失败"
+    systemctl restart "$unit" || die "MySQL 重启失败"
+    systemctl is-active --quiet "$unit" || die "MySQL 服务未 active"
+    echo "MySQL 已重启并 active。正在重启/确认 GoBoard-Mod..."
+    start_service || die "MySQL 升级后 GoBoard-Mod 未就绪，请查看 journalctl"
+    echo "MySQL 与 GoBoard-Mod 均已 active。"
+}
+
+rabbitmq_update_menu() {
+    local current candidate unit
+    require_tty
+    if ! rabbitmq_installed; then
+        echo "GoBoard-Mod hiện không sử dụng RabbitMQ và máy chủ chưa cài đặt — không cần cài thêm để tiết kiệm tài nguyên VPS"
+        return 0
+    fi
+    current=$(rabbitmq_current_version)
+    candidate=$(package_candidate rabbitmq-server 2>/dev/null || true)
+    [[ $candidate == "(none)" ]] && candidate=""
+    echo "RabbitMQ 当前：$current"
+    echo "可升级版本：${candidate:-无}"
+    if [[ -z $candidate || $candidate == "$current" ]]; then
+        echo "RabbitMQ 已是可用最新版本。"
+        return 0
+    fi
+    confirm "确认升级 RabbitMQ 包 rabbitmq-server（$current -> $candidate）？" || return 0
+    package_refresh
+    package_upgrade rabbitmq-server || die "RabbitMQ 升级失败"
+    unit=$(first_existing_unit rabbitmq-server || true)
+    [[ -n $unit ]] && systemctl restart "$unit"
+    if [[ -n $unit ]] && ! systemctl is-active --quiet "$unit"; then
+        die "RabbitMQ 升级后未 active，请查看 journalctl -u $unit"
+    fi
+    echo "RabbitMQ 已升级。"
+}
+
+update_nginx() {
+    nginx_installed || { echo "Nginx 未安装，跳过。"; return 0; }
+    local current candidate
+    current=$(nginx_current_version)
+    candidate=$(package_candidate nginx 2>/dev/null || true)
+    [[ $candidate == "(none)" ]] && candidate=""
+    echo "Nginx 当前：$current"
+    echo "可升级版本：${candidate:-无}"
+    [[ -n $candidate && $candidate != "$current" ]] || { echo "Nginx 已是可用最新版本。"; return 0; }
+    confirm "升级 Nginx 并在 reload 前执行 nginx -t？" || return 0
+    package_refresh
+    package_upgrade nginx || die "Nginx 升级失败"
+    if ! nginx -t; then
+        die "nginx -t 失败，已拒绝 reload；请修复配置"
+    fi
+    systemctl reload nginx 2>/dev/null || nginx -s reload
+    service_active nginx || die "Nginx reload 后未 active"
+    echo "Nginx 已升级并通过 nginx -t。"
+}
+
+update_caddy() {
+    caddy_installed || { echo "Caddy 未安装，跳过。"; return 0; }
+    local current candidate
+    current=$(caddy_current_version)
+    candidate=$(package_candidate caddy 2>/dev/null || true)
+    [[ $candidate == "(none)" ]] && candidate=""
+    echo "Caddy 当前：$current"
+    echo "可升级版本：${candidate:-无}"
+    [[ -n $candidate && $candidate != "$current" ]] || { echo "Caddy 已是可用最新版本。"; return 0; }
+    confirm "升级 Caddy 并在 reload 前执行 caddy validate？" || return 0
+    package_refresh
+    package_upgrade caddy || die "Caddy 升级失败"
+    if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; then
+        die "caddy validate 失败，已拒绝 reload；请修复配置"
+    fi
+    systemctl reload caddy 2>/dev/null || systemctl restart caddy
+    service_active caddy || die "Caddy reload 后未 active"
+    echo "Caddy 已升级并通过 validate。"
+}
+
+update_ssl_tools() {
+    require_tty
+    if command -v certbot >/dev/null 2>&1; then
+        local current candidate
+        current=$(certbot_current_version)
+        candidate=$(package_candidate certbot 2>/dev/null || true)
+        [[ $candidate == "(none)" ]] && candidate=""
+        echo "Certbot 当前：$current；可用：${candidate:-无}"
+        if [[ -n $candidate && $candidate != "$current" ]]; then
+            if confirm "升级 Certbot 包？"; then
+                package_refresh
+                package_upgrade certbot || die "Certbot 升级失败"
+            fi
+        fi
+    fi
+    if acme_installed; then
+        local acme
+        acme=$(command -v acme.sh 2>/dev/null || echo /root/.acme.sh/acme.sh)
+        echo "检测到 acme.sh：$acme"
+        if confirm "执行 acme.sh --upgrade 更新 acme.sh？"; then
+            "$acme" --upgrade || warn "acme.sh 自动更新失败，可稍后手动执行"
+        fi
+    fi
+    if ! command -v certbot >/dev/null 2>&1 && ! acme_installed; then
+        echo "未检测到 Certbot / acme.sh，跳过 SSL 工具更新。"
+    fi
+}
+
+renew_certificates() {
+    require_tty
+    if command -v certbot >/dev/null 2>&1; then
+        echo "1) certbot renew --dry-run（只验证续期流程）"
+        echo "2) certbot renew（真实续期）"
+        local choice
+        read -rp "选择 [1]: " choice </dev/tty || die "已取消"
+        choice=${choice:-1}
+        case $choice in
+            1) if confirm "执行 certbot renew --dry-run？"; then certbot renew --dry-run; fi ;;
+            2) if confirm "立即真实续期 Certbot 证书？"; then certbot renew; fi ;;
+            *) echo "已取消。" ;;
+        esac
+    fi
+    if acme_installed; then
+        local acme
+        acme=$(command -v acme.sh 2>/dev/null || echo /root/.acme.sh/acme.sh)
+        if confirm "执行 acme.sh --cron（续期已安装证书）？"; then
+            "$acme" --cron || die "acme.sh 续期失败"
+        fi
+    fi
+    if ! command -v certbot >/dev/null 2>&1 && ! acme_installed; then
+        echo "未检测到 Certbot / acme.sh。"
+    fi
+}
+
+update_essentials() {
+    local pm pkg installed=()
+    pm=$(package_manager)
+    [[ $pm != none ]] || die "未检测到 apt / dnf"
+    for pkg in ca-certificates openssl curl jq gzip tzdata systemd; do
+        if package_installed "$pkg"; then installed+=("$pkg"); fi
+    done
+    ((${#installed[@]})) || { echo "没有检测到可更新的基础包。"; return 0; }
+    echo "将只升级已安装的基础包：${installed[*]}"
+    confirm "升级这些基础包（不 reboot）？" || return 0
+    package_refresh
+    for pkg in "${installed[@]}"; do
+        package_upgrade "$pkg" || die "升级 $pkg 失败"
+    done
+    echo "基础包已升级；未自动 reboot。"
+}
+
+security_updates() {
+    local pm
+    pm=$(package_manager)
+    [[ $pm != none ]] || die "未检测到 apt / dnf"
+    case $pm in
+        apt)
+            local pkgs
+            pkgs=$(apt list --upgradable 2>/dev/null | awk -F/ '/security/ { print $1 }')
+            if [[ -z $pkgs ]]; then
+                echo "当前没有检测到 security 源的可升级包（可先 apt-get update）。"
+                return 0
+            fi
+            echo "将升级 security 包：$pkgs"
+            confirm "执行安全更新（不 reboot）？" || return 0
+            package_refresh
+            # shellcheck disable=SC2086
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade $pkgs || die "安全更新失败"
+            ;;
+        dnf|yum)
+            local cmd=$pm
+            confirm "执行 $cmd update --security（不 reboot）？" || return 0
+            "$cmd" -y update --security || die "安全更新失败"
+            ;;
+    esac
+    echo "安全更新完成；未自动 reboot。"
+}
+
+update_installer_script() {
+    local file
+    require_tty
+    file=$(fetch_main_installer)
+    if ! bash -n "$file"; then
+        rm -f "$file"
+        die "下载的 install.sh 未通过 bash -n"
+    fi
+    echo "已下载 install.sh 并通过 bash -n。"
+    if confirm "用仓库 main 的 install.sh 覆盖 /usr/local/bin/goboard？"; then
+        install -D -m 755 "$file" /usr/local/bin/goboard
+        echo "已更新 /usr/local/bin/goboard。当前菜单进程仍使用旧脚本，重新运行 goboard 生效。"
+        rm -f "$file"
+    else
+        rm -f "$file"
+    fi
+}
+
+auto_backup_menu() {
     local choice time keep endpoint region bucket prefix access secret
     require_tty
     while true; do
         echo
-        echo "=== 自动备份设置 ==="
+        echo "=== 自动备份配置（沿用 GoBoard-Mod 原始调度）==="
         run_goboard backup-settings 2>/dev/null || true
         cat <<'MENU'
-  1) 修改备份时间与保留份数
+  1) 修改每天备份时间与本地保留份数
   2) 配置 S3 / MinIO 上传
   3) 关闭 S3 上传
-  4) 查看备份列表
-  5) 立即手动备份
   0) 返回
 MENU
-        read -rp "请选择: " choice || return 0
+        read -rp "请选择: " choice </dev/tty || return 0
         case $choice in
             1)
-                time=$(with_conf "$CONF" runuser -u goboard -- "$BIN_DIR/goboard" backup-settings --show 2>/dev/null | sed -n 's/.*"time": "\(.*\)".*/\1/p' | head -1)
+                time=$(run_goboard backup-settings --show 2>/dev/null | sed -n 's/.*"time": "\(.*\)".*/\1/p' | head -n 1)
                 time=${time:-03:30}
                 ask time "每天备份时间（HH:MM）" '^([01][0-9]|2[0-3]):[0-5][0-9]$'
-                keep=$(with_conf "$CONF" runuser -u goboard -- "$BIN_DIR/goboard" backup-settings --show 2>/dev/null | sed -n 's/.*"keep": \([0-9]*\).*/\1/p' | head -1)
-                ask keep "本地保留份数" '^[0-9]{1,3}$'
-                run_goboard backup-settings --time "$time" --keep "$keep" >/dev/null ||
-                    die "保存备份设置失败"
+                keep=$(run_goboard backup-settings --show 2>/dev/null | sed -n 's/.*"keep": \([0-9]*\).*/\1/p' | head -n 1)
+                ask keep "本地保留份数（1-100）" '^[0-9]{1,3}$'
+                run_goboard backup-settings --time "$time" --keep "$keep" >/dev/null || die "保存备份设置失败"
                 start_service || die "重启服务失败"
                 echo "已保存并生效。"
                 ;;
@@ -515,11 +1628,12 @@ MENU
                 ask prefix "存储目录（可留空）" '^[A-Za-z0-9_./-]*$'
                 ask access "访问密钥 ID" '^[^[:space:]]+$'
                 while true; do
-                    read -rsp "访问密钥 Secret（输入不回显）：" secret || die "已取消"
+                    IFS= read -rsp "访问密钥 Secret（输入不回显）：" secret </dev/tty || die "已取消"
                     echo
                     [[ -n $secret ]] && break
                 done
-                printf '%s\n' "$secret" | run_goboard backup-settings --upload-enabled --endpoint "$endpoint" --region "$region" --bucket "$bucket" --prefix "$prefix" --access-key "$access" --secret-key-stdin >/dev/null ||
+                printf '%s\n' "$secret" | run_goboard backup-settings --upload-enabled --endpoint "$endpoint" \
+                    --region "$region" --bucket "$bucket" --prefix "$prefix" --access-key "$access" --secret-key-stdin >/dev/null ||
                     die "保存 S3 设置失败"
                 start_service || die "重启服务失败"
                 echo "已保存并生效。"
@@ -529,11 +1643,133 @@ MENU
                 start_service || die "重启服务失败"
                 echo "已关闭 S3 上传。"
                 ;;
-            4)
-                list_backups
+            0) return 0 ;;
+            *) echo "无效选择。" ;;
+        esac
+    done
+}
+
+backup_menu() {
+    local choice
+    require_tty
+    while true; do
+        echo
+        echo "=== 数据库备份 ==="
+        cat <<'MENU'
+  1) 立即手动备份（mysqldump --single-transaction --routines --triggers，校验并打印路径/大小）
+  2) 查看/修改自动备份配置（03:30、保留份数、S3/MinIO、.json 记录）
+  3) 列出备份文件
+  0) 返回
+MENU
+        read -rp "请选择: " choice </dev/tty || return 0
+        case $choice in
+            1) manual_backup ;;
+            2) auto_backup_menu ;;
+            3) list_backups ;;
+            0) return 0 ;;
+            *) echo "无效选择。" ;;
+        esac
+    done
+}
+
+validate_restore_file() {
+    local file=$1
+    [[ -n $file ]] || die "没有指定备份文件"
+    [[ $file == /* ]] || die "请使用绝对路径：$file"
+    [[ -f $file ]] || die "文件不存在：$file"
+    [[ -s $file ]] || die "文件为空：$file"
+    case $file in
+        *.sql|*.sql.gz) ;;
+        *) die "只支持 .sql 或 .sql.gz 文件：$file" ;;
+    esac
+    if [[ $file == *.gz ]]; then
+        command -v gzip >/dev/null 2>&1 || die "缺少 gzip，无法校验 .sql.gz"
+        gzip -t "$file" || die "gzip 校验失败：$file"
+    fi
+}
+
+recovery_commands() {
+    local backup=$1
+    cat <<REC
+如果恢复失败，可用导入前备份恢复：
+systemctl stop goboard
+runuser -u goboard -- $BIN_DIR/goboard restore --file '$backup' --yes
+systemctl start goboard
+# 或：goboard rollback（选择对应回滚点/恢复方式）
+REC
+}
+
+restore_database_file() {
+    local file=$1 pre
+    validate_restore_file "$file"
+    pre=$(backup_now) || die "导入前备份失败，已中止恢复"
+    echo "导入前备份：$pre"
+    stop_service
+    RECOVERY_HINT=$(recovery_commands "$pre")
+    if ! restore_db_file "$file"; then
+        RECOVERY_HINT=""
+        die "恢复数据库失败；可用导入前备份恢复"
+    fi
+    if ! start_service; then
+        RECOVERY_HINT=""
+        die "数据库已恢复，但服务启动/健康检查失败"
+    fi
+    RECOVERY_HINT=""
+    echo "数据库已恢复并启动；启动过程已执行最新 schema 迁移。"
+}
+
+import_xboard() {
+    local pre
+    require_tty
+    echo "从 Xboard / v2board 导入会先创建当前数据库备份，并停止 GoBoard-Mod 服务。"
+    confirm "继续导入？" || return 0
+    pre=$(backup_now) || die "导入前备份失败，已中止导入"
+    echo "导入前备份：$pre"
+    stop_service
+    RECOVERY_HINT=$(recovery_commands "$pre")
+    if run_goboard_tty import; then
+        if ! start_service; then
+            RECOVERY_HINT=""
+            die "导入完成，但服务启动失败"
+        fi
+        RECOVERY_HINT=""
+        echo "导入完成。"
+    else
+        RECOVERY_HINT=""
+        echo "导入失败或已取消；正在尝试重新启动服务。" >&2
+        start_service || true
+        return 1
+    fi
+}
+
+data_menu() {
+    local choice file
+    require_tty
+    while true; do
+        echo
+        echo "=== 数据导入 / 恢复 ==="
+        cat <<'MENU'
+  1) 从备份目录选择一个 .sql.gz 恢复
+  2) 输入外部 .sql / .sql.gz 绝对路径恢复
+  3) 从 Xboard / v2board 导入（原有导入器）
+  0) 返回
+MENU
+        read -rp "请选择: " choice </dev/tty || return 0
+        case $choice in
+            1)
+                choose_backup_file
+                file=$backup_file
+                confirm "确认用 $(basename "$file") 覆盖当前数据库？会先自动备份。" || continue
+                restore_database_file "$file"
                 ;;
-            5)
-                manual_backup
+            2)
+                read -rp "输入 .sql / .sql.gz 的绝对路径: " file </dev/tty || continue
+                validate_restore_file "$file"
+                confirm "确认用 $file 覆盖当前数据库？会先自动备份。" || continue
+                restore_database_file "$file"
+                ;;
+            3)
+                import_xboard
                 ;;
             0) return 0 ;;
             *) echo "无效选择。" ;;
@@ -541,60 +1777,163 @@ MENU
     done
 }
 
-restore_menu() {
-    local file confirm_text
-    require_tty
-    choose_backup_file
-    file=$backup_file
-    echo "恢复会覆盖当前数据库；恢复前会自动创建备份。"
-    confirm "确认用 $(basename "$file") 恢复？" || return 0
-    stop_service
-    if ! restore_db_file "$file"; then
-        die "恢复失败；请查看错误信息并使用恢复前备份"
-    fi
-    if ! start_service; then
-        die "数据库已恢复，但服务启动失败，请查看日志"
-    fi
-    echo "数据库已恢复。"
-}
-
 rollback_menu() {
+    local mode
     require_tty
     choose_rollback_point
-    echo "回滚会恢复旧二进制、页面和数据库；回滚前会先备份当前状态。"
-    confirm "确认回滚到 $(basename "$rollback_point_path")？" || return 0
-    rollback_to_point "$rollback_point_path"
+    echo "回滚方式："
+    echo "  1) 仅二进制 + Web（保留当前数据库，推荐；不会丢订单/流量）"
+    echo "  2) 二进制 + Web + DB 快照（红色危险：会覆盖当前数据库）"
+    read -rp "选择 [1]: " mode </dev/tty || die "已取消"
+    mode=${mode:-1}
+    case $mode in
+        1)
+            confirm "确认仅回滚二进制/Web 到 $(basename "$rollback_point_path")？" || return 0
+            rollback_to_point "$rollback_point_path" 0
+            ;;
+        2)
+            echo "⚠ 危险：将把数据库恢复到该回滚点快照，升级后产生的订单/流量/会话变更会丢失。" >&2
+            confirm "再次确认回滚二进制 + Web + DB？" || return 0
+            rollback_to_point "$rollback_point_path" 1
+            ;;
+        *) echo "无效选择。"; return 1 ;;
+    esac
 }
 
-import_menu() {
-    local backup
-    require_tty
-    echo "从 Xboard / v2board 导入会先创建当前数据库备份，并停止 GoBoard 服务。"
-    confirm "继续导入？" || return 0
-    backup=$(backup_now) || die "导入前备份失败，已中止导入"
-    echo "导入前备份：$backup"
-    stop_service
-    if runuser -u goboard -- "$BIN_DIR/goboard" import; then
-        if ! start_service; then
-            die "导入完成，但服务启动失败，请查看日志"
-        fi
-        echo "导入完成。"
+service_state_label() {
+    local name=$1
+    if ! service_exists "$name"; then
+        echo "未安装"
+    elif service_active "$name"; then
+        echo "active"
     else
-        echo "导入失败或已取消；正在尝试重新启动服务。" >&2
-        start_service || true
-        return 1
+        echo "inactive"
     fi
+}
+
+menu_banner() {
+    local version svc domain mysql nginx caddy rabbit
+    version=$(current_version)
+    if service_active "$SERVICE"; then svc="active"; else svc="inactive"; fi
+    domain=$(domain_value)
+    mysql=$(mysql_current_version)
+    nginx=$(service_state_label nginx)
+    caddy=$(service_state_label caddy)
+    rabbit=$(service_state_label rabbitmq-server)
+    echo "================ GoBoard-Mod ================"
+    printf '版本: %s | systemd(%s): %s\n' "$version" "$SERVICE" "$svc"
+    printf '域名: %s | MySQL: %s\n' "${domain:-未设置}" "$mysql"
+    printf 'Nginx: %s | Caddy: %s | RabbitMQ: %s\n' "$nginx" "$caddy" "$rabbit"
 }
 
 show_status() {
-    echo "GoBoard $("$BIN_DIR/goboard" version 2>/dev/null || echo unknown)"
-    systemctl is-active --quiet "$SERVICE" && echo "服务状态：运行中" || echo "服务状态：已停止"
-    if systemctl is-active --quiet "$SERVICE"; then
-        echo "后台地址： $(run_goboard admin-path 2>/dev/null || echo 未知)"
-        echo "监听地址： $(env_value GOBOARD_LISTEN)"
-    fi
-    echo "配置文件： $CONF"
-    echo "自动备份： $(backup_dir)"
+    menu_banner
+    echo
+    systemctl status "$SERVICE" --no-pager -l 2>/dev/null || true
+}
+
+connection_info() {
+    local domain url admin_path listen backup
+    domain=$(domain_value)
+    listen=$(env_value GOBOARD_LISTEN)
+    backup=$(backup_dir)
+    if [[ -n $domain ]]; then url="https://$domain/"; else url="http://${listen:-127.0.0.1:8080}/"; fi
+    admin_path=$(run_goboard admin-path 2>/dev/null || true)
+    cat <<INFO
+
+面板 URL:       $url
+后台路径:       ${admin_path:-未知（可运行 goboard admin-path）}
+域名:           ${domain:-未设置}
+安装目录:       $BIN_DIR
+Web 目录:       $(env_value GOBOARD_WEB_DIR)
+配置文件:       $CONF（内容含密钥，不在此处打印）
+备份目录:       $backup
+日志:           journalctl -u $SERVICE -f
+服务名:         $SERVICE
+监听地址:       ${listen:-127.0.0.1:8080}
+菜单命令:       /usr/local/bin/goboard（或 goboard）
+MySQL 版本:     $(mysql_current_version)
+Nginx:          $(nginx_current_version)
+Caddy:          $(caddy_current_version)
+RabbitMQ:       $(rabbitmq_current_version)
+
+提示：需要查看 DB 密码/JWT secret 时请主动打开 $CONF；菜单不会自动打印。
+INFO
+}
+
+service_menu() {
+    local choice
+    require_tty
+    while true; do
+        echo
+        menu_banner
+        cat <<'MENU'
+  1) 启动 GoBoard-Mod
+  2) 停止 GoBoard-Mod
+  3) 重启 GoBoard-Mod
+  4) 状态（systemd + banner）
+  5) 实时日志（journalctl -f）
+  6) 查看全部组件版本
+  0) 返回
+MENU
+        read -rp "请选择: " choice </dev/tty || return 0
+        case $choice in
+            1) start_service && echo "已启动" ;;
+            2) confirm "确认停止 GoBoard-Mod？" && stop_service && echo "已停止" ;;
+            3) confirm "确认重启 GoBoard-Mod？" && start_service && echo "已重启" ;;
+            4) show_status ;;
+            5) service_logs follow ;;
+            6) print_version_stack ;;
+            0) return 0 ;;
+            *) echo "无效选择。" ;;
+        esac
+    done
+}
+
+system_menu() {
+    local choice domain email
+    require_tty
+    while true; do
+        echo
+        echo "=== 系统组件更新（只处理已安装组件）==="
+        cat <<'MENU'
+  1) All-in-one Check（GoBoard/MySQL/RabbitMQ/Nginx/Caddy/SSL）
+  2) 更新 Nginx（nginx -t 后才 reload）
+  3) 更新 Caddy（caddy validate 后才 reload）
+  4) 更新 SSL 工具（Certbot / acme.sh）
+  5) 续期证书（dry-run 或真实续期）
+  6) 升级已安装的基础包（ca-certificates/openssl/curl/jq/gzip/tzdata/systemd）
+  7) 安全更新（security updates，不 reboot）
+  8) 更新 /usr/local/bin/goboard（从仓库 main 下载并 bash -n）
+  9) 重新配置域名/反代/SSL
+  0) 返回
+MENU
+        read -rp "请选择: " choice </dev/tty || return 0
+        case $choice in
+            1) all_in_one_check ;;
+            2) update_nginx ;;
+            3) update_caddy ;;
+            4) update_ssl_tools ;;
+            5) renew_certificates ;;
+            6) update_essentials ;;
+            7) security_updates ;;
+            8) update_installer_script ;;
+            9)
+                domain=$(domain_value)
+                if [[ -z $domain ]]; then
+                    if tty_available; then ask domain "域名" '^[A-Za-z0-9.-]+$'; else die "未设置域名"; fi
+                fi
+                email=${EMAIL:-}
+                if [[ -z $email ]]; then
+                    if tty_available; then ask email "证书邮箱（可留空）" '^([^[:space:]@]+@[^[:space:]@]+)?$' || true; fi
+                fi
+                if [[ -n $email ]]; then validate_email "$email"; fi
+                configure_web "$domain" "$email" || true
+                ;;
+            0) return 0 ;;
+            *) echo "无效选择。" ;;
+        esac
+    done
 }
 
 menu() {
@@ -602,38 +1941,34 @@ menu() {
     require_tty
     install_declared_user
     ensure_conf
+    INTERACTIVE=1
     while true; do
         echo
-        echo "================ GoBoard ================"
-        show_status
+        menu_banner
         cat <<'MENU'
-  1) 更新（自动创建二进制+数据库回滚点）
-  2) 手动备份数据库
-  3) 管理自动备份（03:30 / 保留份数 / S3）
-  4) 从备份恢复数据库
-  5) 从 Xboard / v2board 导入
-  6) 启动服务
-  7) 停止服务
-  8) 重启服务
-  9) 查看日志
- 10) 版本回滚
- 11) 查看后台地址
-  0) 退出
+  1) 更新 GoBoard-Mod 到最新版/指定标签（SHA-256 + 回滚点 + 自动回滚）
+  2) 回滚（可选保留当前 DB 或连同 DB 快照）
+  3) 数据库备份（手动/自动 03:30/保留份数/S3/列表）
+  4) 数据库导入/恢复（备份列表/外部路径/Xboard/v2board）
+  5) 更新 MySQL 8.0（检查版本 + 备份后升级）
+  6) 更新 RabbitMQ（仅已安装）
+  7) 更新其他系统组件（Nginx/Caddy/SSL/OS/脚本/All-in-one）
+  8) 服务管理（启动/停止/重启/状态/日志/版本）
+  9) 连接信息与路径
+ 10) 退出
 MENU
-        read -rp "请选择: " choice || return 0
+        read -rp "请选择: " choice </dev/tty || return 0
         case $choice in
             1) update ;;
-            2) manual_backup ;;
+            2) rollback_menu ;;
             3) backup_menu ;;
-            4) restore_menu ;;
-            5) import_menu ;;
-            6) start_service && echo "已启动" ;;
-            7) stop_service && echo "已停止" ;;
-            8) start_service && echo "已重启" ;;
-            9) service_logs follow ;;
-            10) rollback_menu ;;
-            11) run_goboard admin-path ;;
-            0) return 0 ;;
+            4) data_menu ;;
+            5) mysql_update_menu ;;
+            6) rabbitmq_update_menu ;;
+            7) system_menu ;;
+            8) service_menu ;;
+            9) connection_info ;;
+            10) return 0 ;;
             *) echo "无效选择。" ;;
         esac
     done
@@ -641,62 +1976,151 @@ MENU
 
 usage() {
     cat <<'USAGE'
-用法：sudo bash install.sh [命令]
-  不带参数       未安装时交互安装；已安装时打开管理菜单
-  menu           打开管理菜单
-  update         更新（下载发布包、创建回滚点、失败自动回滚）
-  backup         立即备份数据库
-  backup-settings [参数]
-                 查看或修改备份设置，参数同 goboard backup-settings --help
-  restore        从备份恢复数据库（恢复前强制备份）
-  rollback       回滚到之前的版本
-  import         从 Xboard / v2board 导入数据（导入前强制备份）
-  start|stop|restart|status|logs
-  admin-path     查看后台地址
-  -h, --help     显示帮助
+用法：sudo bash install.sh [选项] [命令]
+      curl -fsSL <install.sh-url> | sudo bash -s -- --domain panel.example.com --email you@example.com
+
+命令：
+  install                全新安装（已安装时拒绝）
+  update                 更新（最新 Release 或 --version 指定标签）
+  rollback               回滚（交互选择；无 TTY 时恢复最新回滚点含 DB）
+  backup                 立即手动备份数据库（--single-transaction --routines --triggers）
+  import [file]          有 file 时恢复 .sql/.sql.gz；无 file 时进入数据导入/恢复菜单
+  restore [file]         恢复 .sql/.sql.gz；无 file 时进入数据导入/恢复菜单
+  import-xboard          直接运行 Xboard/v2board 导入器
+  backup-settings [参数] 透传给 GoBoard-Mod 的 backup-settings（如 --show/--time/--keep/S3）
+  status                 状态
+  logs [follow]          日志
+  start|stop|restart     systemd 服务控制
+  admin-path             查看后台路径
+  service                打开服务菜单（需要 TTY）
+  menu                   打开管理菜单（需要 TTY）
+
+选项：
+  --domain <host>        面板域名；全新安装必须提供（或 TTY 交互输入）
+  --port <port>          全新安装监听端口，默认 8080
+  --email <email>        管理员邮箱；有 Certbot/acme.sh 时也用于 SSL
+  --repo <owner/repo>    默认 g9m2bf684v-ai/GoBoard-Mod
+  --token <pat>          GitHub token；也可用 GITHUB_TOKEN
+  --version <tag>        指定 Release tag；默认 latest
+  -h, --help             显示帮助
 
 环境变量：
-  GOBOARD_REPO     发布仓库，默认 vaxilu/GoBoard
-  GOBOARD_VERSION  指定要安装的版本标签，默认 latest
+  GOBOARD_REPO / GOBOARD_VERSION / GITHUB_TOKEN
+  GOBOARD_DOMAIN / GOBOARD_ADMIN_EMAIL
+  GOBOARD_DB_HOST / GOBOARD_DB_PORT / GOBOARD_DB_NAME / GOBOARD_DB_USER / GOBOARD_DB_PASSWORD
+
+注意：
+  - curl | bash 时不会从 stdin 读取交互输入，所有交互统一读 /dev/tty。
+  - private repo 需要 --token 或 GITHUB_TOKEN；public repo 可直接下载 Release asset。
+  - 传 --token 会出现在进程参数中；生产优先使用 GITHUB_TOKEN 或 API contents 拉取脚本时仅在本机使用。
+  - 更新/回滚/恢复/导入/系统组件升级会在菜单中要求 [y/N] 确认。
 USAGE
 }
 
 main() {
-    require_root
-    if [[ ${1:-} == "-h" || ${1:-} == "--help" ]]; then
+    parse_args "$@"
+    if [[ ${COMMAND:-} == help ]]; then
         usage
         return 0
     fi
+    validate_cli
+    require_root
     require_systemd
-    case ${1:-} in
+    init_github_auth
+    case ${COMMAND:-} in
+        ""|install|menu|update|rollback|backup|import|restore|import-xboard|backup-settings|start|stop|restart|service)
+            acquire_lock
+            ;;
+        status|logs|admin-path) ;;
+        *) die "未知命令：${COMMAND:-}" ;;
+    esac
+    case ${COMMAND:-} in
         "")
-            if [[ -e $CONF ]]; then
+            if current_installed; then
                 require_tty
                 menu
             else
-                require_tty
                 fresh_install
             fi
             ;;
-        menu) menu ;;
-        update) update ;;
-        backup) manual_backup ;;
-        backup-settings)
-            shift
-            [[ -e $CONF ]] || die "尚未安装 GoBoard"
-            runuser -u goboard -- "$BIN_DIR/goboard" backup-settings "$@"
+        install)
+            current_installed && die "GoBoard-Mod 已安装。请运行 update 或 menu"
+            fresh_install
             ;;
-        restore) restore_menu ;;
-        rollback) rollback_menu ;;
-        import) import_menu ;;
-        start) start_service && echo "已启动" ;;
-        stop) stop_service && echo "已停止" ;;
-        restart) start_service && echo "已重启" ;;
-        status) show_status ;;
-        logs) service_logs "${2:-}" ;;
-        admin-path) run_goboard admin-path ;;
-        *) usage; exit 2 ;;
+        menu)
+            require_tty
+            menu
+            ;;
+        update)
+            update
+            ;;
+        rollback)
+            if tty_available; then
+                rollback_menu
+            else
+                local latest
+                latest=$(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -r | head -n 1)
+                [[ -n $latest ]] || die "没有可用的回滚点"
+                rollback_to_point "$latest" 1
+            fi
+            ;;
+        backup)
+            manual_backup
+            ;;
+        import)
+            if [[ -n ${COMMAND_ARG:-} ]]; then
+                restore_database_file "$COMMAND_ARG"
+            else
+                require_tty
+                data_menu
+            fi
+            ;;
+        restore)
+            if [[ -n ${COMMAND_ARG:-} ]]; then
+                restore_database_file "$COMMAND_ARG"
+            else
+                require_tty
+                data_menu
+            fi
+            ;;
+        import-xboard)
+            import_xboard
+            ;;
+        backup-settings)
+            current_installed || die "尚未安装 GoBoard-Mod"
+            runuser -u goboard -- "$BIN_DIR/goboard" backup-settings "${REST_ARGS[@]}"
+            ;;
+        status)
+            show_status
+            ;;
+        logs)
+            service_logs "${COMMAND_ARG:-}"
+            ;;
+        start)
+            start_service && echo "已启动"
+            ;;
+        stop)
+            stop_service && echo "已停止"
+            ;;
+        restart)
+            start_service && echo "已重启"
+            ;;
+        admin-path)
+            run_goboard admin-path
+            ;;
+        service)
+            if tty_available; then service_menu; else show_status; fi
+            ;;
+        help)
+            usage
+            ;;
+        *)
+            usage
+            exit 2
+            ;;
     esac
 }
 
-main "$@"
+if [[ ${GOBOARD_INSTALL_LIBRARY:-0} != 1 ]]; then
+    main "$@"
+fi
