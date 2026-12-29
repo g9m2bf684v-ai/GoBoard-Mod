@@ -152,6 +152,7 @@ func parseProxy(m map[string]any) (db.Server, bool) {
 			return db.Server{}, false
 		}
 		client.FixedPassword = password
+		s.Config.StreamType = ""
 		s.Config.TLSType = node.TLS
 		s.Config.Obfs = ""
 		s.Config.ObfsPassword = ""
@@ -188,8 +189,108 @@ func parseProxy(m map[string]any) (db.Server, bool) {
 			s.Config.Transport = node.TransportTCP
 		}
 		s.Protocol = node.Mieru
+	case "tuic":
+		uuid := strings.TrimSpace(asString(m["uuid"]))
+		password := asString(m["password"])
+		if uuid == "" {
+			return db.Server{}, false
+		}
+		if password == "" {
+			password = uuid
+		}
+		client.FixedUUID, client.FixedPassword = uuid, password
+		s.Config.StreamType = ""
+		s.Config.TLSType = node.TLS
+		s.Config.CongestionControl = firstString(m, "congestion-controller", "congestion_control")
+		if s.Config.CongestionControl == "" {
+			s.Config.CongestionControl = "cubic"
+		}
+		s.Config.UDPRelayMode = firstString(m, "udp-relay-mode", "udp_relay_mode")
+		if s.Config.UDPRelayMode == "" {
+			s.Config.UDPRelayMode = "native"
+		}
+		s.Config.ZeroRTTHandshake = asBool(m["reduce-rtt"]) || asBool(m["zero_rtt_handshake"])
+		s.Config.DisableSNI = asBool(m["disable-sni"]) || asBool(m["disable_sni"])
+		if alpn := asStrings(m["alpn"]); len(alpn) > 0 {
+			client.ALPN = alpn
+		}
+		s.Protocol = node.TUIC
+	case "naive":
+		username, password := asString(m["username"]), asString(m["password"])
+		if username == "" || password == "" {
+			return db.Server{}, false
+		}
+		client.FixedUsername, client.FixedPassword = username, password
+		s.Config.StreamType = ""
+		s.Config.TLSType = node.TLS
+		s.Config.Transport = node.TransportTCP
+		if asBool(m["quic"]) || strings.EqualFold(asString(m["network"]), "udp") {
+			s.Config.Transport = node.TransportUDP
+			s.Config.CongestionControl = firstString(m, "quic-congestion-control", "congestion_control")
+			if s.Config.CongestionControl == "" {
+				s.Config.CongestionControl = "bbr"
+			}
+		}
+		s.Protocol = node.Naive
+	case "hysteria":
+		password := firstString(m, "auth-str", "auth_str", "auth")
+		if password == "" {
+			return db.Server{}, false
+		}
+		client.FixedPassword = password
+		s.Config.StreamType = ""
+		s.Config.TLSType = node.TLS
+		s.Config.UpMbps = parseMbps(m["up"])
+		s.Config.DownMbps = parseMbps(m["down"])
+		if obfs := firstString(m, "obfs"); obfs != "" {
+			s.Config.Obfs = "xplus"
+			s.Config.ObfsPassword = obfs
+		}
+		s.Protocol = node.Hysteria1
+	case "ssr":
+		cipher, password := asString(m["cipher"]), asString(m["password"])
+		protocol := firstString(m, "protocol")
+		obfs := firstString(m, "obfs")
+		if cipher == "" || password == "" || protocol == "" || obfs == "" {
+			return db.Server{}, false
+		}
+		client.FixedPassword = password
+		s.Config.StreamType = ""
+		s.Config.TLSType = node.TLSNone
+		s.Config.Cipher = cipher
+		s.Config.SSRProtocol, s.Config.SSRObfs = protocol, obfs
+		s.Config.SSRProtocolParam = firstString(m, "protocol-param", "protocol_param")
+		s.Config.SSRObfsParam = firstString(m, "obfs-param", "obfs_param")
+		s.Protocol = node.SSR
+	case "wireguard":
+		privateKey := firstString(m, "private-key", "private_key")
+		publicKey := firstString(m, "public-key", "public_key", "peer-public-key", "peer_public_key")
+		if privateKey == "" || publicKey == "" {
+			return db.Server{}, false
+		}
+		s.Config.StreamType = ""
+		s.Config.TLSType = node.TLSNone
+		s.Config.WireGuardPrivateKey = privateKey
+		s.Config.WireGuardPeerPublicKey = publicKey
+		s.Config.WireGuardPresharedKey = firstString(m, "preshared-key", "preshared_key", "pre-shared-key")
+		s.Config.WireGuardAddress = asStrings(m["ip"])
+		if len(s.Config.WireGuardAddress) == 0 {
+			s.Config.WireGuardAddress = asStrings(m["address"])
+		}
+		if len(s.Config.WireGuardAddress) == 0 {
+			return db.Server{}, false
+		}
+		s.Config.WireGuardMTU = asInt(m["mtu"])
+		if s.Config.WireGuardMTU == 0 {
+			s.Config.WireGuardMTU = 1420
+		}
+		for _, value := range asStrings(m["reserved"]) {
+			if n, err := strconv.Atoi(value); err == nil && n >= 0 && n <= 255 {
+				s.Config.WireGuardReserved = append(s.Config.WireGuardReserved, n)
+			}
+		}
+		s.Protocol = node.WireGuard
 	default:
-		// TUIC/Naive/Hysteria v1/SSR/WireGuard and other protocols are not in target yet.
 		return db.Server{}, false
 	}
 	s.Client = client

@@ -96,8 +96,14 @@ func (c Client) applicable(p Protocol, config Config) Client {
 		if config.Decryption != "" {
 			out.Encryption = c.Encryption
 		}
-	case Hysteria:
+	case Hysteria, Hysteria1:
 		out.HopInterval, out.UpMbps, out.DownMbps = c.HopInterval, c.UpMbps, c.DownMbps
+	case TUIC, Naive:
+		// SNI/allow-insecure are filled above when UsesTLS is true; TUIC/Naive
+		// have no transport-specific or uTLS client options.
+	case SSR, WireGuard:
+		// These protocols carry their static peer credentials in node.Config and
+		// have no per-user client-side transport options.
 	case Mieru:
 		out.Multiplexing = c.Multiplexing
 	case Shadowsocks, Socks:
@@ -111,7 +117,8 @@ func (c Client) validate(p Protocol, config Config) error {
 	if err := rejectUnused(c.applicable(p, config), c); err != nil {
 		return err
 	}
-	if config.UsesTLS(p) && !hostnamePattern.MatchString(c.SNI) {
+	needsSNI := config.UsesTLS(p) && !(p == TUIC && config.DisableSNI)
+	if needsSNI && !hostnamePattern.MatchString(c.SNI) {
 		return httpx.Invalid("使用 TLS 时需要填写正确的 SNI 域名")
 	}
 	if config.TLSType == TLSReality {

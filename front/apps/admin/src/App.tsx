@@ -60,8 +60,8 @@ const pages = {
   "/guard": page(() => import("./pages/GuardPage"), "GuardPage"),
   "/machines": page(() => import("./pages/MachinesPage"), "MachinesPage"),
   "/external-nodes": page(
-    () => import("./pages/OutboundsPage"),
-    "OutboundsPage"
+    () => import("./pages/ExternalNodesPage"),
+    "ExternalNodesPage"
   ),
   "/monitor": page(() => import("./pages/NodeMonitorPage"), "NodeMonitorPage"),
   "/audit-rules": page(

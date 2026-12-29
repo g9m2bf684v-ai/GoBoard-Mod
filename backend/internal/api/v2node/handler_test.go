@@ -27,6 +27,8 @@ type fakeBackend struct {
 	enroll       *v2.EnrollResult
 	machineCfg   *v2.MachineConfig
 	nodeErrors   []v2.NodeError
+	auditRules   []v2.AuditRule
+	auditRecords []v2.AuditRecord
 	seenToken    string
 	seenNodeID   int64
 	seenNodeType string
@@ -86,6 +88,13 @@ func (f *fakeBackend) MachineConfig(context.Context, *v2.Machine, string, string
 }
 func (f *fakeBackend) ReportNodeErrors(_ context.Context, _ *v2.Machine, list []v2.NodeError) error {
 	f.nodeErrors = list
+	return nil
+}
+func (f *fakeBackend) AuditRules(context.Context, *db.Server) ([]v2.AuditRule, error) {
+	return f.auditRules, nil
+}
+func (f *fakeBackend) ReportAudit(_ context.Context, _ *db.Server, records []v2.AuditRecord) error {
+	f.auditRecords = records
 	return nil
 }
 
@@ -320,5 +329,32 @@ func TestMachineConfigFailureDoesNotLeak(t *testing.T) {
 	w := request(t, r, http.MethodGet, "/api/v2/server/machine/config", "", map[string]string{"Authorization": "Bearer gvm_x"})
 	if w.Code != http.StatusNotFound || w.Body.Len() != 0 {
 		t.Fatalf("status=%d body=%q", w.Code, w.Body.String())
+	}
+}
+
+func TestAuditRulesAndReport(t *testing.T) {
+	f := newFake()
+	f.auditRules = []v2.AuditRule{{ID: 7, Action: "block", Match: []string{"domain:bad.example"}}}
+	r := testRouter(t, f)
+	base := "/api/v1/server/UniProxy/audit?node_type=v2node&node_id=7&token=node-token"
+	w := request(t, r, http.MethodGet, base, "", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"id":7`) ||
+		!strings.Contains(w.Body.String(), `"match":["domain:bad.example"]`) {
+		t.Fatalf("audit rules = %d %s", w.Code, w.Body.String())
+	}
+	etag := w.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing audit ETag")
+	}
+	if w := request(t, r, http.MethodGet, base, "", map[string]string{"If-None-Match": etag}); w.Code != http.StatusNotModified {
+		t.Fatalf("conditional audit = %d", w.Code)
+	}
+	body := `{"records":[{"user_id":2,"rule_id":7,"action":"block","target":"bad.example:443","network":"tcp","ip":"1.2.3.4","count":3,"time":1700000000}]}`
+	if w := request(t, r, http.MethodPost, base, body, nil); w.Code != http.StatusOK ||
+		len(f.auditRecords) != 1 || f.auditRecords[0].Count != 3 || f.auditRecords[0].RuleID != 7 {
+		t.Fatalf("report audit = %d %s records=%+v", w.Code, w.Body.String(), f.auditRecords)
+	}
+	if w := request(t, r, http.MethodPost, base, `{"records":[{"user_id":2,"unknown":1}]}`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown audit field = %d", w.Code)
 	}
 }

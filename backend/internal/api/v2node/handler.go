@@ -44,6 +44,8 @@ type Backend interface {
 	AliveList(ctx context.Context, server *db.Server) (map[int64]int, error)
 	MachineConfig(ctx context.Context, machine *v2.Machine, ip, version, hostname string) (*v2.MachineConfig, error)
 	ReportNodeErrors(ctx context.Context, machine *v2.Machine, list []v2.NodeError) error
+	AuditRules(ctx context.Context, server *db.Server) ([]v2.AuditRule, error)
+	ReportAudit(ctx context.Context, server *db.Server, records []v2.AuditRecord) error
 }
 
 // Handler implements the v2node HTTP endpoints.
@@ -182,6 +184,34 @@ func (h *Handler) uniProxy(c *gin.Context) {
 			return
 		}
 		writeTaggedJSON(c, config, true)
+	case "audit":
+		if c.Request.Method == http.MethodGet {
+			rules, err := h.Backend.AuditRules(ctx, server)
+			if err != nil {
+				fail(c, err)
+				return
+			}
+			writeTaggedJSON(c, gin.H{"rules": rules}, true)
+			return
+		}
+		if c.Request.Method != http.MethodPost {
+			fail(c, v2.ErrUnauthorized)
+			return
+		}
+		var in struct {
+			Records []v2.AuditRecord `json:"records"`
+		}
+		dec := json.NewDecoder(c.Request.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			fail(c, v2.ErrBadData)
+			return
+		}
+		if err := h.Backend.ReportAudit(ctx, server, in.Records); err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": true})
 	default:
 		fail(c, v2.ErrUnauthorized)
 	}

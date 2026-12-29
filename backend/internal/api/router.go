@@ -22,6 +22,7 @@ import (
 	"goboard/internal/geoip"
 	"goboard/internal/guard"
 	"goboard/internal/httpx"
+	"goboard/internal/legacytheme"
 	"goboard/internal/online"
 	"goboard/internal/queue"
 	"goboard/internal/risk"
@@ -35,29 +36,31 @@ const healthTimeout = 3 * time.Second
 
 // App 是组装好的应用。
 type App struct {
-	Handler     http.Handler
-	Accounts    *service.Accounts
-	Settings    *service.SettingsStore
-	Resets      *service.Resets
-	Orders      *service.Orders
-	Payments    *service.Payments
-	Catalog     *service.Catalog
-	Jobs        *service.Jobs
-	Scheduler   *service.Scheduler
-	Mailer      *service.Mailer
-	Captcha     *service.Captcha
-	Loads       *service.Loads
-	Tickets     *service.Tickets
-	Commissions *service.Commissions
-	Backups     *service.Backups
-	System      *service.System
-	TelegramBot *service.TelegramBot
-	Nodes       *service.Nodes
-	V2Node      *v2nodesvc.Service
-	Risk        *risk.Service
-	Devices     *device.Service
-	SubSites    *service.SubSites
-	Webhooks    *service.Webhooks
+	Handler       http.Handler
+	Accounts      *service.Accounts
+	Settings      *service.SettingsStore
+	Resets        *service.Resets
+	Orders        *service.Orders
+	Payments      *service.Payments
+	Catalog       *service.Catalog
+	Jobs          *service.Jobs
+	Scheduler     *service.Scheduler
+	Mailer        *service.Mailer
+	Captcha       *service.Captcha
+	Loads         *service.Loads
+	Tickets       *service.Tickets
+	Commissions   *service.Commissions
+	Backups       *service.Backups
+	System        *service.System
+	TelegramBot   *service.TelegramBot
+	Nodes         *service.Nodes
+	V2Node        *v2nodesvc.Service
+	Risk          *risk.Service
+	Devices       *device.Service
+	SubSites      *service.SubSites
+	Webhooks      *service.Webhooks
+	LegacyThemes  *legacytheme.Manager
+	ExternalNodes *service.ExternalNodes
 	// TrafficQueue 需要先设置地址才会使用
 	TrafficQueue *queue.Queue
 }
@@ -76,7 +79,7 @@ func (a *App) Run(ctx context.Context) {
 	running.Wait()
 }
 
-func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies []string) (*App, error) {
+func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies []string, themeDir string) (*App, error) {
 	if err := service.EnsurePublicIDs(ctx, s); err != nil {
 		return nil, err
 	}
@@ -87,6 +90,11 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	if err := settings.EnsureNodeKey(ctx); err != nil {
 		return nil, err
 	}
+	legacyThemes, err := legacytheme.New(themeDir)
+	if err != nil {
+		return nil, err
+	}
+	externalNodes := service.NewExternalNodes(s, settings)
 	if err := s.FillConfigTokens(ctx); err != nil {
 		return nil, err
 	}
@@ -125,6 +133,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	subscriptions := service.NewSubscriptions(s, settings, templates)
 	guardSvc := guard.New(s)
 	subscriptions.SetGuard(guardSvc)
+	subscriptions.SetExternal(externalNodes)
 	subSites, err := service.NewSubSites(s, settings)
 	if err != nil {
 		return nil, err
@@ -161,6 +170,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	})
 	scheduler.Every(time.Minute, "保存节点负载", loads.Flush)
 	scheduler.Every(time.Minute, "刷新子站路由", subSites.Reload)
+	scheduler.Every(time.Minute, "刷新外部节点", externalNodes.RunDue)
 	scheduler.Every(service.LastOnlineInterval, "保存最后在线时间", nodes.SaveLastOnline)
 	scheduler.Every(time.Minute, "恢复中断的任务", jobs.RecoverExpired)
 	scheduler.Every(time.Minute, "取消超时订单", func(ctx context.Context) error { return orders.CancelOverdue(ctx, time.Now()) })
@@ -213,7 +223,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 		Routes: routes, Loads: loads,
 		Backups: backups, System: system,
 		Commissions: commissions, Withdrawals: withdrawals, TelegramBot: bot, V2Node: v2node, Risk: riskSvc, Devices: devices, Guard: guardSvc,
-		SubSites: subSites, Webhooks: webhooks,
+		SubSites: subSites, Webhooks: webhooks, LegacyThemes: legacyThemes, ExternalNodes: externalNodes,
 	}).Register(r.Group("/api/v1/admin"))
 	(&client.Handler{Subscriptions: subscriptions, Settings: settings, Devices: devices, Risk: riskSvc}).Register(r)
 	(&staff.Handler{Accounts: accounts, Devices: devices}).Register(r.Group("/api/v1/staff"))
@@ -223,7 +233,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 		Handler: r, Accounts: accounts, Settings: settings, Resets: resets, Catalog: catalog, Orders: orders, Jobs: jobs, Scheduler: scheduler,
 		Payments: payments, Mailer: mailer, Captcha: captcha, Tickets: tickets, Loads: loads, Commissions: commissions, TelegramBot: bot, Backups: backups,
 		System: system, Nodes: nodes, V2Node: v2node, Risk: riskSvc, Devices: devices, SubSites: subSites,
-		Webhooks: webhooks, TrafficQueue: trafficQueue,
+		Webhooks: webhooks, LegacyThemes: legacyThemes, ExternalNodes: externalNodes, TrafficQueue: trafficQueue,
 	}, nil
 }
 

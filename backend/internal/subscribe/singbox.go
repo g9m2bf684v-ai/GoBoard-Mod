@@ -383,6 +383,43 @@ func singBoxOutbound(e endpoint, v version) (object, error) {
 		if options := simpleObfs(c); options != "" {
 			o["plugin"], o["plugin_opts"] = "obfs-local", options
 		}
+	case node.Hysteria1:
+		o["type"], o["auth_str"] = "hysteria", e.password()
+		up, down := client.UpMbps, client.DownMbps
+		if up == 0 {
+			up = c.UpMbps
+		}
+		if down == 0 {
+			down = c.DownMbps
+		}
+		if up > 0 {
+			o["up_mbps"] = up
+		}
+		if down > 0 {
+			o["down_mbps"] = down
+		}
+		if c.Obfs == "xplus" && c.ObfsPassword != "" {
+			o["obfs"] = c.ObfsPassword
+		}
+	case node.TUIC:
+		o["type"], o["uuid"], o["password"] = "tuic", e.uuid(), e.password()
+		o["congestion_control"], o["udp_relay_mode"] = c.CongestionControl, c.UDPRelayMode
+		o["zero_rtt_handshake"] = c.ZeroRTTHandshake
+	case node.Naive:
+		o["type"], o["username"], o["password"] = "naive", e.username(), e.password()
+		if c.Transport == node.TransportUDP {
+			o["quic"], o["quic_congestion_control"] = true, c.CongestionControl
+		}
+	case node.WireGuard:
+		o["type"] = "wireguard"
+		o["local_address"], o["private_key"] = c.WireGuardAddress, c.WireGuardPrivateKey
+		o["peer_public_key"], o["mtu"] = c.WireGuardPeerPublicKey, c.WireGuardMTU
+		if c.WireGuardPresharedKey != "" {
+			o["pre_shared_key"] = c.WireGuardPresharedKey
+		}
+		if len(c.WireGuardReserved) > 0 {
+			o["reserved"] = c.WireGuardReserved
+		}
 	case node.Hysteria:
 		o["type"], o["password"] = "hysteria2", e.password()
 		if c.Obfs == node.ObfsSalamander {
@@ -416,6 +453,9 @@ func singBoxOutbound(e endpoint, v version) (object, error) {
 	}
 	tls, err := singBoxTLS(e)
 	if tls != nil {
+		if s.Protocol == node.TUIC {
+			tls["alpn"] = []string{"h3"}
+		}
 		o["tls"] = tls
 	}
 	return o, err

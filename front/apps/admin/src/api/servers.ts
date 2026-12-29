@@ -92,6 +92,20 @@ export interface ServerConfig {
   padding_scheme?: string[]
   transport?: string
   traffic_pattern?: string
+  congestion_control?: string
+  udp_relay_mode?: string
+  zero_rtt_handshake?: boolean
+  disable_sni?: boolean
+  ssr_protocol?: string
+  ssr_obfs?: string
+  ssr_protocol_param?: string
+  ssr_obfs_param?: string
+  wireguard_private_key?: string
+  wireguard_peer_public_key?: string
+  wireguard_preshared_key?: string
+  wireguard_address?: string[]
+  wireguard_mtu?: number
+  wireguard_reserved?: number[]
 }
 
 // 只影响订阅内容、不下发给节点的参数

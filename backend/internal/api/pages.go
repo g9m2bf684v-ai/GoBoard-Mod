@@ -12,7 +12,7 @@ func (a *App) ServePages(ctx context.Context, dir string) error {
 	if err := a.Settings.HostPages(ctx); err != nil {
 		return err
 	}
-	pages, err := web.New(dir, a.Settings, user.PublicConfig, a.Handler, a.SubSites)
+	pages, err := web.New(dir, a.Settings, user.PublicConfig, a.Handler, a.SubSites, a.LegacyThemes)
 	if err != nil {
 		return err
 	}

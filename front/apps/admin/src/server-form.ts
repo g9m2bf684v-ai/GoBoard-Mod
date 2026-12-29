@@ -63,6 +63,20 @@ export interface ServerFields {
   paddingScheme: string
   transport: string
   trafficPattern: string
+  congestionControl: string
+  udpRelayMode: string
+  zeroRtt: boolean
+  disableSni: boolean
+  ssrProtocol: string
+  ssrObfs: string
+  ssrProtocolParam: string
+  ssrObfsParam: string
+  wireGuardPrivateKey: string
+  wireGuardPeerPublicKey: string
+  wireGuardPresharedKey: string
+  wireGuardAddress: string
+  wireGuardMTU: string
+  wireGuardReserved: string
 
   sni: string
   clientHost: string
@@ -149,6 +163,21 @@ export class ServerForm {
       paddingScheme: config.padding_scheme?.join("\n") ?? "",
       transport: config.transport ?? "TCP",
       trafficPattern: config.traffic_pattern ?? "",
+      congestionControl: config.congestion_control ?? "cubic",
+      udpRelayMode: config.udp_relay_mode ?? "native",
+      zeroRtt: config.zero_rtt_handshake ?? false,
+      disableSni: config.disable_sni ?? false,
+      ssrProtocol: config.ssr_protocol ?? "origin",
+      ssrObfs: config.ssr_obfs ?? "plain",
+      ssrProtocolParam: config.ssr_protocol_param ?? "",
+      ssrObfsParam: config.ssr_obfs_param ?? "",
+      wireGuardPrivateKey: config.wireguard_private_key ?? "",
+      wireGuardPeerPublicKey: config.wireguard_peer_public_key ?? "",
+      wireGuardPresharedKey: config.wireguard_preshared_key ?? "",
+      wireGuardAddress: config.wireguard_address?.join("\n") ?? "",
+      wireGuardMTU: String(config.wireguard_mtu ?? 1420),
+      wireGuardReserved:
+        config.wireguard_reserved?.join(",") ?? "",
     }
   }
 
@@ -223,6 +252,11 @@ export class ServerForm {
       }
       case "shadowsocks":
       case "hysteria":
+      case "hysteria1":
+      case "tuic":
+      case "naive":
+      case "ssr":
+      case "wireguard":
       case "anytls":
       case "mieru":
       case "socks":
@@ -242,6 +276,13 @@ export class ServerForm {
       case "trojan":
       case "anytls":
         return ["tls", "reality"]
+      case "hysteria1":
+      case "tuic":
+      case "naive":
+        return ["tls"]
+      case "ssr":
+      case "wireguard":
+        return ["none"]
       case "shadowsocks":
       case "hysteria":
       case "mieru":
@@ -257,6 +298,12 @@ export class ServerForm {
         return ["plain", "simple_obfs_http", "simple_obfs_tls"]
       case "hysteria":
         return ["plain", "salamander"]
+      case "hysteria1":
+        return ["plain", "xplus"]
+      case "tuic":
+      case "naive":
+      case "ssr":
+      case "wireguard":
       case "vmess":
       case "vless":
       case "trojan":
@@ -303,7 +350,14 @@ export class ServerForm {
   // 客户端用证书验证所连接的服务器，按 SNI 校验。Reality 不属于这种情况
   get usesTls(): boolean {
     const { protocol, tlsType } = this.fields
-    return protocol === "hysteria" || tlsType === "tls" || this.usesEntryTls
+    return (
+      protocol === "hysteria" ||
+      protocol === "hysteria1" ||
+      protocol === "tuic" ||
+      protocol === "naive" ||
+      tlsType === "tls" ||
+      this.usesEntryTls
+    )
   }
 
   get usesSni(): boolean {
@@ -328,12 +382,25 @@ export class ServerForm {
   }
 
   get usesEch(): boolean {
-    return this.usesTls && this.fields.protocol !== "socks"
+    return (
+      this.usesTls &&
+      this.fields.protocol !== "socks" &&
+      this.fields.protocol !== "hysteria1" &&
+      this.fields.protocol !== "tuic" &&
+      this.fields.protocol !== "naive"
+    )
   }
 
   get usesFingerprint(): boolean {
     const { protocol } = this.fields
-    return this.usesSni && protocol !== "hysteria" && protocol !== "socks"
+    return (
+      this.usesSni &&
+      protocol !== "hysteria" &&
+      protocol !== "hysteria1" &&
+      protocol !== "tuic" &&
+      protocol !== "naive" &&
+      protocol !== "socks"
+    )
   }
 
   get usesAlpn(): boolean {
@@ -396,7 +463,7 @@ export class ServerForm {
       // 子节点始终使用父节点的 encryption，接口不接受单独填写
       ...(this.usesEncryption &&
         !this.isChild && { encryption: fields.encryption.trim() }),
-      ...(fields.protocol === "hysteria" && {
+      ...(["hysteria", "hysteria1"].includes(fields.protocol) && {
         hop_interval:
           fields.ports.trim() === ""
             ? null
@@ -450,6 +517,59 @@ export class ServerForm {
           up_mbps: ServerForm.optionalNumber(fields.upMbps),
           down_mbps: ServerForm.optionalNumber(fields.downMbps),
         }
+      case "hysteria1":
+        return {
+          port,
+          obfs: fields.obfs,
+          ...(fields.obfs === "xplus" && {
+            obfs_password: fields.obfsPassword.trim(),
+          }),
+          up_mbps: ServerForm.optionalNumber(fields.upMbps),
+          down_mbps: ServerForm.optionalNumber(fields.downMbps),
+        }
+      case "tuic":
+        return {
+          port,
+          congestion_control: fields.congestionControl,
+          udp_relay_mode: fields.udpRelayMode,
+          zero_rtt_handshake: fields.zeroRtt,
+          disable_sni: fields.disableSni,
+        }
+      case "naive":
+        return {
+          port,
+          transport: fields.transport,
+          ...(fields.transport === "UDP" && {
+            congestion_control: fields.congestionControl,
+          }),
+        }
+      case "ssr":
+        return {
+          port,
+          cipher: fields.cipher,
+          ssr_protocol: fields.ssrProtocol,
+          ssr_obfs: fields.ssrObfs,
+          ssr_protocol_param: fields.ssrProtocolParam.trim(),
+          ssr_obfs_param: fields.ssrObfsParam.trim(),
+        }
+      case "wireguard": {
+        const reserved = fields.wireGuardReserved
+          .split(",")
+          .map((value) => value.trim())
+          .filter(Boolean)
+          .map(Number)
+        return {
+          port,
+          wireguard_private_key: fields.wireGuardPrivateKey.trim(),
+          wireguard_peer_public_key: fields.wireGuardPeerPublicKey.trim(),
+          ...(fields.wireGuardPresharedKey.trim() && {
+            wireguard_preshared_key: fields.wireGuardPresharedKey.trim(),
+          }),
+          wireguard_address: FormValues.splitLines(fields.wireGuardAddress),
+          wireguard_mtu: ServerForm.optionalNumber(fields.wireGuardMTU) ?? 0,
+          ...(reserved.length > 0 && { wireguard_reserved: reserved }),
+        }
+      }
       case "anytls":
         return {
           port,

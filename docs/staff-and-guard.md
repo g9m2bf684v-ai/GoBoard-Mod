@@ -68,18 +68,20 @@ User-Agents never receive a cross-filtered cache result. The admin page has a
 
 ### Supported Clash node types
 
-The converter supports Clash `vmess`, `vless`, `trojan`, `ss`, `hysteria2`/`hy2`,
-`anytls`, `socks5` and `mieru`, including WS/gRPC/H2/HTTP/XHTTP transports and REALITY
-public-key/short-id overrides. Per-node credentials are carried on `node.Client` in
+The converter supports Clash `vmess`, `vless`, `trojan`, `ss`, `ssr`, `hysteria`
+(v1), `hysteria2`/`hy2`, `tuic`, `naive`, `anytls`, `socks5`, `mieru` and `wireguard`,
+including WS/gRPC/H2/HTTP/XHTTP transports and REALITY public-key/short-id overrides. Per-node credentials are carried on `node.Client` in
 memory (`FixedUUID`, `FixedPassword`, `FixedUsername`, `RealityPublicKey`,
 `RealityShortID`) so the normal subscription renderers never substitute the panel user's
 UUID. External nodes are not persisted; their synthetic IDs are negative and stable for
 a given URL + node name.
 
-Not ported in this phase: TUIC, NaiveProxy, Hysteria v1, ShadowsocksR and WireGuard.
-They are skipped by the converter rather than emitted as broken nodes. The target's
-native protocols (including Shadowsocks 2022, VMess, VLESS, Trojan, Hysteria 2, AnyTLS,
-Mieru and SOCKS5) remain available.
+TUIC, NaiveProxy, Hysteria v1, ShadowsocksR and WireGuard are now converted with
+fixed per-node credentials. The target subscription capability table still decides
+whether a given format can emit each protocol; unsupported formats skip that node
+gracefully rather than emitting a broken entry. The target's native protocols
+(including Shadowsocks 2022, VMess, VLESS, Trojan, Hysteria 2, AnyTLS, Mieru and
+SOCKS5) remain available.
 
 ## Node UA whitelist
 

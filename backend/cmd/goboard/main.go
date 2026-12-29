@@ -85,7 +85,7 @@ func run(args []string) error {
 		return err
 	}
 	defer s.DB.Close()
-	app, err := api.New(ctx, s, cfg.JWTSecret, cfg.TrustedProxies)
+	app, err := api.New(ctx, s, cfg.JWTSecret, cfg.TrustedProxies, cfg.ThemeDir)
 	if err != nil {
 		return err
 	}

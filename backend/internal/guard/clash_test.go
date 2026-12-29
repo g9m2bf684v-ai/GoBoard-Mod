@@ -73,12 +73,57 @@ func TestParseClashConvertsSupportedProxies(t *testing.T) {
     port: 1080
     username: u
     password: p
+  - name: tuic
+    type: tuic
+    server: tu.example.com
+    port: 443
+    uuid: 33333333-3333-3333-3333-333333333333
+    password: tuicpass
+    sni: tu.example.com
+    congestion-controller: bbr
+    udp-relay-mode: quic
+    reduce-rtt: true
+    disable-sni: true
+  - name: naive
+    type: naive
+    server: n.example.com
+    port: 443
+    username: nuser
+    password: npass
+    sni: n.example.com
+    quic: true
+    quic-congestion-control: bbr
+  - name: hy1
+    type: hysteria
+    server: h1.example.com
+    port: 443
+    auth-str: h1pass
+    sni: h1.example.com
+    obfs: xplus
+    up: "10 Mbps"
+    down: "20 Mbps"
+  - name: ssr
+    type: ssr
+    server: s2.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: ssrpass
+    protocol: origin
+    obfs: plain
+  - name: wg
+    type: wireguard
+    server: wg.example.com
+    port: 51820
+    private-key: MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=
+    public-key: MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=
+    ip: 10.0.0.2/32
+    mtu: 1420
 `)
 	nodes, err := ParseClash(yaml)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(nodes) != 7 {
+	if len(nodes) != 12 {
 		t.Fatalf("nodes = %d", len(nodes))
 	}
 	if nodes[0].Client.FixedUUID != "11111111-1111-1111-1111-111111111111" || nodes[0].Config.StreamType != "ws" || nodes[0].Client.Host != "cdn.example.com" {
@@ -95,6 +140,29 @@ func TestParseClashConvertsSupportedProxies(t *testing.T) {
 	}
 	if nodes[4].Protocol != "hysteria" || nodes[4].Client.FixedPassword != "hypass" || nodes[4].Client.UpMbps != 100 {
 		t.Fatalf("hy2 = %+v", nodes[4])
+	}
+	if nodes[7].Protocol != "tuic" || nodes[7].Client.FixedUUID != "33333333-3333-3333-3333-333333333333" ||
+		nodes[7].Client.FixedPassword != "tuicpass" || nodes[7].Config.CongestionControl != "bbr" ||
+		nodes[7].Config.UDPRelayMode != "quic" || !nodes[7].Config.ZeroRTTHandshake || !nodes[7].Config.DisableSNI {
+		t.Fatalf("tuic = %+v", nodes[7])
+	}
+	if nodes[8].Protocol != "naive" || nodes[8].Client.FixedUsername != "nuser" ||
+		nodes[8].Client.FixedPassword != "npass" || nodes[8].Config.Transport != "UDP" ||
+		nodes[8].Config.CongestionControl != "bbr" {
+		t.Fatalf("naive = %+v", nodes[8])
+	}
+	if nodes[9].Protocol != "hysteria1" || nodes[9].Client.FixedPassword != "h1pass" ||
+		nodes[9].Config.Obfs != "xplus" || nodes[9].Config.ObfsPassword != "xplus" ||
+		nodes[9].Config.UpMbps != 10 || nodes[9].Config.DownMbps != 20 {
+		t.Fatalf("hy1 = %+v", nodes[9])
+	}
+	if nodes[10].Protocol != "ssr" || nodes[10].Client.FixedPassword != "ssrpass" ||
+		nodes[10].Config.SSRProtocol != "origin" || nodes[10].Config.SSRObfs != "plain" {
+		t.Fatalf("ssr = %+v", nodes[10])
+	}
+	if nodes[11].Protocol != "wireguard" || nodes[11].Config.WireGuardPeerPublicKey == "" ||
+		nodes[11].Config.WireGuardMTU != 1420 || len(nodes[11].Config.WireGuardAddress) != 1 {
+		t.Fatalf("wg = %+v", nodes[11])
 	}
 }
 

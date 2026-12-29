@@ -54,6 +54,14 @@ func (l link) render() (string, error) {
 		return l.withSecurity("anytls", url.Values{})
 	case node.Hysteria:
 		return l.hysteria(url.Values{})
+	case node.Hysteria1:
+		return l.hysteria1(), nil
+	case node.TUIC:
+		return l.tuic(), nil
+	case node.Naive:
+		return l.naive(), nil
+	case node.SSR:
+		return l.ssr()
 	case node.Shadowsocks:
 		return l.shadowsocks(), nil
 	case node.Socks:
@@ -61,6 +69,8 @@ func (l link) render() (string, error) {
 		return l.url("socks", base64.RawURLEncoding.EncodeToString([]byte(info)), nil), nil
 	case node.Mieru:
 		return "", errors.New("mieru 没有通用链接格式")
+	case node.WireGuard:
+		return "", errors.New("WireGuard 没有通用分享链接")
 	default:
 		return "", fmt.Errorf("未知节点协议：%s", l.server.Protocol)
 	}
@@ -84,6 +94,86 @@ func (l link) hysteria(q url.Values) (string, error) {
 		q.Set("obfs-password", c.ObfsPassword)
 	}
 	return l.url("hysteria2", l.password(), q), nil
+}
+
+func (l link) tuic() string {
+	c, client := l.server.Config, l.server.Client
+	q := url.Values{"alpn": {"h3"}, "congestion_control": {c.CongestionControl}, "udp_relay_mode": {c.UDPRelayMode}}
+	if c.ZeroRTTHandshake {
+		q.Set("zero_rtt_handshake", "1")
+	}
+	if c.DisableSNI {
+		q.Set("disable_sni", "1")
+	}
+	q.Set("sni", client.SNI)
+	if client.AllowInsecure {
+		q.Set("allow_insecure", "1")
+	}
+	return l.url("tuic", url.UserPassword(l.uuid(), l.password()).String(), q)
+}
+
+func (l link) naive() string {
+	c, client := l.server.Config, l.server.Client
+	scheme := "naive+https"
+	if c.Transport == node.TransportUDP {
+		scheme = "naive+quic"
+	}
+	q := url.Values{}
+	if client.SNI != "" {
+		q.Set("sni", client.SNI)
+	}
+	if client.AllowInsecure {
+		q.Set("insecure", "1")
+	}
+	return l.url(scheme, url.UserPassword(l.username(), l.password()).String(), q)
+}
+
+func (l link) hysteria1() string {
+	c, client := l.server.Config, l.server.Client
+	q := url.Values{"protocol": {"udp"}, "auth": {l.password()}, "peer": {client.SNI}}
+	if client.AllowInsecure {
+		q.Set("insecure", "1")
+	}
+	up, down := client.UpMbps, client.DownMbps
+	if up == 0 {
+		up = c.UpMbps
+	}
+	if down == 0 {
+		down = c.DownMbps
+	}
+	if up > 0 {
+		q.Set("upmbps", strconv.Itoa(up))
+	}
+	if down > 0 {
+		q.Set("downmbps", strconv.Itoa(down))
+	}
+	if c.Obfs == "xplus" && c.ObfsPassword != "" {
+		q.Set("obfs", "xplus")
+		q.Set("obfsParam", c.ObfsPassword)
+	}
+	if client.Ports != "" {
+		q.Set("mport", client.Ports)
+	}
+	host := net.JoinHostPort(l.server.Host, strconv.Itoa(int(l.port())))
+	return "hysteria://" + host + "/?" + spaceAsPercent.Replace(q.Encode()) + "#" + escape(l.name)
+}
+
+func (l link) ssr() (string, error) {
+	c := l.server.Config
+	if c.SSRProtocol == "" || c.Cipher == "" || c.SSRObfs == "" {
+		return "", errors.New("SSR 缺少 protocol、method 或 obfs")
+	}
+	password := base64.RawURLEncoding.EncodeToString([]byte(l.password()))
+	raw := net.JoinHostPort(l.server.Host, strconv.Itoa(int(l.port()))) + ":" +
+		c.SSRProtocol + ":" + c.Cipher + ":" + c.SSRObfs + ":" + password
+	params := []string{"remarks=" + base64.RawURLEncoding.EncodeToString([]byte(l.name))}
+	if c.SSRObfsParam != "" {
+		params = append(params, "obfsparam="+base64.RawURLEncoding.EncodeToString([]byte(c.SSRObfsParam)))
+	}
+	if c.SSRProtocolParam != "" {
+		params = append(params, "protoparam="+base64.RawURLEncoding.EncodeToString([]byte(c.SSRProtocolParam)))
+	}
+	return "ssr://" + base64.RawURLEncoding.EncodeToString([]byte(raw+"/?"+strings.Join(params, "&"))), nil
 }
 
 // url 拼接链接，user 是已编码的用户信息。

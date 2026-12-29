@@ -9,6 +9,7 @@ import (
 	"goboard/internal/device"
 	"goboard/internal/guard"
 	"goboard/internal/httpx"
+	"goboard/internal/legacytheme"
 	"goboard/internal/online"
 	"goboard/internal/risk"
 	"goboard/internal/service"
@@ -50,6 +51,8 @@ type Handler struct {
 	Guard              *guard.Service
 	SubSites           *service.SubSites
 	Webhooks           *service.Webhooks
+	LegacyThemes       *legacytheme.Manager
+	ExternalNodes      *service.ExternalNodes
 
 	basePath string
 }
@@ -245,6 +248,17 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.DELETE("/subscribe-templates/:name", httpx.Handler(h.resetSubscribeTemplate).Gin)
 	private.POST("/subscribe-templates/:name/preview", httpx.Handler(h.previewSubscribeTemplate).Gin)
 
+	private.GET("/external-nodes", httpx.Handler(h.listExternalNodes).Gin)
+	private.POST("/external-nodes", httpx.Handler(h.createExternalNode).Gin)
+	private.GET("/external-nodes/:id", httpx.Handler(h.getExternalNode).Gin)
+	private.PUT("/external-nodes/:id", httpx.Handler(h.updateExternalNode).Gin)
+	private.DELETE("/external-nodes/:id", httpx.Handler(h.deleteExternalNode).Gin)
+	private.POST("/external-nodes/:id/show", httpx.Handler(h.showExternalNode).Gin)
+	private.POST("/external-nodes/:id/sync", httpx.Handler(h.syncExternalNode).Gin)
+	private.POST("/external-nodes/:id/health", httpx.Handler(h.healthExternalNode).Gin)
+	private.GET("/legacy-themes", httpx.Handler(h.listLegacyThemes).Gin)
+	private.PUT("/legacy-themes/active", httpx.Handler(h.activateLegacyTheme).Gin)
+	private.PUT("/legacy-themes/:id/config", httpx.Handler(h.saveLegacyThemeConfig).Gin)
 	private.GET("/plugins", httpx.Handler(h.listPlugins).Gin)
 	private.POST("/plugins/webhook/test", httpx.Handler(h.testWebhook).Gin)
 	private.GET("/jobs", httpx.Handler(h.listJobs).Gin)

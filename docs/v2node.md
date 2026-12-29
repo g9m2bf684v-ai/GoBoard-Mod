@@ -2,7 +2,7 @@
 
 GoBoard keeps its existing soga node API and adds the gvboard-compatible v2node
 API. A target `server` row carries the protocol (VMess, VLESS, Trojan,
-Hysteria 2, AnyTLS, Mieru, legacy Shadowsocks). A `v2node_node` row marks that
+Hysteria 2, TUIC, AnyTLS, Mieru, legacy Shadowsocks and Shadowsocks 2022). A `v2node_node` row marks that
 the row may be served by v2node and stores its v2node-only TLS/listen settings.
 
 ## Admin API
@@ -47,8 +47,9 @@ example `/api/v1/admin`.
 `cert_mode` accepts `http`, `dns`, `self`, `file`, `remote` and `none`. TLS
 nodes default to `http` when it is omitted. `file` needs both file paths,
 `dns` needs a provider, and `remote` needs certificate and key text. For Mieru,
-MTU defaults to 1400 and must be 1280–1500. `audit_enable` is reserved and
-currently rejected because the v2node audit rule contract is not implemented.
+MTU defaults to 1400 and must be 1280–1500. `audit_enable` is accepted; the
+v2node audit endpoint serves the compatible rule/record contract described
+below.
 
 The response includes `node_token`. This is
 `hex(HMAC-SHA256(GOBOARD node_key, decimal node_id))`, the same derivation as
@@ -85,6 +86,8 @@ soga while v2node is prepared.
 | POST | `/api/v2/server/machine/enroll` |
 | GET | `/api/v2/server/machine/config` |
 | POST | `/api/v2/server/machine/node-errors` |
+| GET | `/api/v1/server/UniProxy/audit` |
+| POST | `/api/v1/server/UniProxy/audit` |
 
 Node requests use `node_type=v2node`, `node_id=<server.id>` and a node token
 (query `token`, `X-Token`, or `Authorization: Bearer`). Machine requests use
@@ -116,6 +119,23 @@ existing traffic and online services, so v2node and soga nodes share one
 accounting path. GoBoard has no Redis and its traffic queue is at-most-once;
 the v2node endpoint does not add a second accumulator.
 
+### v2node audit
+
+`GET /api/v1/server/UniProxy/audit` returns the rule set in the v2node shape
+`{"rules":[{"id":12,"action":"block","match":["domain:bad.example"]}]}`. The
+response carries an `ETag` and supports `If-None-Match` with `304`. GoBoard's
+admin audit rules are block rules only, so the emitted action is always
+`block`; the bundled v2node core can also execute `log` and `ban` when other
+rule sources provide them.
+
+`POST /api/v1/server/UniProxy/audit` accepts
+`{"records":[{"user_id":2,"rule_id":12,"action":"block","target":"bad.example:443","network":"tcp","ip":"1.2.3.4","count":3,"time":1700000000}]}`.
+Records are validated against the node's users and its current rules, then
+aggregated into the existing daily `audit_log` by user, node, rule and date;
+`count` is added rather than treated as a separate row. Target/network/IP are
+not persisted because the shared soga audit schema has no detail columns.
+Soga's existing `/audit_rules` and `AddAuditEvents` flow is unchanged.
+
 ## Protocol coverage
 
 | Protocol | Status |
@@ -127,15 +147,18 @@ the v2node endpoint does not add a second accumulator.
 | Shadowsocks legacy | supported |
 | Shadowsocks 2022 | **rejected** until key derivation is reconciled |
 | SOCKS5 | rejected (not a v2node protocol) |
-| TUIC, NaiveProxy | not implemented by this GoBoard version |
+| TUIC | supported (v2node core 1.0.94+ and soga node) |
+| Hysteria 1 | soga node uses `version=1`; not exposed to v2node |
+| NaiveProxy, ShadowsocksR, WireGuard | subscription protocols; not exposed to v2node because the bundled core has no inbound for them (soga node support depends on the node build) |
 | AmneziaWG | not implemented by this GoBoard version |
 
 The following are intentionally rejected when enabling v2node: h2/HTTP
 transports (the soga transport set is wider than v2node's), Shadowsocks TLS
-obfs, and VLESS encryption with more than one key. Shadowsocks 2022 uses
-`base64(SHA-256(uuid))` in GoBoard but `base64(uuid)` in the public v2node
-build; mixing them would silently break clients, so those nodes stay on soga
-until one derivation is chosen.
+obfs, and VLESS encryption with more than one key. Shadowsocks 2022 is
+supported through `ss2022_mode=v2node`, which uses the public v2node build's
+`base64(uuid)` user-key derivation; `standard` remains the soga-compatible
+mode and is rejected for v2node. TUIC nodes use the core's TUIC inbound and
+the same node token/user API.
 
 TLS settings include the certificate mode/file fields, REALITY
 `dest`/`server_port` split, ECH key, short ids and VLESS ML-KEM settings. The

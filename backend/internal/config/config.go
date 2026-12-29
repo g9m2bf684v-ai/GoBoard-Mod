@@ -32,6 +32,8 @@ type Config struct {
 	MySQLClient string
 	// WebDir 是两端构建产物所在的目录，为空时页面由其他程序提供
 	WebDir string
+	// ThemeDir 是旧 Vue 主题目录；为空时使用 WebDir/themes
+	ThemeDir string
 }
 
 func Load() (*Config, error) {
@@ -42,6 +44,7 @@ func Load() (*Config, error) {
 		MySQLDump:   cmp.Or(os.Getenv("GOBOARD_MYSQLDUMP"), "mysqldump"),
 		MySQLClient: cmp.Or(os.Getenv("GOBOARD_MYSQL"), "mysql"),
 		WebDir:      os.Getenv("GOBOARD_WEB_DIR"),
+		ThemeDir:    os.Getenv("GOBOARD_THEME_DIR"),
 		AMQPURL:     os.Getenv("GOBOARD_AMQP_URL"),
 	}
 	// HS256 的密钥短于哈希输出长度（32 字节）时可被离线暴力破解
@@ -66,6 +69,9 @@ func Load() (*Config, error) {
 	for p := range strings.SplitSeq(cmp.Or(os.Getenv("GOBOARD_TRUSTED_PROXIES"), "127.0.0.1,::1"), ",") {
 		c.TrustedProxies = append(c.TrustedProxies, strings.TrimSpace(p))
 	}
+	if c.ThemeDir == "" && c.WebDir != "" {
+		c.ThemeDir = filepath.Join(c.WebDir, "themes")
+	}
 	if err := c.checkBackupDir(); err != nil {
 		return nil, err
 	}
@@ -86,6 +92,17 @@ func (c *Config) checkBackupDir() error {
 			}
 			if inside {
 				return errors.New("GOBOARD_BACKUP_DIR 与 GOBOARD_WEB_DIR 不能互相包含，否则备份可能被公开访问")
+			}
+		}
+	}
+	if c.ThemeDir != "" {
+		for _, pair := range [][2]string{{c.ThemeDir, c.BackupDir}, {c.BackupDir, c.ThemeDir}} {
+			inside, err := contains(pair[0], pair[1])
+			if err != nil {
+				return fmt.Errorf("检查 GOBOARD_BACKUP_DIR 与 GOBOARD_THEME_DIR 失败：%w", err)
+			}
+			if inside {
+				return errors.New("GOBOARD_BACKUP_DIR 与 GOBOARD_THEME_DIR 不能互相包含，否则备份可能被公开访问")
 			}
 		}
 	}

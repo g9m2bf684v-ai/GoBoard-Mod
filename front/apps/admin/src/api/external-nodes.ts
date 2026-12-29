@@ -1,0 +1,84 @@
+import { client } from "./client"
+
+export interface ExternalNode {
+  id: number
+  name: string
+  group_ids: number[]
+  plan_ids: number[]
+  show: boolean
+  sort: number
+  allow_private: boolean
+  protocol: string
+  host: string
+  port: number
+  config: Record<string, unknown>
+  client: Record<string, unknown>
+  ddns_enabled: boolean
+  ddns_domain: string
+  ddns_source_domain: string
+  ddns_update_url: string
+  cf_api_token: string
+  cf_api_token_set: boolean
+  cf_zone_id: string
+  ddns_record_type: "v4" | "v6" | "both"
+  ddns_interval: number
+  ddns_last_ip: string
+  ddns_last_ipv6: string
+  ddns_last_sync_at: string | null
+  ddns_last_error: string
+  health_enabled: boolean
+  health_mode: "tcp" | "http"
+  health_url: string
+  health_interval: number
+  health_timeout_ms: number
+  health_state: string
+  health_alert: boolean
+  health_fail_count: number
+  health_last_check_at: string | null
+  health_last_latency_ms: number
+  health_last_error: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ExternalNodeInput {
+  name: string
+  group_ids: number[]
+  plan_ids: number[]
+  show: boolean
+  sort: number
+  allow_private: boolean
+  protocol: string
+  host: string
+  port: number
+  config: Record<string, unknown>
+  client: Record<string, unknown>
+  ddns_enabled: boolean
+  ddns_domain: string
+  ddns_source_domain: string
+  ddns_update_url: string
+  cf_api_token: string
+  cf_api_token_clear: boolean
+  cf_zone_id: string
+  ddns_record_type: "v4" | "v6" | "both"
+  ddns_interval: number
+  health_enabled: boolean
+  health_mode: "tcp" | "http"
+  health_url: string
+  health_interval: number
+  health_timeout_ms: number
+}
+
+export const externalNodesApi = {
+  list: (signal: AbortSignal) =>
+    client.get<ExternalNode[]>("/external-nodes", signal),
+  create: (input: ExternalNodeInput) =>
+    client.post<ExternalNode>("/external-nodes", input),
+  update: (id: number, input: ExternalNodeInput) =>
+    client.put<ExternalNode>(`/external-nodes/${id}`, input),
+  delete: (id: number) => client.delete(`/external-nodes/${id}`),
+  setShow: (id: number, show: boolean) =>
+    client.post<null>(`/external-nodes/${id}/show`, { show }),
+  sync: (id: number) => client.post<true>(`/external-nodes/${id}/sync`),
+  health: (id: number) => client.post<true>(`/external-nodes/${id}/health`),
+}

@@ -181,7 +181,7 @@ func (f Format) groupTypes() []string {
 	case SingBox:
 		return []string{
 			"direct", "selector", "urltest", "socks", "http", "shadowsocks", "vmess", "trojan", "naive", "hysteria", "shadowtls",
-			"vless", "tuic", "hysteria2", "anytls", "tor", "ssh",
+			"vless", "tuic", "hysteria2", "anytls", "wireguard", "tor", "ssh",
 		}
 	case Links, Shadowrocket, QuantumultX, Loon, SIP008:
 		panic("该格式没有模板：" + string(f))

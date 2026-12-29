@@ -1,0 +1,1163 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"goboard/internal/httpx"
+	"goboard/internal/node"
+	"goboard/internal/publicnet"
+	"goboard/internal/store"
+	"goboard/internal/store/db"
+)
+
+const (
+	externalCFTokenMask = "********"
+	externalScanDefault = 60 * time.Second
+)
+
+// externalNodeConfig is the JSON stored in v2_server_external.config. It is a
+// serialized node/endpoint pair so subscriptions can reuse all existing protocol
+// renderers without a second protocol model.
+// externalClient adds the fixed credentials that node.Client deliberately keeps
+// out of its normal persistence JSON. They are required for external nodes and
+// appear in the admin API because administrators need to edit them.
+type externalClient struct {
+	node.Client
+	FixedUUID        string `json:"fixed_uuid,omitempty"`
+	FixedPassword    string `json:"fixed_password,omitempty"`
+	FixedUsername    string `json:"fixed_username,omitempty"`
+	RealityPublicKey string `json:"reality_public_key,omitempty"`
+	RealityShortID   string `json:"reality_short_id,omitempty"`
+}
+
+func (c externalClient) node() node.Client {
+	out := c.Client
+	out.FixedUUID, out.FixedPassword, out.FixedUsername = c.FixedUUID, c.FixedPassword, c.FixedUsername
+	out.RealityPublicKey, out.RealityShortID = c.RealityPublicKey, c.RealityShortID
+	return out
+}
+
+func externalClientFromNode(c node.Client) externalClient {
+	return externalClient{
+		Client: c, FixedUUID: c.FixedUUID, FixedPassword: c.FixedPassword, FixedUsername: c.FixedUsername,
+		RealityPublicKey: c.RealityPublicKey, RealityShortID: c.RealityShortID,
+	}
+}
+
+type externalNodeConfig struct {
+	Protocol node.Protocol  `json:"protocol"`
+	Host     string         `json:"host"`
+	Port     int32          `json:"port"`
+	Config   node.Config    `json:"config"`
+	Client   externalClient `json:"client"`
+}
+
+// ExternalNodeInput is the admin create/update payload.
+type ExternalNodeInput struct {
+	Name         string         `json:"name"`
+	GroupIDs     []int64        `json:"group_ids"`
+	PlanIDs      []int64        `json:"plan_ids"`
+	Show         bool           `json:"show"`
+	Sort         int32          `json:"sort"`
+	AllowPrivate bool           `json:"allow_private"`
+	Protocol     node.Protocol  `json:"protocol"`
+	Host         string         `json:"host"`
+	Port         int32          `json:"port"`
+	Config       node.Config    `json:"config"`
+	Client       externalClient `json:"client"`
+
+	DDNSEnabled      bool   `json:"ddns_enabled"`
+	DDNSDomain       string `json:"ddns_domain"`
+	DDNSSourceDomain string `json:"ddns_source_domain"`
+	DDNSUpdateURL    string `json:"ddns_update_url"`
+	CFAPIToken       string `json:"cf_api_token"`
+	CFAPITokenClear  bool   `json:"cf_api_token_clear"`
+	CFZoneID         string `json:"cf_zone_id"`
+	DDNSRecordType   string `json:"ddns_record_type"`
+	DDNSInterval     int32  `json:"ddns_interval"`
+
+	HealthEnabled   bool   `json:"health_enabled"`
+	HealthMode      string `json:"health_mode"`
+	HealthURL       string `json:"health_url"`
+	HealthInterval  int32  `json:"health_interval"`
+	HealthTimeoutMS int32  `json:"health_timeout_ms"`
+}
+
+// ExternalNode is one admin-visible external node. The CF API token is never
+// returned in clear text; cfAPIToken keeps the real value only for workers.
+type ExternalNode struct {
+	ID           int64          `json:"id"`
+	Name         string         `json:"name"`
+	GroupIDs     []int64        `json:"group_ids"`
+	PlanIDs      []int64        `json:"plan_ids"`
+	Show         bool           `json:"show"`
+	Sort         int32          `json:"sort"`
+	AllowPrivate bool           `json:"allow_private"`
+	Protocol     node.Protocol  `json:"protocol"`
+	Host         string         `json:"host"`
+	Port         int32          `json:"port"`
+	Config       node.Config    `json:"config"`
+	Client       externalClient `json:"client"`
+
+	DDNSEnabled      bool       `json:"ddns_enabled"`
+	DDNSDomain       string     `json:"ddns_domain"`
+	DDNSSourceDomain string     `json:"ddns_source_domain"`
+	DDNSUpdateURL    string     `json:"ddns_update_url"`
+	CFAPIToken       string     `json:"cf_api_token"`
+	CFAPITokenSet    bool       `json:"cf_api_token_set"`
+	CFZoneID         string     `json:"cf_zone_id"`
+	DDNSRecordType   string     `json:"ddns_record_type"`
+	DDNSInterval     int32      `json:"ddns_interval"`
+	DDNSLastIP       string     `json:"ddns_last_ip"`
+	DDNSLastIPv6     string     `json:"ddns_last_ipv6"`
+	DDNSLastSyncAt   *time.Time `json:"ddns_last_sync_at"`
+	DDNSLastError    string     `json:"ddns_last_error"`
+
+	HealthEnabled       bool       `json:"health_enabled"`
+	HealthMode          string     `json:"health_mode"`
+	HealthURL           string     `json:"health_url"`
+	HealthInterval      int32      `json:"health_interval"`
+	HealthTimeoutMS     int32      `json:"health_timeout_ms"`
+	HealthState         string     `json:"health_state"`
+	HealthAlert         bool       `json:"health_alert"`
+	HealthFailCount     int32      `json:"health_fail_count"`
+	HealthLastCheckAt   *time.Time `json:"health_last_check_at"`
+	HealthLastLatencyMS int32      `json:"health_last_latency_ms"`
+	HealthLastError     string     `json:"health_last_error"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	cfAPIToken string
+}
+
+// ExternalNodes manages v2_server_external and its lightweight DDNS/health worker.
+type ExternalNodes struct {
+	store    *store.Store
+	settings *SettingsStore
+	now      func() time.Time
+	lastScan atomic.Int64
+	locks    sync.Map // int64 -> *sync.Mutex
+}
+
+func NewExternalNodes(s *store.Store, settings *SettingsStore) *ExternalNodes {
+	return &ExternalNodes{store: s, settings: settings, now: time.Now}
+}
+
+func (s *ExternalNodes) nodeLock(id int64) *sync.Mutex {
+	v, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+var externalNodeColumns = `id, name, group_ids, plan_ids, config, show, sort, allow_private,
+	ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
+	ddns_last_ip, ddns_last_ipv6, ddns_last_sync_at, ddns_last_error,
+	health_enabled, health_mode, health_url, health_interval, health_timeout_ms, health_state, health_alert,
+	health_fail_count, health_last_check_at, health_last_latency_ms, health_last_error, created_at, updated_at`
+
+func scanExternalNode(row interface{ Scan(...any) error }) (*ExternalNode, error) {
+	var n ExternalNode
+	var groupsJSON, plansJSON, configJSON []byte
+	var cfToken string
+	var ddnsLast, healthLast sql.NullTime
+	if err := row.Scan(
+		&n.ID, &n.Name, &groupsJSON, &plansJSON, &configJSON, &n.Show, &n.Sort, &n.AllowPrivate,
+		&n.DDNSEnabled, &n.DDNSDomain, &n.DDNSSourceDomain, &n.DDNSUpdateURL, &cfToken, &n.CFZoneID,
+		&n.DDNSRecordType, &n.DDNSInterval, &n.DDNSLastIP, &n.DDNSLastIPv6, &ddnsLast, &n.DDNSLastError,
+		&n.HealthEnabled, &n.HealthMode, &n.HealthURL, &n.HealthInterval, &n.HealthTimeoutMS,
+		&n.HealthState, &n.HealthAlert, &n.HealthFailCount, &healthLast, &n.HealthLastLatencyMS, &n.HealthLastError,
+		&n.CreatedAt, &n.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(groupsJSON, &n.GroupIDs); err != nil {
+		return nil, fmt.Errorf("外部节点权限组解析失败：%w", err)
+	}
+	if err := json.Unmarshal(plansJSON, &n.PlanIDs); err != nil {
+		return nil, fmt.Errorf("外部节点套餐解析失败：%w", err)
+	}
+	if n.GroupIDs == nil {
+		n.GroupIDs = []int64{}
+	}
+	if n.PlanIDs == nil {
+		n.PlanIDs = []int64{}
+	}
+	var cfg externalNodeConfig
+	if err := json.Unmarshal(configJSON, &cfg); err != nil {
+		return nil, fmt.Errorf("外部节点配置解析失败：%w", err)
+	}
+	n.Protocol, n.Host, n.Port, n.Config, n.Client = cfg.Protocol, cfg.Host, cfg.Port, cfg.Config, cfg.Client
+	n.cfAPIToken = cfToken
+	if cfToken != "" {
+		n.CFAPIToken, n.CFAPITokenSet = externalCFTokenMask, true
+	}
+	if ddnsLast.Valid {
+		t := ddnsLast.Time
+		n.DDNSLastSyncAt = &t
+	}
+	if healthLast.Valid {
+		t := healthLast.Time
+		n.HealthLastCheckAt = &t
+	}
+	return &n, nil
+}
+
+func (s *ExternalNodes) List(ctx context.Context) ([]ExternalNode, error) {
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT `+externalNodeColumns+` FROM v2_server_external ORDER BY sort, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ExternalNode{}
+	for rows.Next() {
+		n, err := scanExternalNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *n)
+	}
+	return out, rows.Err()
+}
+
+func (s *ExternalNodes) get(ctx context.Context, id int64) (*ExternalNode, error) {
+	n, err := scanExternalNode(s.store.DB.QueryRowContext(ctx, `SELECT `+externalNodeColumns+` FROM v2_server_external WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, httpx.ErrNotFound
+	}
+	return n, err
+}
+
+// Get returns one admin-visible external node.
+func (s *ExternalNodes) Get(ctx context.Context, id int64) (*ExternalNode, error) {
+	return s.get(ctx, id)
+}
+
+func normalizeHostnameField(label, raw string, allowEmpty, allowIP bool) (string, error) {
+	raw = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	if raw == "" {
+		if allowEmpty {
+			return "", nil
+		}
+		return "", httpx.Invalid(label + "不能为空")
+	}
+	if len(raw) > 253 || strings.ContainsAny(raw, "/:?#@[]") {
+		return "", httpx.Invalidf("%s不正确", label)
+	}
+	if _, err := netip.ParseAddr(raw); err == nil {
+		if !allowIP {
+			return "", httpx.Invalidf("%s应为域名而不是 IP 地址", label)
+		}
+		return raw, nil
+	}
+	if !node.ValidHost(raw) {
+		return "", httpx.Invalidf("%s不正确", label)
+	}
+	return raw, nil
+}
+
+func normalizeExternalURL(label string, raw string, allowPrivate bool) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u := parseURL(&raw)
+	if u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", httpx.Invalidf("%s应为有效的网址", label)
+	}
+	if u.Scheme != "https" && !allowPrivate {
+		return "", httpx.Invalidf("%s必须使用 HTTPS（或显式允许内网地址）", label)
+	}
+	return raw, nil
+}
+
+// normalizeExternalConfig validates a client-side node configuration. Unlike
+// internal nodes it strips fixed credentials before node.Config.Normalize, then
+// re-attaches them; this keeps the existing renderer/capability code unchanged.
+func normalizeExternalConfig(protocol node.Protocol, host string, port int32, cfg node.Config, client node.Client) (externalNodeConfig, error) {
+	if !node.ValidHost(host) {
+		return externalNodeConfig{}, httpx.Invalid("连接地址应为域名或 IP")
+	}
+	if port < 1 || port > 65535 {
+		return externalNodeConfig{}, httpx.Invalid("连接端口应在 1 到 65535 之间")
+	}
+	cfg.Port = int(port)
+	switch protocol {
+	case node.VMess, node.VLess:
+		if cfg.StreamType == "" {
+			cfg.StreamType = node.StreamTCP
+		}
+		if cfg.TLSType == "" {
+			cfg.TLSType = node.TLSNone
+		}
+	case node.Trojan:
+		if cfg.StreamType == "" {
+			cfg.StreamType = node.StreamTCP
+		}
+		if cfg.TLSType == "" {
+			cfg.TLSType = node.TLS
+		}
+	case node.Shadowsocks:
+		if cfg.Obfs == "" {
+			cfg.Obfs = node.ObfsPlain
+		}
+	case node.Hysteria:
+		if cfg.Obfs == "" {
+			cfg.Obfs = node.ObfsPlain
+		}
+	case node.Mieru:
+		if cfg.Transport == "" {
+			cfg.Transport = node.TransportTCP
+		}
+	case node.Socks:
+		if cfg.TLSType == "" {
+			cfg.TLSType = node.TLSNone
+		}
+	case node.AnyTLS:
+		if cfg.TLSType == "" {
+			cfg.TLSType = node.TLS
+		}
+	case node.Naive:
+		if cfg.Transport == "" {
+			cfg.Transport = node.TransportTCP
+		}
+	case node.SSR:
+		if cfg.SSRProtocol == "" {
+			cfg.SSRProtocol = "origin"
+		}
+		if cfg.SSRObfs == "" {
+			cfg.SSRObfs = "plain"
+		}
+	}
+	if cfg.TLSType == node.TLSReality {
+		if client.SNI == "" {
+			client.SNI = host
+		}
+		if len(cfg.ServerNames) == 0 {
+			cfg.ServerNames = []string{client.SNI}
+		} else if !slices.Contains(cfg.ServerNames, client.SNI) {
+			cfg.ServerNames = append(cfg.ServerNames, client.SNI)
+		}
+		if cfg.Dest == "" {
+			cfg.Dest = net.JoinHostPort(host, strconv.Itoa(int(port)))
+		}
+	}
+	if client.SNI == "" && cfg.UsesTLS(protocol) && !(protocol == node.TUIC && cfg.DisableSNI) {
+		client.SNI = host
+	}
+	fixedUUID, fixedPassword, fixedUsername := client.FixedUUID, client.FixedPassword, client.FixedUsername
+	fixedRealityKey, fixedRealityShort := client.RealityPublicKey, client.RealityShortID
+	client.FixedUUID, client.FixedPassword, client.FixedUsername = "", "", ""
+	client.RealityPublicKey, client.RealityShortID = "", ""
+	normalized, normalizedClient, err := cfg.Normalize(protocol, client)
+	if err != nil {
+		return externalNodeConfig{}, err
+	}
+	switch protocol {
+	case node.VMess, node.VLess:
+		if fixedUUID == "" {
+			return externalNodeConfig{}, httpx.Invalid("该协议需要填写 UUID")
+		}
+	case node.TUIC:
+		if fixedUUID == "" {
+			return externalNodeConfig{}, httpx.Invalid("TUIC 需要填写 UUID")
+		}
+		if fixedPassword == "" {
+			fixedPassword = fixedUUID
+		}
+	case node.Naive, node.Mieru, node.Socks:
+		if fixedUsername == "" || fixedPassword == "" {
+			return externalNodeConfig{}, httpx.Invalid("该协议需要填写用户名与密码")
+		}
+	case node.Trojan, node.Shadowsocks, node.Hysteria, node.Hysteria1, node.AnyTLS, node.SSR:
+		if fixedPassword == "" {
+			return externalNodeConfig{}, httpx.Invalid("该协议需要填写密码")
+		}
+	case node.WireGuard:
+		// static tunnel keys live in node.Config
+	}
+	normalizedClient.FixedUUID, normalizedClient.FixedPassword, normalizedClient.FixedUsername = fixedUUID, fixedPassword, fixedUsername
+	normalizedClient.RealityPublicKey, normalizedClient.RealityShortID = fixedRealityKey, fixedRealityShort
+	return externalNodeConfig{Protocol: protocol, Host: host, Port: port, Config: normalized, Client: externalClientFromNode(normalizedClient)}, nil
+}
+
+func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *ExternalNodeInput) (externalNodeConfig, error) {
+	if name, err := normalizeName(in.Name); err != nil {
+		return externalNodeConfig{}, err
+	} else {
+		in.Name = name
+	}
+	in.GroupIDs = slices.Compact(slices.Sorted(slices.Values(in.GroupIDs)))
+	in.PlanIDs = slices.Compact(slices.Sorted(slices.Values(in.PlanIDs)))
+	for _, list := range []struct {
+		label string
+		ids   []int64
+		table string
+	}{{"权限组", in.GroupIDs, "server_group"}, {"套餐", in.PlanIDs, "plan"}} {
+		if len(list.ids) == 0 {
+			continue
+		}
+		if len(list.ids) > 1000 {
+			return externalNodeConfig{}, httpx.Invalidf("%s最多选择 1000 个", list.label)
+		}
+		args := make([]any, len(list.ids))
+		for i, value := range list.ids {
+			if value <= 0 {
+				return externalNodeConfig{}, httpx.Invalidf("%s不正确", list.label)
+			}
+			args[i] = value
+		}
+		var count int
+		if err := s.store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+list.table+` WHERE id IN (`+placeholders(len(args))+`)`, args...).Scan(&count); err != nil {
+			return externalNodeConfig{}, err
+		}
+		if count != len(args) {
+			return externalNodeConfig{}, httpx.Invalidf("%s不存在", list.label)
+		}
+	}
+	var err error
+	in.DDNSDomain, err = normalizeHostnameField("DDNS 域名", in.DDNSDomain, true, false)
+	if err != nil {
+		return externalNodeConfig{}, err
+	}
+	in.DDNSSourceDomain, err = normalizeHostnameField("DDNS 来源域名", in.DDNSSourceDomain, true, true)
+	if err != nil {
+		return externalNodeConfig{}, err
+	}
+	in.DDNSUpdateURL, err = normalizeExternalURL("DDNS 更新地址", in.DDNSUpdateURL, in.AllowPrivate)
+	if err != nil {
+		return externalNodeConfig{}, err
+	}
+	if in.CFZoneID = strings.TrimSpace(in.CFZoneID); len(in.CFZoneID) > 64 || strings.ContainsFunc(in.CFZoneID, node.Unprintable) {
+		return externalNodeConfig{}, httpx.Invalid("Cloudflare Zone ID 不正确")
+	}
+	if in.DDNSRecordType = strings.ToLower(strings.TrimSpace(in.DDNSRecordType)); in.DDNSRecordType == "" {
+		in.DDNSRecordType = "v4"
+	}
+	if in.DDNSRecordType != "v4" && in.DDNSRecordType != "v6" && in.DDNSRecordType != "both" {
+		return externalNodeConfig{}, httpx.Invalid("DDNS 记录类型只能是 v4、v6 或 both")
+	}
+	if in.DDNSInterval == 0 {
+		in.DDNSInterval = 360
+	}
+	if in.DDNSInterval < 1 || in.DDNSInterval > 525600 {
+		return externalNodeConfig{}, httpx.Invalid("DDNS 同步周期应在 1 到 525600 分钟之间")
+	}
+	if in.HealthMode = strings.ToLower(strings.TrimSpace(in.HealthMode)); in.HealthMode == "" {
+		in.HealthMode = "tcp"
+	}
+	if in.HealthMode != "tcp" && in.HealthMode != "http" {
+		return externalNodeConfig{}, httpx.Invalid("健康检查方式只能是 tcp 或 http")
+	}
+	in.HealthURL, err = normalizeExternalURL("健康检查地址", in.HealthURL, in.AllowPrivate)
+	if err != nil {
+		return externalNodeConfig{}, err
+	}
+	if in.HealthInterval == 0 {
+		in.HealthInterval = 60
+	}
+	if in.HealthInterval < 15 || in.HealthInterval > 3600 {
+		return externalNodeConfig{}, httpx.Invalid("健康检查周期应在 15 到 3600 秒之间")
+	}
+	if in.HealthTimeoutMS == 0 {
+		in.HealthTimeoutMS = 3000
+	}
+	if in.HealthTimeoutMS < 500 || in.HealthTimeoutMS > 30000 {
+		return externalNodeConfig{}, httpx.Invalid("健康检查超时应在 500 到 30000 毫秒之间")
+	}
+	if in.DDNSEnabled {
+		if in.DDNSDomain == "" || in.DDNSSourceDomain == "" {
+			return externalNodeConfig{}, httpx.Invalid("启用 DDNS 时必须填写 DDNS 域名与来源域名")
+		}
+		tokenConfigured := (in.CFAPIToken != "" && in.CFAPIToken != externalCFTokenMask) ||
+			(id > 0 && (in.CFAPIToken == "" || in.CFAPIToken == externalCFTokenMask))
+		if in.CFZoneID != "" && !tokenConfigured {
+			return externalNodeConfig{}, httpx.Invalid("填写 Cloudflare Zone ID 时需要同时填写 API Token")
+		}
+		if in.DDNSUpdateURL == "" && !tokenConfigured {
+			return externalNodeConfig{}, httpx.Invalid("启用 DDNS 时必须配置 Cloudflare Token + Zone 或更新地址")
+		}
+	}
+	if in.HealthEnabled && in.HealthMode == "http" && in.HealthURL == "" {
+		return externalNodeConfig{}, httpx.Invalid("HTTP 健康检查需要填写检查地址")
+	}
+	cfg, err := normalizeExternalConfig(in.Protocol, in.Host, in.Port, in.Config, in.Client.node())
+	if err != nil {
+		return externalNodeConfig{}, err
+	}
+	return cfg, nil
+}
+
+func externalNodeTokenKeep(in string) bool {
+	return in == "" || in == externalCFTokenMask
+}
+
+// Save creates or updates an external node.
+func (s *ExternalNodes) Save(ctx context.Context, id int64, in ExternalNodeInput) (*ExternalNode, error) {
+	config, err := s.normalizeInput(ctx, id, &in)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := json.Marshal(in.GroupIDs)
+	if err != nil {
+		return nil, err
+	}
+	plans, err := json.Marshal(in.PlanIDs)
+	if err != nil {
+		return nil, err
+	}
+	configJSON, err := json.Marshal(config)
+	if err != nil {
+		return nil, err
+	}
+	// Raw SQL avoids adding a sqlc model for a table whose protocol payload is
+	// deliberately stored as a JSON document.
+	return s.saveTx(ctx, id, &in, groups, plans, configJSON)
+}
+
+// saveTx is a small helper kept separate to make the transaction boundaries explicit.
+func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeInput, groups, plans, configJSON []byte) (*ExternalNode, error) {
+	var existingToken string
+	err := s.store.DB.QueryRowContext(ctx, `SELECT cf_api_token FROM v2_server_external WHERE id = ?`, id).Scan(&existingToken)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if id > 0 && errors.Is(err, sql.ErrNoRows) {
+		return nil, httpx.ErrNotFound
+	}
+	token := in.CFAPIToken
+	if in.CFAPITokenClear {
+		token = ""
+	} else if externalNodeTokenKeep(token) {
+		if id > 0 {
+			token = existingToken
+		} else if token == externalCFTokenMask {
+			token = ""
+		}
+	}
+	if len(token) > 255 || strings.ContainsFunc(token, node.Unprintable) {
+		return nil, httpx.Invalid("Cloudflare API Token 不正确")
+	}
+	if in.DDNSEnabled && token == "" && in.DDNSUpdateURL == "" {
+		return nil, httpx.Invalid("启用 DDNS 时必须配置 Cloudflare Token + Zone 或更新地址")
+	}
+	if in.DDNSEnabled && token != "" && in.CFZoneID == "" {
+		return nil, httpx.Invalid("使用 Cloudflare DDNS 时必须填写 Zone ID")
+	}
+	if id == 0 {
+		res, err := s.store.DB.ExecContext(ctx, `INSERT INTO v2_server_external
+			(name, group_ids, plan_ids, config, show, sort, allow_private,
+			 ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
+			 health_enabled, health_mode, health_url, health_interval, health_timeout_ms)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			in.Name, groups, plans, configJSON, in.Show, in.Sort, in.AllowPrivate,
+			in.DDNSEnabled, in.DDNSDomain, in.DDNSSourceDomain, in.DDNSUpdateURL, token, in.CFZoneID, in.DDNSRecordType, in.DDNSInterval,
+			in.HealthEnabled, in.HealthMode, in.HealthURL, in.HealthInterval, in.HealthTimeoutMS)
+		if err != nil {
+			return nil, err
+		}
+		id, _ = res.LastInsertId()
+	} else {
+		if _, err := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
+			name = ?, group_ids = ?, plan_ids = ?, config = ?, show = ?, sort = ?, allow_private = ?,
+			ddns_enabled = ?, ddns_domain = ?, ddns_source_domain = ?, ddns_update_url = ?, cf_api_token = ?, cf_zone_id = ?,
+			ddns_record_type = ?, ddns_interval = ?, health_enabled = ?, health_mode = ?, health_url = ?,
+			health_interval = ?, health_timeout_ms = ? WHERE id = ?`,
+			in.Name, groups, plans, configJSON, in.Show, in.Sort, in.AllowPrivate,
+			in.DDNSEnabled, in.DDNSDomain, in.DDNSSourceDomain, in.DDNSUpdateURL, token, in.CFZoneID,
+			in.DDNSRecordType, in.DDNSInterval, in.HealthEnabled, in.HealthMode, in.HealthURL,
+			in.HealthInterval, in.HealthTimeoutMS, id); err != nil {
+			return nil, err
+		}
+	}
+	return s.get(ctx, id)
+}
+
+func (s *ExternalNodes) Delete(ctx context.Context, id int64) error {
+	res, err := s.store.DB.ExecContext(ctx, `DELETE FROM v2_server_external WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return httpx.ErrNotFound
+	}
+	s.locks.Delete(id)
+	return nil
+}
+
+// SetShow toggles an external node without requiring the admin to resubmit the token.
+func (s *ExternalNodes) SetShow(ctx context.Context, id int64, show bool) error {
+	res, err := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET show = ? WHERE id = ?`, show, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		var exists int64
+		if err := s.store.DB.QueryRowContext(ctx, `SELECT id FROM v2_server_external WHERE id = ?`, id).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+			return httpx.ErrNotFound
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ServersForUser returns enabled external nodes visible to a user's plan/group.
+// Errors are returned so callers can deliberately ignore them and keep internal nodes.
+func (s *ExternalNodes) ServersForUser(ctx context.Context, user *db.User) ([]db.Server, error) {
+	if user == nil {
+		return nil, nil
+	}
+	nodes, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var planID *int64 = user.PlanID
+	var groupID int64
+	if planID != nil {
+		var group sql.NullInt64
+		if err := s.store.DB.QueryRowContext(ctx, `SELECT group_id FROM plan WHERE id = ?`, *planID).Scan(&group); err == nil && group.Valid {
+			groupID = group.Int64
+		}
+	}
+	out := make([]db.Server, 0, len(nodes))
+	for i := range nodes {
+		n := &nodes[i]
+		if !n.Show {
+			continue
+		}
+		if len(n.PlanIDs) > 0 {
+			if planID == nil || !slices.Contains(n.PlanIDs, *planID) {
+				continue
+			}
+		} else if groupID == 0 || !slices.Contains(n.GroupIDs, groupID) {
+			continue
+		}
+		host := n.Host
+		if n.DDNSEnabled && n.DDNSDomain != "" {
+			host = n.DDNSDomain
+		}
+		out = append(out, db.Server{
+			ID: -n.ID, Name: n.Name, Protocol: n.Protocol, Host: host, Port: n.Port,
+			Config: n.Config, Client: n.Client.node(), Visible: true, Enabled: true,
+			CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+const cloudflareAPIBase = "https://api.cloudflare.com/client/v4"
+
+func (s *ExternalNodes) externalCfg() ExternalSettings {
+	cfg := s.settings.Get().External
+	if cfg.ScanIntervalSeconds < 60 {
+		cfg.ScanIntervalSeconds = 60
+	}
+	if cfg.HealthIntervalSeconds < 15 {
+		cfg.HealthIntervalSeconds = 60
+	}
+	if cfg.TimeoutMillis < 500 {
+		cfg.TimeoutMillis = 3000
+	}
+	if cfg.MaxConcurrency < 1 {
+		cfg.MaxConcurrency = 1
+	}
+	return cfg
+}
+
+func externalDDNSDue(n *ExternalNode, now time.Time) bool {
+	if !n.DDNSEnabled {
+		return false
+	}
+	if n.DDNSLastSyncAt == nil {
+		return true
+	}
+	minutes := n.DDNSInterval
+	if minutes < 1 {
+		minutes = 360
+	}
+	return now.Sub(*n.DDNSLastSyncAt) >= time.Duration(minutes)*time.Minute
+}
+
+func externalHealthDue(n *ExternalNode, now time.Time, fallback int32) bool {
+	if !n.HealthEnabled {
+		return false
+	}
+	if n.HealthLastCheckAt == nil {
+		return true
+	}
+	seconds := n.HealthInterval
+	if seconds < 15 {
+		seconds = fallback
+	}
+	if seconds < 15 {
+		seconds = 60
+	}
+	return now.Sub(*n.HealthLastCheckAt) >= time.Duration(seconds)*time.Second
+}
+
+// RunDue is registered with the shared scheduler. It scans at most once per
+// configured interval, bounds concurrency and never lets one external node
+// failure affect internal nodes.
+func (s *ExternalNodes) RunDue(ctx context.Context) error {
+	cfg := s.externalCfg()
+	if !cfg.Enabled {
+		return nil
+	}
+	now := s.now().UTC()
+	interval := time.Duration(cfg.ScanIntervalSeconds) * time.Second
+	if last := s.lastScan.Load(); last != 0 && now.Sub(time.Unix(last, 0)) < interval {
+		return nil
+	}
+	s.lastScan.Store(now.Unix())
+	nodes, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+	sem := make(chan struct{}, cfg.MaxConcurrency)
+	var wg sync.WaitGroup
+	for i := range nodes {
+		n := nodes[i]
+		ddnsDue := externalDDNSDue(&n, now)
+		healthDue := externalHealthDue(&n, now, cfg.HealthIntervalSeconds)
+		if !ddnsDue && !healthDue {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(n ExternalNode, ddnsDue, healthDue bool) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer func() {
+				if v := recover(); v != nil {
+					slog.ErrorContext(ctx, "外部节点后台任务崩溃", "node", n.ID, "panic", v, "stack", string(debug.Stack()))
+				}
+			}()
+			lock := s.nodeLock(n.ID)
+			lock.Lock()
+			defer lock.Unlock()
+			if ddnsDue {
+				if err := s.syncDDNSLocked(ctx, &n); err != nil {
+					slog.WarnContext(ctx, "外部节点 DDNS 同步失败", "node", n.ID, "err", err)
+				}
+			}
+			if healthDue {
+				if err := s.checkHealthLocked(ctx, &n); err != nil {
+					slog.WarnContext(ctx, "外部节点健康检查失败", "node", n.ID, "err", err)
+				}
+			}
+		}(n, ddnsDue, healthDue)
+	}
+	wg.Wait()
+	return nil
+}
+
+// SyncDDNSNow performs one DDNS update for an external node.
+func (s *ExternalNodes) SyncDDNSNow(ctx context.Context, id int64) error {
+	lock := s.nodeLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	n, err := s.get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !n.DDNSEnabled {
+		return httpx.Invalid("该外部节点未启用 DDNS")
+	}
+	return s.syncDDNSLocked(ctx, n)
+}
+
+// CheckHealthNow performs one health check for an external node.
+func (s *ExternalNodes) CheckHealthNow(ctx context.Context, id int64) error {
+	lock := s.nodeLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	n, err := s.get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !n.HealthEnabled {
+		return httpx.Invalid("该外部节点未启用健康检查")
+	}
+	return s.checkHealthLocked(ctx, n)
+}
+
+func (s *ExternalNodes) syncDDNSLocked(ctx context.Context, n *ExternalNode) error {
+	cfg := s.externalCfg()
+	now := s.now().UTC()
+	err := s.syncDDNS(ctx, n, cfg)
+	n.DDNSLastSyncAt = &now
+	if err != nil {
+		n.DDNSLastError = truncateExternalError(err)
+	} else {
+		n.DDNSLastError = ""
+	}
+	_, updateErr := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
+		ddns_last_ip = ?, ddns_last_ipv6 = ?, ddns_last_sync_at = ?, ddns_last_error = ? WHERE id = ?`,
+		n.DDNSLastIP, n.DDNSLastIPv6, now, n.DDNSLastError, n.ID)
+	if updateErr != nil && err == nil {
+		return updateErr
+	}
+	return err
+}
+
+func (s *ExternalNodes) syncDDNS(ctx context.Context, n *ExternalNode, cfg ExternalSettings) error {
+	if n.DDNSDomain == "" || n.DDNSSourceDomain == "" {
+		return errors.New("DDNS 域名或来源域名未填写")
+	}
+	timeout := time.Duration(cfg.TimeoutMillis) * time.Millisecond
+	opCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	v4, v6, err := resolveExternalSourceIPs(opCtx, n.DDNSSourceDomain, n.AllowPrivate)
+	if err != nil {
+		return err
+	}
+	type update struct {
+		recordType string
+		value      string
+	}
+	updates := []update{}
+	switch n.DDNSRecordType {
+	case "v6":
+		if v6 == "" {
+			return errors.New("DDNS 来源域名没有公网 IPv6 地址")
+		}
+		updates = append(updates, update{"AAAA", v6})
+	case "both":
+		if v4 == "" || v6 == "" {
+			return errors.New("DDNS 来源域名需要同时解析出公网 IPv4 与 IPv6")
+		}
+		updates = append(updates, update{"A", v4}, update{"AAAA", v6})
+	default:
+		if v4 == "" {
+			return errors.New("DDNS 来源域名没有公网 IPv4 地址")
+		}
+		updates = append(updates, update{"A", v4})
+	}
+	cloudflare := n.cfAPIToken != "" && n.CFZoneID != ""
+	for _, item := range updates {
+		var err error
+		if cloudflare {
+			err = s.updateCloudflareRecord(opCtx, n, item.recordType, item.value)
+		} else {
+			err = s.updateGenericDDNS(opCtx, n, item.recordType, item.value)
+		}
+		if err != nil {
+			return err
+		}
+		switch item.recordType {
+		case "A":
+			n.DDNSLastIP = item.value
+		case "AAAA":
+			n.DDNSLastIPv6 = item.value
+		}
+	}
+	return nil
+}
+
+func resolveExternalSourceIPs(ctx context.Context, domain string, allowPrivate bool) (string, string, error) {
+	resolver := &net.Resolver{}
+	lookup := func(network string) (string, error) {
+		addrs, err := resolver.LookupNetIP(ctx, network, domain)
+		if err != nil {
+			return "", err
+		}
+		for _, addr := range addrs {
+			addr = addr.Unmap().WithZone("")
+			if allowPrivate || publicnet.Allowed(addr) {
+				return addr.String(), nil
+			}
+		}
+		return "", errors.New("没有可用的公网地址")
+	}
+	v4, err4 := lookup("ip4")
+	v6, err6 := lookup("ip6")
+	if err4 != nil && err6 != nil {
+		return "", "", errors.New("DDNS 来源域名解析失败")
+	}
+	if err4 != nil {
+		v4 = ""
+	}
+	if err6 != nil {
+		v6 = ""
+	}
+	return v4, v6, nil
+}
+
+func (s *ExternalNodes) updateGenericDDNS(ctx context.Context, n *ExternalNode, recordType, ip string) error {
+	if n.DDNSUpdateURL == "" {
+		return errors.New("DDNS 更新地址未填写")
+	}
+	target := n.DDNSUpdateURL
+	hasIPPlaceholder := strings.Contains(target, "{ip}") || strings.Contains(target, "{ipv4}") || strings.Contains(target, "{ipv6}")
+	target = strings.NewReplacer(
+		"{ip}", url.QueryEscape(ip), "{ipv4}", url.QueryEscape(ip), "{ipv6}", url.QueryEscape(ip),
+		"{domain}", url.QueryEscape(n.DDNSDomain), "{type}", recordType,
+	).Replace(target)
+	if !hasIPPlaceholder {
+		u, err := url.Parse(target)
+		if err != nil {
+			return errors.New("DDNS 更新地址无效")
+		}
+		q := u.Query()
+		q.Set("ip", ip)
+		if !strings.Contains(n.DDNSUpdateURL, "{domain}") {
+			q.Set("domain", n.DDNSDomain)
+		}
+		if !strings.Contains(n.DDNSUpdateURL, "{type}") {
+			q.Set("type", recordType)
+		}
+		u.RawQuery = q.Encode()
+		target = u.String()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return errors.New("DDNS 请求创建失败")
+	}
+	req.Header.Set("User-Agent", "GoBoard-DDNS/1.0")
+	client := externalHTTPClient(ctx, n.AllowPrivate)
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("DDNS 更新失败：%w", sanitizeExternalHTTPError(err))
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("DDNS 更新失败：HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (s *ExternalNodes) updateCloudflareRecord(ctx context.Context, n *ExternalNode, recordType, ip string) error {
+	zone := url.PathEscape(n.CFZoneID)
+	query := url.Values{"type": {recordType}, "name": {n.DDNSDomain}}
+	path := "/zones/" + zone + "/dns_records?" + query.Encode()
+	var list struct {
+		Success bool `json:"success"`
+		Result  []struct {
+			ID string `json:"id"`
+		} `json:"result"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := s.cloudflareRequest(ctx, http.MethodGet, path, n.cfAPIToken, nil, &list); err != nil {
+		return err
+	}
+	if !list.Success {
+		return errors.New("Cloudflare 查询记录未成功")
+	}
+	body := map[string]any{"type": recordType, "name": n.DDNSDomain, "content": ip, "ttl": 120, "proxied": false}
+	var result struct {
+		Success bool `json:"success"`
+	}
+	if len(list.Result) > 0 {
+		path = "/zones/" + zone + "/dns_records/" + url.PathEscape(list.Result[0].ID)
+		if err := s.cloudflareRequest(ctx, http.MethodPatch, path, n.cfAPIToken, body, &result); err != nil {
+			return err
+		}
+	} else if err := s.cloudflareRequest(ctx, http.MethodPost, "/zones/"+zone+"/dns_records", n.cfAPIToken, body, &result); err != nil {
+		return err
+	}
+	if !result.Success {
+		return errors.New("Cloudflare 更新记录未成功")
+	}
+	return nil
+}
+
+func (s *ExternalNodes) cloudflareRequest(ctx context.Context, method, path, token string, body any, out any) error {
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, cloudflareAPIBase+path, reader)
+	if err != nil {
+		return errors.New("Cloudflare 请求创建失败")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "GoBoard-DDNS/1.0")
+	client := externalHTTPClient(ctx, false)
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("Cloudflare 请求失败：%w", sanitizeExternalHTTPError(err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return fmt.Errorf("Cloudflare API 返回 HTTP %d", resp.StatusCode)
+	}
+	if out == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out); err != nil {
+		return errors.New("Cloudflare 响应解析失败")
+	}
+	return nil
+}
+
+func externalHTTPClient(ctx context.Context, allowPrivate bool) *http.Client {
+	timeout := 10 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 && remaining < timeout {
+			timeout = remaining
+		}
+	}
+	transport := publicnet.NewTransport()
+	if allowPrivate {
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = base.Clone()
+		} else {
+			transport = &http.Transport{}
+		}
+	}
+	// Never use HTTP_PROXY/HTTPS_PROXY for node probes or DDNS calls.
+	transport.Proxy = nil
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func sanitizeExternalHTTPError(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		return urlErr.Err
+	}
+	return err
+}
+
+func truncateExternalError(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	text = strings.ToValidUTF8(text, "")
+	if len([]rune(text)) > 512 {
+		text = string([]rune(text)[:512])
+	}
+	return text
+}
+
+func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) error {
+	cfg := s.externalCfg()
+	now := s.now().UTC()
+	timeout := time.Duration(n.HealthTimeoutMS) * time.Millisecond
+	if timeout < 500*time.Millisecond {
+		timeout = time.Duration(cfg.TimeoutMillis) * time.Millisecond
+	}
+	opCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	start := time.Now()
+	err := s.probeExternalNode(opCtx, n, timeout)
+	latency := int32(time.Since(start).Milliseconds())
+	if latency < 1 {
+		latency = 1
+	}
+	n.HealthLastCheckAt = &now
+	n.HealthLastLatencyMS = latency
+	if err != nil {
+		n.HealthFailCount++
+		n.HealthState = "retrying"
+		if n.HealthFailCount >= 3 {
+			n.HealthState, n.HealthAlert = "alert", true
+		}
+		n.HealthLastError = truncateExternalError(err)
+	} else {
+		n.HealthState, n.HealthAlert, n.HealthFailCount, n.HealthLastError = "online", false, 0, ""
+	}
+	_, updateErr := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
+		health_state = ?, health_alert = ?, health_fail_count = ?, health_last_check_at = ?,
+		health_last_latency_ms = ?, health_last_error = ? WHERE id = ?`,
+		n.HealthState, n.HealthAlert, n.HealthFailCount, now, latency, n.HealthLastError, n.ID)
+	if updateErr != nil && err == nil {
+		return updateErr
+	}
+	return err
+}
+
+func (s *ExternalNodes) probeExternalNode(ctx context.Context, n *ExternalNode, timeout time.Duration) error {
+	host := n.Host
+	if n.DDNSEnabled {
+		if n.DDNSLastIP != "" {
+			host = n.DDNSLastIP
+		} else if n.DDNSDomain != "" {
+			host = n.DDNSDomain
+		}
+	}
+	if n.HealthMode == "http" {
+		target := n.HealthURL
+		if target == "" {
+			scheme := "https"
+			if n.AllowPrivate {
+				scheme = "http"
+			}
+			target = scheme + "://" + net.JoinHostPort(host, strconv.Itoa(int(n.Port))) + "/"
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return errors.New("健康检查请求创建失败")
+		}
+		req.Header.Set("User-Agent", "GoBoard-Health/1.0")
+		resp, err := externalHTTPClient(ctx, n.AllowPrivate).Do(req)
+		if err != nil {
+			return fmt.Errorf("健康检查失败：%w", sanitizeExternalHTTPError(err))
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+			return nil
+		}
+		return fmt.Errorf("健康检查失败：HTTP %d", resp.StatusCode)
+	}
+	dialer := &net.Dialer{Timeout: timeout}
+	if !n.AllowPrivate {
+		dialer.Control = func(_, address string, _ syscall.RawConn) error {
+			addr, err := netip.ParseAddrPort(address)
+			if err != nil || !publicnet.Allowed(addr.Addr()) {
+				return publicnet.ErrPrivate
+			}
+			return nil
+		}
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(n.Port))))
+	if err != nil {
+		return fmt.Errorf("健康检查失败：%w", sanitizeExternalHTTPError(err))
+	}
+	_ = conn.Close()
+	return nil
+}

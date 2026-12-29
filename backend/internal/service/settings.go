@@ -43,19 +43,21 @@ type guardSettings guard.Settings
 func (s *guardSettings) normalize() error { return (*guard.Settings)(s).Normalize() }
 
 type Settings struct {
-	Site       SiteSettings       `json:"site"`
-	Safe       SafeSettings       `json:"safe"`
-	Subscribe  SubscribeSettings  `json:"subscribe"`
-	Invite     InviteSettings     `json:"invite"`
-	Server     ServerSettings     `json:"server"`
-	Email      EmailSettings      `json:"email"`
-	Telegram   TelegramSettings   `json:"telegram"`
-	Risk       RiskSettings       `json:"risk"`
-	Guard      guardSettings      `json:"guard"`
-	App        AppSettings        `json:"app"`
-	Appearance AppearanceSettings `json:"appearance"`
-	Backup     BackupSettings     `json:"backup"`
-	Plugins    PluginSettings     `json:"plugins"`
+	Site        SiteSettings        `json:"site"`
+	Safe        SafeSettings        `json:"safe"`
+	Subscribe   SubscribeSettings   `json:"subscribe"`
+	Invite      InviteSettings      `json:"invite"`
+	Server      ServerSettings      `json:"server"`
+	Email       EmailSettings       `json:"email"`
+	Telegram    TelegramSettings    `json:"telegram"`
+	Risk        RiskSettings        `json:"risk"`
+	Guard       guardSettings       `json:"guard"`
+	App         AppSettings         `json:"app"`
+	Appearance  AppearanceSettings  `json:"appearance"`
+	Backup      BackupSettings      `json:"backup"`
+	Plugins     PluginSettings      `json:"plugins"`
+	LegacyTheme LegacyThemeSettings `json:"legacy_theme"`
+	External    ExternalSettings    `json:"external"`
 }
 
 type SiteSettings struct {
@@ -319,6 +321,82 @@ func (s *PluginSettings) normalize() error {
 	return nil
 }
 
+// ExternalSettings controls the lightweight external-node background worker.
+// It is intentionally separate from the per-node DDNS/health switches.
+type ExternalSettings struct {
+	Enabled               bool  `json:"enabled"`
+	ScanIntervalSeconds   int32 `json:"scan_interval_seconds"`
+	HealthIntervalSeconds int32 `json:"health_interval_seconds"`
+	TimeoutMillis         int32 `json:"timeout_millis"`
+	MaxConcurrency        int32 `json:"max_concurrency"`
+}
+
+func (s *ExternalSettings) normalize() error {
+	if s.ScanIntervalSeconds == 0 {
+		s.ScanIntervalSeconds = 60
+	}
+	if s.HealthIntervalSeconds == 0 {
+		s.HealthIntervalSeconds = 60
+	}
+	if s.TimeoutMillis == 0 {
+		s.TimeoutMillis = 3000
+	}
+	if s.MaxConcurrency == 0 {
+		s.MaxConcurrency = 4
+	}
+	if err := firstError(
+		inRange("外部节点扫描周期", int64(s.ScanIntervalSeconds), 60, 86400),
+		inRange("外部节点健康检查周期", int64(s.HealthIntervalSeconds), 15, 3600),
+		inRange("外部节点超时时间", int64(s.TimeoutMillis), 500, 30000),
+		inRange("外部节点并发数", int64(s.MaxConcurrency), 1, 16),
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
+// LegacyThemeSettings enables an optional upstream Vue theme runtime alongside
+// the default React/TS user site. Theme files live under GOBOARD_THEME_DIR.
+type LegacyThemeSettings struct {
+	Enabled bool                      `json:"enabled"`
+	ID      string                    `json:"id"`
+	Configs map[string]map[string]any `json:"configs"`
+}
+
+var legacyThemeIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+var legacyThemeFieldPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+func (s *LegacyThemeSettings) normalize() error {
+	s.ID = strings.TrimSpace(s.ID)
+	if s.ID != "" && !legacyThemeIDPattern.MatchString(s.ID) {
+		return httpx.Invalid("旧主题标识不正确")
+	}
+	if s.Enabled && s.ID == "" {
+		return httpx.Invalid("启用旧主题时必须选择主题")
+	}
+	if s.Configs == nil {
+		s.Configs = map[string]map[string]any{}
+	}
+	if len(s.Configs) > 100 {
+		return httpx.Invalid("旧主题配置数量过多")
+	}
+	for id, values := range s.Configs {
+		if !legacyThemeIDPattern.MatchString(id) || len(values) > 100 {
+			return httpx.Invalid("旧主题配置不正确")
+		}
+		for key, value := range values {
+			if !legacyThemeFieldPattern.MatchString(key) {
+				return httpx.Invalid("旧主题配置项名称不正确")
+			}
+			text, ok := value.(string)
+			if !ok || len(text) > 64<<10 {
+				return httpx.Invalid("旧主题配置项的值不正确")
+			}
+		}
+	}
+	return nil
+}
+
 func defaultSettings() *Settings {
 	return &Settings{
 		Site: SiteSettings{Name: "GoBoard", SubscribeURLs: []string{}, TrialHours: 1, Currency: "CNY", CurrencySymbol: "¥"},
@@ -350,9 +428,11 @@ func defaultSettings() *Settings {
 			AutoBanSeconds: 0, CommonUserAgents: defaultRiskUserAgents, IPAllowlist: []string{},
 			ActivityEnabled: true, ActivityRetentionDays: 30,
 		},
-		Appearance: AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", AllowCustomTheme: true, ExternalOrigins: []string{}},
-		Plugins:    PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
-		Backup:     BackupSettings{Time: "03:30", Keep: 7},
+		Appearance:  AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", AllowCustomTheme: true, ExternalOrigins: []string{}},
+		Plugins:     PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
+		LegacyTheme: LegacyThemeSettings{Configs: map[string]map[string]any{}},
+		External:    ExternalSettings{Enabled: true, ScanIntervalSeconds: 60, HealthIntervalSeconds: 60, TimeoutMillis: 3000, MaxConcurrency: 4},
+		Backup:      BackupSettings{Time: "03:30", Keep: 7},
 	}
 }
 
@@ -483,6 +563,10 @@ func (s *Settings) group(name string) settingsGroup {
 		return &s.Backup
 	case "plugins":
 		return &s.Plugins
+	case "legacy_theme":
+		return &s.LegacyTheme
+	case "external":
+		return &s.External
 	default:
 		return nil
 	}

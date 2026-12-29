@@ -174,3 +174,20 @@ func TestProtocolCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTUICConfig(t *testing.T) {
+	server := testServer(node.TUIC, node.Config{
+		Port: 443, TLSType: node.TLS, CongestionControl: "bbr",
+		UDPRelayMode: "native", ZeroRTTHandshake: true,
+	})
+	server.Client.SNI = "tuic.example.com"
+	settings := &NodeSettings{ListenIP: "0.0.0.0"}
+	got, err := buildNodeConfig(server, settings, 60, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Protocol != "tuic" || got.CongestionControl != "bbr" || !got.ZeroRTTHandshake ||
+		got.TLSSettings.ServerName != "tuic.example.com" {
+		t.Fatalf("TUIC config = %+v tls=%+v", got, got.TLSSettings)
+	}
+}

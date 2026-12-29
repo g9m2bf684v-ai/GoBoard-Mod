@@ -199,3 +199,30 @@ func parseAliveIPs(items []string) []netip.Addr {
 type queryer = db.Queries
 
 func invalid(message string) error { return httpx.Invalid(message) }
+
+// AuditRules returns the block rules a v2node node should load.
+func (s *Service) AuditRules(ctx context.Context, server *db.Server) ([]AuditRule, error) {
+	rules, err := s.nodes.AuditRulesForV2(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AuditRule, len(rules))
+	for i, rule := range rules {
+		out[i] = AuditRule{ID: rule.ID, Action: rule.Action, Match: rule.Match}
+	}
+	return out, nil
+}
+
+// ReportAudit records audit hits. The existing audit_log store aggregates by
+// user, node, rule and day; v2node record fields such as target/IP are not
+// persisted because the soga audit log schema has no detail columns.
+func (s *Service) ReportAudit(ctx context.Context, server *db.Server, records []AuditRecord) error {
+	if len(records) > 20000 {
+		records = records[:20000]
+	}
+	events := make([]service.AuditEvent, len(records))
+	for i, record := range records {
+		events[i] = service.AuditEvent{UserID: record.UserID, AuditID: record.RuleID, Count: record.Count}
+	}
+	return s.nodes.AddAuditEvents(ctx, server, events)
+}

@@ -60,6 +60,47 @@ const ciphers = [
   "chacha20-ietf-poly1305",
 ]
 
+const ssrCiphers = [
+  "none",
+  "table",
+  "rc4-md5",
+  "aes-128-cfb",
+  "aes-192-cfb",
+  "aes-256-cfb",
+  "aes-128-ctr",
+  "aes-192-ctr",
+  "aes-256-ctr",
+  "bf-cfb",
+  "camellia-128-cfb",
+  "camellia-192-cfb",
+  "camellia-256-cfb",
+  "chacha20-ietf",
+  "xchacha20",
+  "aes-128-gcm",
+  "aes-192-gcm",
+  "aes-256-gcm",
+  "chacha20-ietf-poly1305",
+  "xchacha20-ietf-poly1305",
+]
+
+const ssrProtocols = [
+  "origin",
+  "auth_sha1_v4",
+  "auth_aes128_md5",
+  "auth_aes128_sha1",
+  "auth_chain_a",
+  "http_simple",
+]
+
+const ssrObfs = [
+  "plain",
+  "http_simple",
+  "http_post",
+  "random_head",
+  "tls1.2_ticket_auth",
+  "tls1.2_ticket_fastauth",
+]
+
 const xhttpModes = ["auto", "packet-up", "stream-up", "stream-one"]
 
 const fingerprints = [
@@ -454,9 +495,14 @@ function ProtocolSection({ form, set, bind }: EditorProps) {
         title={
           fields.protocol === "shadowsocks"
             ? t("加密设置")
-            : fields.protocol === "hysteria"
-              ? t("安全设置")
-              : t("传输与安全")
+            : fields.protocol === "ssr"
+              ? t("SSR 设置")
+              : fields.protocol === "wireguard"
+                ? t("WireGuard 设置")
+                : fields.protocol === "hysteria" ||
+                    fields.protocol === "hysteria1"
+                  ? t("安全设置")
+                  : t("传输与安全")
         }
       >
         <OptionField
@@ -512,7 +558,7 @@ function ProtocolSection({ form, set, bind }: EditorProps) {
           <InputField
             label="SNI"
             placeholder={reality ? t("留空使用第一个域名") : "hk1.example.com"}
-            required={!reality}
+            required={!reality && !(fields.protocol === "tuic" && fields.disableSni)}
             {...code}
             {...bind("sni")}
           />
@@ -556,12 +602,128 @@ function ProtocolSection({ form, set, bind }: EditorProps) {
             />
           </Generated>
         )}
-        {fields.protocol === "mieru" && (
+        {["mieru", "naive"].includes(fields.protocol) && (
           <OptionField
             label={t("传输方式")}
             options={["TCP", "UDP"]}
             {...bind("transport")}
           />
+        )}
+        {fields.protocol === "naive" && fields.transport === "UDP" && (
+          <SelectField
+            label={t("QUIC 拥塞控制")}
+            {...bind("congestionControl")}
+          >
+            <option value="bbr">bbr</option>
+            <option value="cubic">cubic</option>
+            <option value="new_reno">new_reno</option>
+          </SelectField>
+        )}
+        {fields.protocol === "tuic" && (
+          <>
+            <SelectField
+              label={t("拥塞控制")}
+              {...bind("congestionControl")}
+            >
+              <option value="cubic">cubic</option>
+              <option value="new_reno">new_reno</option>
+              <option value="bbr">bbr</option>
+            </SelectField>
+            <SelectField
+              label={t("UDP 中继模式")}
+              {...bind("udpRelayMode")}
+            >
+              <option value="native">native</option>
+              <option value="quic">quic</option>
+            </SelectField>
+            <CheckboxField
+              label={t("0-RTT")}
+              checked={fields.zeroRtt}
+              onChange={(event) => set({ zeroRtt: event.target.checked })}
+            />
+            <CheckboxField
+              label={t("禁用 SNI")}
+              checked={fields.disableSni}
+              onChange={(event) => set({ disableSni: event.target.checked })}
+            />
+          </>
+        )}
+        {fields.protocol === "ssr" && (
+          <>
+            <SelectField label={t("加密方式")} {...bind("cipher")}>
+              {ssrCiphers.map((cipher) => (
+                <option key={cipher} value={cipher}>
+                  {cipher}
+                </option>
+              ))}
+            </SelectField>
+            <SelectField label={t("SSR 协议")} {...bind("ssrProtocol")}>
+              {ssrProtocols.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </SelectField>
+            <SelectField label={t("SSR 混淆")} {...bind("ssrObfs")}>
+              {ssrObfs.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </SelectField>
+            <InputField
+              label={t("SSR 协议参数")}
+              {...code}
+              {...bind("ssrProtocolParam")}
+            />
+            <InputField
+              label={t("SSR 混淆参数")}
+              {...code}
+              {...bind("ssrObfsParam")}
+            />
+          </>
+        )}
+        {fields.protocol === "wireguard" && (
+          <>
+            <SecretField
+              label={t("WireGuard 私钥")}
+              placeholder={t("留空自动生成")}
+              {...code}
+              {...bind("wireGuardPrivateKey")}
+            />
+            <InputField
+              label={t("WireGuard 对端公钥")}
+              required
+              {...code}
+              {...bind("wireGuardPeerPublicKey")}
+            />
+            <SecretField
+              label={t("WireGuard 预共享密钥")}
+              placeholder={t("可留空")}
+              {...code}
+              {...bind("wireGuardPresharedKey")}
+            />
+            <TextareaField
+              fieldClassName="sm:col-span-2"
+              label={t("WireGuard 客户端地址（每行一个）")}
+              placeholder={"10.0.0.2/32\nfd00::2/128"}
+              required
+              {...code}
+              {...bind("wireGuardAddress")}
+            />
+            <NumberField
+              label={t("WireGuard MTU")}
+              min={1280}
+              max={1500}
+              {...bind("wireGuardMTU")}
+            />
+            <InputField
+              label={t("WireGuard Reserved")}
+              placeholder="1,2,3"
+              {...code}
+              {...bind("wireGuardReserved")}
+            />
+          </>
         )}
       </Section>
       {reality && (
@@ -645,9 +807,17 @@ function ProtocolSection({ form, set, bind }: EditorProps) {
               />
             </Generated>
           )}
+          {fields.obfs === "xplus" && (
+            <InputField
+              label={t("obfs 值")}
+              required
+              {...code}
+              {...bind("obfsPassword")}
+            />
+          )}
         </Section>
       )}
-      {fields.protocol === "hysteria" && (
+      {["hysteria", "hysteria1"].includes(fields.protocol) && (
         <Section title={t("节点带宽")}>
           <NumberField
             label={t("节点上行带宽")}

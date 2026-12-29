@@ -138,3 +138,25 @@ func TestNormalizeNodeSettingsSS2022Compat(t *testing.T) {
 		t.Fatalf("legacy mode = %+v, %v", got, err)
 	}
 }
+
+func TestSupportsV2NodeTUICAndNewSogaProtocols(t *testing.T) {
+	if !supportsV2Node(testServer(node.TUIC, node.Config{Port: 443, TLSType: node.TLS})) {
+		t.Fatal("TUIC must be supported by v2node")
+	}
+	for _, protocol := range []node.Protocol{node.Naive, node.Hysteria1, node.SSR, node.WireGuard} {
+		if supportsV2Node(testServer(protocol, node.Config{Port: 443})) {
+			t.Fatalf("%s must stay on soga", protocol)
+		}
+	}
+}
+
+func TestNormalizeNodeSettingsAuditEnabled(t *testing.T) {
+	server := testServer(node.VMess, node.Config{Port: 443, StreamType: node.StreamTCP, TLSType: node.TLS})
+	got, err := normalizeNodeSettings(server, NodeSettingsInput{ListenIP: "0.0.0.0", AuditEnable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.AuditEnable {
+		t.Fatal("audit_enable must be accepted")
+	}
+}

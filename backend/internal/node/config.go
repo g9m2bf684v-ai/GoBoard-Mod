@@ -27,6 +27,11 @@ const (
 	Trojan      Protocol = "trojan"
 	Shadowsocks Protocol = "shadowsocks"
 	Hysteria    Protocol = "hysteria"
+	Hysteria1   Protocol = "hysteria1"
+	TUIC        Protocol = "tuic"
+	Naive       Protocol = "naive"
+	SSR         Protocol = "ssr"
+	WireGuard   Protocol = "wireguard"
 	AnyTLS      Protocol = "anytls"
 	Mieru       Protocol = "mieru"
 	Socks       Protocol = "socks"
@@ -58,6 +63,9 @@ const (
 // Config 是下发给 soga 的 config 对象，各协议只使用其中一部分字段。
 type Config struct {
 	Port int `json:"port"`
+	// Version distinguishes Hysteria 1 and 2 for the soga node API. Other
+	// protocols leave it empty.
+	Version int `json:"version,omitempty"`
 
 	StreamType    string         `json:"stream_type,omitempty"`
 	TLSType       string         `json:"tls_type,omitempty"`
@@ -85,6 +93,26 @@ type Config struct {
 	PaddingScheme  []string `json:"padding_scheme,omitempty"`
 	Transport      string   `json:"transport,omitempty"`
 	TrafficPattern string   `json:"traffic_pattern,omitempty"`
+
+	// TUIC / Naive
+	CongestionControl string `json:"congestion_control,omitempty"`
+	UDPRelayMode      string `json:"udp_relay_mode,omitempty"`
+	ZeroRTTHandshake  bool   `json:"zero_rtt_handshake,omitempty"`
+	DisableSNI        bool   `json:"disable_sni,omitempty"`
+
+	// ShadowsocksR
+	SSRProtocol      string `json:"ssr_protocol,omitempty"`
+	SSRObfs          string `json:"ssr_obfs,omitempty"`
+	SSRProtocolParam string `json:"ssr_protocol_param,omitempty"`
+	SSRObfsParam     string `json:"ssr_obfs_param,omitempty"`
+
+	// WireGuard (the node carries one client-side key pair/address for its peers).
+	WireGuardPrivateKey    string   `json:"wireguard_private_key,omitempty"`
+	WireGuardPeerPublicKey string   `json:"wireguard_peer_public_key,omitempty"`
+	WireGuardPresharedKey  string   `json:"wireguard_preshared_key,omitempty"`
+	WireGuardAddress       []string `json:"wireguard_address,omitempty"`
+	WireGuardMTU           int      `json:"wireguard_mtu,omitempty"`
+	WireGuardReserved      []int    `json:"wireguard_reserved,omitempty"`
 }
 
 func (c *Config) Scan(src any) error          { return jsonColumn{c}.Scan(src) }
@@ -161,6 +189,16 @@ func (c Config) Normalize(p Protocol, client Client) (Config, Client, error) {
 		err = out.copyShadowsocks(c)
 	case Hysteria:
 		err = out.copyHysteria(c)
+	case Hysteria1:
+		err = out.copyHysteria1(c)
+	case TUIC:
+		err = out.copyTUIC(c)
+	case Naive:
+		err = out.copyNaive(c)
+	case SSR:
+		err = out.copySSR(c)
+	case WireGuard:
+		err = out.copyWireGuard(c)
 	case AnyTLS:
 		err = out.copyTLS(c, TLS, TLSReality)
 		if err == nil {
@@ -191,14 +229,14 @@ func (c Config) Normalize(p Protocol, client Client) (Config, Client, error) {
 // UsesTLS 表示节点使用自己的证书，客户端需要按 SNI 校验；Reality 不属于这种情况。
 func (c Config) UsesTLS(p Protocol) bool {
 	switch p {
-	case Hysteria:
+	case Hysteria, Hysteria1, TUIC, Naive:
 		return true
 	case Trojan:
 		// 数据库中早期的 Trojan 节点没有 tls_type
 		return c.TLSType != TLSReality
 	case VMess, VLess, AnyTLS, Socks:
 		return c.TLSType == TLS
-	case Shadowsocks, Mieru:
+	case Shadowsocks, Mieru, SSR, WireGuard:
 		return false
 	default:
 		return false
@@ -317,7 +355,7 @@ func (c *Config) copyPadding(in Config) error {
 
 // copyECH 校验 ECH 私钥，soga 只在使用自有证书的协议上启用它。
 func (c *Config) copyECH(p Protocol, in Config) error {
-	if in.ECHKey == "" || p == Socks || !c.UsesTLS(p) {
+	if in.ECHKey == "" || p == Socks || p == TUIC || p == Naive || p == Hysteria1 || p == SSR || p == WireGuard || !c.UsesTLS(p) {
 		return nil
 	}
 	c.ECHKey = strings.TrimSpace(in.ECHKey) + "\n"
@@ -409,7 +447,166 @@ func (c *Config) copyShadowsocks(in Config) (err error) {
 	return nil
 }
 
+func (c *Config) copyHysteria1(in Config) (err error) {
+	c.Version = 1
+	c.TLSType = TLS
+	if c.Obfs, err = oneOf("混淆方式", in.Obfs, "", ObfsPlain, "xplus"); err != nil {
+		return err
+	}
+	if c.Obfs == "xplus" {
+		if c.ObfsPassword = in.ObfsPassword; c.ObfsPassword == "" || !tokenPattern.MatchString(c.ObfsPassword) {
+			return httpx.Invalid("Hysteria 1 的 obfs 值只能包含可见的 ASCII 字符且不能为空")
+		}
+	} else if in.ObfsPassword != "" {
+		return httpx.Invalid("只有 xplus 混淆需要填写 obfs 值")
+	}
+	if in.UpMbps < 0 || in.UpMbps > 1_000_000 || in.DownMbps < 0 || in.DownMbps > 1_000_000 {
+		return httpx.Invalid("节点上行带宽与节点下行带宽应在 0 到 1000000 之间")
+	}
+	c.UpMbps, c.DownMbps = in.UpMbps, in.DownMbps
+	return nil
+}
+
+func (c *Config) copyTUIC(in Config) (err error) {
+	c.TLSType = TLS
+	if c.CongestionControl, err = oneOf("拥塞控制", in.CongestionControl, "", "cubic", "new_reno", "bbr"); err != nil {
+		return err
+	}
+	if c.CongestionControl == "" {
+		c.CongestionControl = "cubic"
+	}
+	if c.UDPRelayMode, err = oneOf("UDP 中继模式", in.UDPRelayMode, "", "native", "quic"); err != nil {
+		return err
+	}
+	if c.UDPRelayMode == "" {
+		c.UDPRelayMode = "native"
+	}
+	c.ZeroRTTHandshake, c.DisableSNI = in.ZeroRTTHandshake, in.DisableSNI
+	return nil
+}
+
+func (c *Config) copyNaive(in Config) (err error) {
+	c.TLSType = TLS
+	c.Transport, err = oneOf("传输协议", in.Transport, "", TransportTCP, TransportUDP)
+	if err != nil {
+		return err
+	}
+	if c.Transport == "" {
+		c.Transport = TransportTCP
+	}
+	c.CongestionControl = ""
+	if c.Transport == TransportUDP {
+		c.CongestionControl, err = oneOf("QUIC 拥塞控制", in.CongestionControl, "", "bbr", "cubic", "new_reno")
+		if err != nil {
+			return err
+		}
+		if c.CongestionControl == "" {
+			c.CongestionControl = "bbr"
+		}
+	} else if in.CongestionControl != "" {
+		return httpx.Invalid("只有 UDP 传输的 Naive 节点需要填写 QUIC 拥塞控制")
+	}
+	return nil
+}
+
+var (
+	ssrCiphers = []string{
+		"none", "table", "rc4-md5", "aes-128-cfb", "aes-192-cfb", "aes-256-cfb",
+		"aes-128-ctr", "aes-192-ctr", "aes-256-ctr", "bf-cfb", "camellia-128-cfb",
+		"camellia-192-cfb", "camellia-256-cfb", "chacha20-ietf", "xchacha20",
+		"aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305",
+		"xchacha20-ietf-poly1305",
+	}
+	ssrProtocols = []string{"origin", "auth_sha1_v4", "auth_aes128_md5", "auth_aes128_sha1", "auth_chain_a", "http_simple"}
+	ssrObfs      = []string{"plain", "http_simple", "http_post", "random_head", "tls1.2_ticket_auth", "tls1.2_ticket_fastauth"}
+)
+
+func (c *Config) copySSR(in Config) error {
+	var err error
+	if c.Cipher, err = oneOf("SSR 加密方式", in.Cipher, ssrCiphers...); err != nil {
+		return err
+	}
+	c.SSRProtocol, err = oneOf("SSR 协议插件", in.SSRProtocol, ssrProtocols...)
+	if err != nil {
+		return err
+	}
+	c.SSRObfs, err = oneOf("SSR 混淆插件", in.SSRObfs, ssrObfs...)
+	if err != nil {
+		return err
+	}
+	for _, value := range []string{in.SSRProtocolParam, in.SSRObfsParam} {
+		if value != "" && !tokenPattern.MatchString(value) {
+			return httpx.Invalid("SSR 协议或混淆参数只能包含可见的 ASCII 字符")
+		}
+	}
+	c.SSRProtocolParam, c.SSRObfsParam = in.SSRProtocolParam, in.SSRObfsParam
+	c.TLSType = TLSNone
+	return nil
+}
+
+func validWireGuardKey(raw string) bool {
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(raw)
+	}
+	return err == nil && len(decoded) == 32
+}
+
+func newWireGuardKey() string {
+	return base64.StdEncoding.EncodeToString(randomBytes(32))
+}
+
+func (c *Config) copyWireGuard(in Config) error {
+	c.TLSType = TLSNone
+	c.WireGuardPrivateKey = in.WireGuardPrivateKey
+	if c.WireGuardPrivateKey == "" {
+		c.WireGuardPrivateKey = newWireGuardKey()
+	}
+	if !validWireGuardKey(c.WireGuardPrivateKey) {
+		return httpx.Invalid("WireGuard 私钥应为 32 字节密钥的 base64")
+	}
+	if !validWireGuardKey(in.WireGuardPeerPublicKey) {
+		return httpx.Invalid("WireGuard 对端公钥应为 32 字节密钥的 base64")
+	}
+	c.WireGuardPeerPublicKey = in.WireGuardPeerPublicKey
+	if in.WireGuardPresharedKey != "" {
+		if !validWireGuardKey(in.WireGuardPresharedKey) {
+			return httpx.Invalid("WireGuard 预共享密钥应为 32 字节密钥的 base64")
+		}
+		c.WireGuardPresharedKey = in.WireGuardPresharedKey
+	}
+	if len(in.WireGuardAddress) == 0 || len(in.WireGuardAddress) > 4 {
+		return httpx.Invalid("WireGuard 需要填写 1 到 4 个客户端地址")
+	}
+	for _, address := range in.WireGuardAddress {
+		if _, err := netip.ParsePrefix(address); err != nil {
+			if _, err2 := netip.ParseAddr(address); err2 != nil {
+				return httpx.Invalidf("WireGuard 客户端地址不正确：%s", address)
+			}
+		}
+	}
+	c.WireGuardAddress = append([]string{}, in.WireGuardAddress...)
+	c.WireGuardMTU = in.WireGuardMTU
+	if c.WireGuardMTU == 0 {
+		c.WireGuardMTU = 1420
+	}
+	if c.WireGuardMTU < 1280 || c.WireGuardMTU > 1500 {
+		return httpx.Invalid("WireGuard MTU 应在 1280 到 1500 之间")
+	}
+	if len(in.WireGuardReserved) != 0 && len(in.WireGuardReserved) != 3 {
+		return httpx.Invalid("WireGuard Reserved 需要 3 个 0 到 255 的整数")
+	}
+	for _, value := range in.WireGuardReserved {
+		if value < 0 || value > 255 {
+			return httpx.Invalid("WireGuard Reserved 需要 3 个 0 到 255 的整数")
+		}
+	}
+	c.WireGuardReserved = append([]int{}, in.WireGuardReserved...)
+	return nil
+}
+
 func (c *Config) copyHysteria(in Config) (err error) {
+	c.Version = 2
 	if c.Obfs, err = oneOf("混淆方式", in.Obfs, ObfsPlain, ObfsSalamander); err != nil {
 		return err
 	}

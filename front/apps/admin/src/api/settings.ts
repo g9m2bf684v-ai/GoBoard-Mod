@@ -131,6 +131,20 @@ export interface AppearanceSettings {
   external_origins: string[]
 }
 
+export interface ExternalSettings {
+  enabled: boolean
+  scan_interval_seconds: number
+  health_interval_seconds: number
+  timeout_millis: number
+  max_concurrency: number
+}
+
+export interface LegacyThemeSettings {
+  enabled: boolean
+  id: string
+  configs: Record<string, Record<string, string>>
+}
+
 export interface PluginSettings {
   webhook_enabled: boolean
   webhook_url: string
@@ -219,6 +233,8 @@ export interface Settings {
   appearance: AppearanceSettings
   backup: BackupSettings
   plugins: PluginSettings
+  legacy_theme: LegacyThemeSettings
+  external: ExternalSettings
 }
 
 export type SettingsGroup = keyof Settings

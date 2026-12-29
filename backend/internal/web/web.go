@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 
+	"goboard/internal/legacytheme"
 	"goboard/internal/service"
 )
 
@@ -29,12 +30,15 @@ type Pages struct {
 	// staffSites resolves enabled dealer sub-site domains and paths. It is nil
 	// when only the built-in /staff mount is available.
 	staffSites *service.SubSites
+	// legacyThemes is the optional upstream Vue runtime. It is nil when the theme
+	// directory is not configured.
+	legacyThemes *legacytheme.Manager
 }
 
 // New 读取 dir 下 user 与 admin 两个目录中的构建产物。
-func New(dir string, settings *service.SettingsStore, config func(*service.Settings) any, api http.Handler, staffSites *service.SubSites) (*Pages, error) {
+func New(dir string, settings *service.SettingsStore, config func(*service.Settings) any, api http.Handler, staffSites *service.SubSites, legacyThemes *legacytheme.Manager) (*Pages, error) {
 	p := &Pages{
-		settings: settings, config: config, api: api, staffSites: staffSites,
+		settings: settings, config: config, api: api, staffSites: staffSites, legacyThemes: legacyThemes,
 		user: os.DirFS(filepath.Join(dir, "user")), admin: os.DirFS(filepath.Join(dir, "admin")),
 	}
 	if _, err := p.userIndex(settings.Get(), ""); err != nil {
@@ -132,6 +136,13 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, err := p.staffIndex()
 		writeIndex(w, body, http.StatusOK, err)
 		return
+	}
+	if p.legacyThemes != nil && s.LegacyTheme.Enabled {
+		if theme, err := p.legacyThemes.Get(s.LegacyTheme.ID); err == nil {
+			if p.serveLegacy(w, r, s, theme, path, first) {
+				return
+			}
+		}
 	}
 	if serveFile(w, r, p.user, path) {
 		return

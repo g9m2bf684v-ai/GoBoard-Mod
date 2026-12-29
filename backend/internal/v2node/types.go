@@ -251,3 +251,23 @@ type PortBinding struct {
 	PortRange string `json:"portRange,omitempty"`
 	Protocol  string `json:"protocol"`
 }
+
+// AuditRule is the audit rule payload consumed by the v2node core through
+// /api/v1/server/UniProxy/audit. GoBoard currently emits block rules only.
+type AuditRule struct {
+	ID     int64    `json:"id"`
+	Action string   `json:"action"`
+	Match  []string `json:"match"`
+}
+
+// AuditRecord is one aggregated audit hit reported by a v2node core.
+type AuditRecord struct {
+	UserID  int64  `json:"user_id"`
+	RuleID  int64  `json:"rule_id"`
+	Action  string `json:"action"`
+	Target  string `json:"target"`
+	Network string `json:"network"`
+	IP      string `json:"ip"`
+	Count   int64  `json:"count"`
+	Time    int64  `json:"time"`
+}

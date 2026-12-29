@@ -456,7 +456,7 @@ func (s *importedServer) convert(report *ImportReport) error {
 	case "hysteria", "hysteria2":
 		in.Protocol = node.Hysteria
 		if s.kind == "hysteria" && set.text("version") == "1" {
-			return importRejection("soga 不支持 Hysteria 1")
+			return importRejection("Hysteria 1 节点请手动创建")
 		}
 	case "anytls":
 		in.Protocol = node.AnyTLS

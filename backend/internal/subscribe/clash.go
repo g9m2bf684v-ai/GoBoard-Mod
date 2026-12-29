@@ -263,6 +263,57 @@ func clashProxy(e endpoint, f Format) (map[string]any, error) {
 		default:
 			return nil, fmt.Errorf("未知混淆方式：%s", c.Obfs)
 		}
+	case node.Hysteria1:
+		p["type"], p["auth_str"] = "hysteria", e.password()
+		up, down := client.UpMbps, client.DownMbps
+		if up == 0 {
+			up = c.UpMbps
+		}
+		if down == 0 {
+			down = c.DownMbps
+		}
+		if up > 0 {
+			p["up"] = up
+		}
+		if down > 0 {
+			p["down"] = down
+		}
+		p["protocol"] = "udp"
+		p["sni"], p["skip-cert-verify"] = client.SNI, client.AllowInsecure
+		if c.Obfs == "xplus" && c.ObfsPassword != "" {
+			p["obfs"] = c.ObfsPassword
+		}
+	case node.TUIC:
+		p["type"], p["uuid"], p["password"] = "tuic", e.uuid(), e.password()
+		p["alpn"], p["sni"] = []string{"h3"}, client.SNI
+		p["skip-cert-verify"], p["disable-sni"] = client.AllowInsecure, c.DisableSNI
+		if f == Stash {
+			p["version"] = 5
+			return p, nil
+		}
+		p["reduce-rtt"] = c.ZeroRTTHandshake
+		p["udp-relay-mode"], p["congestion-controller"] = c.UDPRelayMode, c.CongestionControl
+	case node.SSR:
+		p["type"], p["cipher"], p["password"] = "ssr", c.Cipher, e.password()
+		p["protocol"], p["obfs"] = c.SSRProtocol, c.SSRObfs
+		if c.SSRProtocolParam != "" {
+			p["protocol-param"] = c.SSRProtocolParam
+		}
+		if c.SSRObfsParam != "" {
+			p["obfs-param"] = c.SSRObfsParam
+		}
+	case node.WireGuard:
+		p["type"] = "wireguard"
+		p["private-key"], p["public-key"] = c.WireGuardPrivateKey, c.WireGuardPeerPublicKey
+		if c.WireGuardPresharedKey != "" {
+			p["preshared-key"] = c.WireGuardPresharedKey
+		}
+		p["ip"], p["mtu"] = c.WireGuardAddress, c.WireGuardMTU
+		if len(c.WireGuardReserved) > 0 {
+			p["reserved"] = c.WireGuardReserved
+		}
+		p["udp"] = true
+		return p, nil
 	case node.Hysteria:
 		p["type"] = "hysteria2"
 		// Stash 的键名与 mihomo 不同，带宽只写数字

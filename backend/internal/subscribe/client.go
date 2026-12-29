@@ -96,6 +96,11 @@ const (
 	featureEncryption
 	featureXHTTP
 	featureXHTTPExtra
+	featureTUIC
+	featureNaive
+	featureHysteria1
+	featureSSR
+	featureWireGuard
 )
 
 func featuresOf(s *db.Server) []feature {
@@ -116,6 +121,11 @@ func featuresOf(s *db.Server) []feature {
 	add(s.Client.Encryption != "", featureEncryption)
 	add(c.StreamType == node.StreamXHTTP, featureXHTTP)
 	add(c.XHTTPSettings != nil && c.XHTTPSettings.Extra != nil, featureXHTTPExtra)
+	add(s.Protocol == node.TUIC, featureTUIC)
+	add(s.Protocol == node.Naive, featureNaive)
+	add(s.Protocol == node.Hysteria1, featureHysteria1)
+	add(s.Protocol == node.SSR, featureSSR)
+	add(s.Protocol == node.WireGuard, featureWireGuard)
 	return out
 }
 
@@ -137,6 +147,7 @@ var (
 	}
 	singBoxCore = map[feature]string{
 		featureHysteria: "1.5.0", featureVision: "1.5.0", featureReality: "1.6.0", featureAnyTLS: "1.12.0",
+		featureNaive: "1.13.0",
 	}
 	stashApp = map[feature]string{
 		featureHysteria: "2.5.0", featureSS2022: "3.0.0", featureVision: "3.1.0", featureAnyTLS: "3.3.0",
@@ -254,22 +265,29 @@ var (
 	capabilities = map[Format]map[node.Protocol]transports{
 		Links: {
 			node.Shadowsocks: noStreams, node.VMess: {streams: allStreams}, node.VLess: {withXHTTP, true},
-			node.Trojan: {allStreams, true}, node.Hysteria: noStreams, node.AnyTLS: realityOnly, node.Socks: noStreams,
+			node.Trojan: {allStreams, true}, node.Hysteria: noStreams, node.Hysteria1: noStreams,
+			node.TUIC: noStreams, node.Naive: noStreams, node.SSR: noStreams,
+			node.AnyTLS: realityOnly, node.Socks: noStreams,
 		},
 		ClashMeta: {
 			node.Shadowsocks: noStreams, node.VMess: {streams: allStreams}, node.VLess: {withXHTTP, true},
-			node.Trojan: {wsAndGRPC, true}, node.Hysteria: noStreams, node.AnyTLS: noStreams, node.Mieru: noStreams, node.Socks: noStreams,
+			node.Trojan: {wsAndGRPC, true}, node.Hysteria: noStreams, node.Hysteria1: noStreams,
+			node.TUIC: noStreams, node.SSR: noStreams, node.WireGuard: noStreams,
+			node.AnyTLS: noStreams, node.Mieru: noStreams, node.Socks: noStreams,
 		},
 		Clash: {
 			node.Shadowsocks: noStreams, node.VMess: {streams: allStreams}, node.Trojan: {streams: wsAndGRPC}, node.Socks: noStreams,
 		},
 		Stash: {
 			node.Shadowsocks: noStreams, node.VMess: {streams: allStreams}, node.VLess: {withXHTTP, true},
-			node.Trojan: {wsAndGRPC, true}, node.Hysteria: noStreams, node.AnyTLS: noStreams, node.Mieru: noStreams, node.Socks: noStreams,
+			node.Trojan: {wsAndGRPC, true}, node.Hysteria: noStreams, node.Hysteria1: noStreams,
+			node.TUIC: noStreams, node.AnyTLS: noStreams, node.Mieru: noStreams, node.Socks: noStreams,
 		},
 		SingBox: {
 			node.Shadowsocks: noStreams, node.VMess: {streams: allStreams}, node.VLess: {allStreams, true},
-			node.Trojan: {allStreams, true}, node.Hysteria: noStreams, node.AnyTLS: realityOnly, node.Socks: noStreams,
+			node.Trojan: {allStreams, true}, node.Hysteria: noStreams, node.Hysteria1: noStreams,
+			node.TUIC: noStreams, node.Naive: noStreams, node.WireGuard: noStreams,
+			node.AnyTLS: realityOnly, node.Socks: noStreams,
 		},
 		Shadowrocket: {
 			node.Shadowsocks: noStreams, node.VMess: {streams: allStreams}, node.VLess: {withXHTTP, true},

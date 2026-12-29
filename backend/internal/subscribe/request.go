@@ -240,6 +240,16 @@ func protocolLabel(p node.Protocol) string {
 		return "SS"
 	case node.Hysteria:
 		return "Hy2"
+	case node.Hysteria1:
+		return "Hy1"
+	case node.TUIC:
+		return "TUIC"
+	case node.Naive:
+		return "Naive"
+	case node.SSR:
+		return "SSR"
+	case node.WireGuard:
+		return "WG"
 	case node.AnyTLS:
 		return "AnyTLS"
 	case node.Mieru:

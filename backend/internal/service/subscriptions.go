@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/url"
 	"regexp"
@@ -32,10 +33,15 @@ type Subscriptions struct {
 	visitors *ratelimit.Visitors
 	users    *ratelimit.Limiter
 	guard    *guard.Service
+	external *ExternalNodes
 }
 
 // SetGuard attaches external Clash merge and node UA whitelist filtering.
 func (s *Subscriptions) SetGuard(g *guard.Service) { s.guard = g }
+
+// SetExternal attaches the v2_server_external provider. Loading errors are
+// deliberately ignored during rendering so internal nodes are never affected.
+func (s *Subscriptions) SetExternal(e *ExternalNodes) { s.external = e }
 
 func NewSubscriptions(s *store.Store, settings *SettingsStore, templates *SubscribeTemplates) *Subscriptions {
 	return &Subscriptions{
@@ -173,6 +179,13 @@ func (s *Subscriptions) Render(ctx context.Context, user *db.User, client subscr
 			servers, err := s.Servers(ctx, user)
 			if err != nil {
 				return Subscription{}, err
+			}
+			if s.external != nil {
+				if external, err := s.external.ServersForUser(ctx, user); err == nil {
+					servers = append(servers, external...)
+				} else {
+					slog.WarnContext(ctx, "读取外部节点失败，继续下发内部节点", "err", err)
+				}
 			}
 			if s.guard != nil {
 				servers = s.guard.Merge(ctx, guard.Settings(settings.Guard), user, servers, query.UserAgent)

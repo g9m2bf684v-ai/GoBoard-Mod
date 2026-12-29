@@ -77,7 +77,13 @@ func (n *Nodes) Authenticate(ctx context.Context, nodeID int32, key string, prot
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if err != nil || !server.Enabled || server.Protocol != protocol {
+	if err != nil || !server.Enabled {
+		return nil, errNodeRejected
+	}
+	// Hysteria 1 nodes reuse the soga node_type "hysteria"; Hysteria 2 is also
+	// "hysteria" on the wire, so accept both protocol spellings for that family.
+	sameFamily := server.Protocol == protocol || server.Protocol == node.Hysteria1 && protocol == node.Hysteria
+	if !sameFamily {
 		return nil, errNodeRejected
 	}
 	n.tracker.Touch(server.ID)
@@ -140,14 +146,16 @@ func credentialFormat(server *db.Server) string {
 	switch server.Protocol {
 	case node.VMess, node.VLess:
 		return "uuid"
-	case node.Trojan, node.Hysteria, node.AnyTLS:
+	case node.TUIC:
+		return "tuic"
+	case node.Trojan, node.Hysteria, node.Hysteria1, node.AnyTLS, node.SSR, node.WireGuard:
 		return "password"
 	case node.Shadowsocks:
 		if server.Config.Is2022() {
 			return server.Config.Cipher
 		}
 		return "password"
-	case node.Mieru, node.Socks:
+	case node.Mieru, node.Naive, node.Socks:
 		return "username"
 	default:
 		panic("未知节点协议：" + string(server.Protocol))
@@ -193,12 +201,17 @@ func (n *Nodes) loadUsers(ctx context.Context, server *db.Server, groupIDs []int
 		case node.VMess, node.VLess:
 			line = append(line, `,"uuid":"`...)
 			line = append(line, uuid...)
-		case node.Mieru, node.Socks:
+		case node.TUIC:
+			line = append(line, `,"uuid":"`...)
+			line = append(line, uuid...)
+			line = append(line, `","password":"`...)
+			line = append(line, server.Config.UserPassword(string(uuid))...)
+		case node.Mieru, node.Naive, node.Socks:
 			line = append(line, `,"username":"`...)
 			line = strconv.AppendInt(line, id, 10)
 			line = append(line, `","password":"`...)
 			line = append(line, uuid...)
-		case node.Trojan, node.Hysteria, node.AnyTLS, node.Shadowsocks:
+		case node.Trojan, node.Hysteria, node.Hysteria1, node.AnyTLS, node.Shadowsocks, node.SSR, node.WireGuard:
 			line = append(line, `,"password":"`...)
 			line = append(line, server.Config.UserPassword(string(uuid))...)
 		default:
@@ -238,7 +251,18 @@ func (n *Nodes) Config(server *db.Server) (*Payload, error) {
 	if server.SpeedLimit != nil {
 		basic.SpeedLimit = *server.SpeedLimit
 	}
-	return encodePayload(map[string]any{"basic": basic, "config": server.Config})
+	config := server.Config
+	if server.Protocol == node.Hysteria {
+		config.Version = 2
+	}
+	if server.Protocol == node.Hysteria1 {
+		// The soga node API expects version=1 and carries the Hysteria 1 obfs
+		// value in the same field Hysteria 2 uses for obfs mode.
+		config.Version = 1
+		config.Obfs = config.ObfsPassword
+		config.ObfsPassword = ""
+	}
+	return encodePayload(map[string]any{"basic": basic, "config": config})
 }
 
 // AuditRules 返回该节点的拦截规则。
@@ -248,6 +272,29 @@ func (n *Nodes) AuditRules(ctx context.Context, server *db.Server) (*Payload, er
 		return nil, err
 	}
 	return encodePayload(rules)
+}
+
+// AuditNodeRule 是 soga/v2node 审计接口下发的规则形状。
+type AuditNodeRule struct {
+	ID     int64    `json:"id"`
+	Action string   `json:"action"`
+	Match  []string `json:"match"`
+}
+
+// AuditRulesForV2 返回 v2node 的审计规则：当前 GoBoard 的审计规则都是 block。
+func (n *Nodes) AuditRulesForV2(ctx context.Context, server *db.Server) ([]AuditNodeRule, error) {
+	rules, err := n.routes.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AuditNodeRule, 0, len(rules))
+	for _, rule := range rules {
+		if rule.Action != RouteBlock || !rule.appliesTo(server) {
+			continue
+		}
+		out = append(out, AuditNodeRule{ID: rule.ID, Action: string(RouteBlock), Match: append([]string{}, rule.Matches...)})
+	}
+	return out, nil
 }
 
 // WhiteList 返回不受拦截规则影响的地址，即该节点的直连规则。soga 的白名单不能匹配全部地址。
@@ -430,6 +477,8 @@ func (n *Nodes) SetAlive(ctx context.Context, server *db.Server, items []AliveIP
 type AuditEvent struct {
 	UserID  int64 `json:"user_id"`
 	AuditID int64 `json:"audit_id"`
+	// Count 是一次上报中的命中次数；soga 旧节点不传时为 1。
+	Count int64 `json:"count,omitempty"`
 }
 
 // maxAuditEvents 限制单次上报写入的记录数，超出的丢弃：拒绝整批会使节点反复重发越来越大的内容。
@@ -437,22 +486,56 @@ const maxAuditEvents = 20_000
 
 type auditEvents []AuditEvent
 
-// accept 留下用户和规则都属于该节点的记录。
+// accept 留下用户和规则都属于该节点的记录，并合并、限制单次命中次数。
 func (l auditEvents) accept(users map[int64]bool, rules []nodeRule) auditEvents {
 	ids := map[int64]bool{}
 	for _, r := range rules {
 		ids[r.ID] = true
 	}
-	l = slices.DeleteFunc(l, func(e AuditEvent) bool { return !users[e.UserID] || !ids[e.AuditID] })
-	return l[:min(len(l), maxAuditEvents)]
+	out := make(auditEvents, 0, len(l))
+	for _, e := range l {
+		if !users[e.UserID] || !ids[e.AuditID] {
+			continue
+		}
+		if e.Count <= 0 {
+			e.Count = 1
+		}
+		if e.Count > 1_000_000 {
+			e.Count = 1_000_000
+		}
+		out = append(out, e)
+	}
+	return out[:min(len(out), maxAuditEvents)]
 }
 
 // AddAuditEvents 记录审计触发，忽略不属于该节点的用户和拦截规则。
-func (n *Nodes) AddAuditEvents(ctx context.Context, server *db.Server, events []AuditEvent) error {
+// mergeAuditEvents 合并同一用户、同一规则的多次命中，并限制单次上报的计数值。
+func mergeAuditEvents(events auditEvents) auditEvents {
 	slices.SortFunc(events, func(a, b AuditEvent) int {
 		return cmp.Or(cmp.Compare(a.UserID, b.UserID), cmp.Compare(a.AuditID, b.AuditID))
 	})
-	events = slices.Compact(events)
+	merged := events[:0]
+	for _, event := range events {
+		if event.Count <= 0 {
+			event.Count = 1
+		}
+		if event.Count > 1_000_000 {
+			event.Count = 1_000_000
+		}
+		if len(merged) > 0 && merged[len(merged)-1].UserID == event.UserID && merged[len(merged)-1].AuditID == event.AuditID {
+			merged[len(merged)-1].Count += event.Count
+			if merged[len(merged)-1].Count > 1_000_000 {
+				merged[len(merged)-1].Count = 1_000_000
+			}
+			continue
+		}
+		merged = append(merged, event)
+	}
+	return merged
+}
+
+func (n *Nodes) AddAuditEvents(ctx context.Context, server *db.Server, events []AuditEvent) error {
+	events = mergeAuditEvents(events)
 	groupIDs, err := n.groupIDs(ctx, server)
 	if err != nil {
 		return err
@@ -483,18 +566,18 @@ func (n *Nodes) AddAuditEvents(ctx context.Context, server *db.Server, events []
 			return err
 		}
 		for chunk := range slices.Chunk(events, batchSize) {
-			b := newBatch(len(chunk), 2)
+			b := newBatch(len(chunk), 3)
 			for _, e := range chunk {
-				b.add(e.UserID, e.AuditID)
+				b.add(e.UserID, e.AuditID, e.Count)
 			}
 			args := append([]any{server.ID, date, now}, b.args...)
-			_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (user_id, server_id, rule_id, date, last_at)
-				SELECT user.id, ?, audit_rule.id, ?, ?
-				FROM (VALUES `+b.rows()+`) AS t (user_id, rule_id)
+			_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (user_id, server_id, rule_id, date, count, last_at)
+				SELECT user.id, ?, audit_rule.id, ?, t.count, ?
+				FROM (VALUES `+b.rows()+`) AS t (user_id, rule_id, count)
 				JOIN user ON user.id = t.user_id
 				JOIN audit_rule ON audit_rule.id = t.rule_id
 				WHERE user.plan_id IN (SELECT id FROM plan WHERE group_id IN (`+placeholders(len(groups))+`))
-				ON DUPLICATE KEY UPDATE count = audit_log.count + 1, last_at = VALUES(last_at)`, append(args, groups...)...)
+				ON DUPLICATE KEY UPDATE count = LEAST(audit_log.count + t.count, 2147483647), last_at = VALUES(last_at)`, append(args, groups...)...)
 			if err != nil {
 				return err
 			}

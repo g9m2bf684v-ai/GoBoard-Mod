@@ -26,7 +26,7 @@ var (
 // Socks5 is not implemented by v2node and must stay on soga/GoBoardNode.
 func protocolName(server *db.Server) (string, bool) {
 	switch server.Protocol {
-	case node.VMess, node.VLess, node.Trojan, node.Shadowsocks, node.AnyTLS, node.Mieru:
+	case node.VMess, node.VLess, node.Trojan, node.Shadowsocks, node.AnyTLS, node.Mieru, node.TUIC:
 		return string(server.Protocol), true
 	case node.Hysteria:
 		return "hysteria2", true
@@ -74,7 +74,7 @@ func supportsV2Node(server *db.Server) bool {
 		default:
 			return false
 		}
-	case node.Hysteria, node.AnyTLS, node.Mieru:
+	case node.Hysteria, node.TUIC, node.AnyTLS, node.Mieru:
 		return true
 	}
 	return false
@@ -233,9 +233,6 @@ func normalizeNodeSettings(server *db.Server, in NodeSettingsInput) (NodeSetting
 	}
 	if out.CertMode == "remote" && tls && (out.TLSCert == "" || out.TLSKey == "") {
 		return out, httpx.Invalid("证书模式为 remote 时必须填写证书与私钥")
-	}
-	if out.AuditEnable {
-		return out, httpx.Invalid("v2node 审计暂未开放，请在后续版本配置")
 	}
 	if server.Config.Is2022() {
 		// The v2node core derives SS2022 user keys as base64(uuid[:n]). The

@@ -37,7 +37,12 @@ export class GoBoardNodeConfig {
       { key: "type", value: "goboard" },
       { key: "webapi_url", value: SogaConfig.baseUrl(panelUrl) },
       { key: "webapi_key", value: key, secret: key },
-      { key: "nodes", value: `${server.protocol}:${server.node_id}` },
+      {
+        key: "nodes",
+        // The soga node API calls Hysteria 1 "hysteria" and distinguishes it
+        // from Hysteria 2 through the node config's version field.
+        value: `${server.protocol === "hysteria1" ? "hysteria" : server.protocol}:${server.node_id}`,
+      },
       ...(cert
         ? [
             { key: "cert_file", value: cert.certFile.trim() },
@@ -63,10 +68,15 @@ export class GoBoardNodeConfig {
           (config.obfs ?? "plain") === "plain"
         )
       case "hysteria":
+      case "hysteria1":
+      case "tuic":
       case "socks":
         return true
       case "anytls":
       case "mieru":
+      case "naive":
+      case "ssr":
+      case "wireguard":
         return false
       default:
         return protocol satisfies never

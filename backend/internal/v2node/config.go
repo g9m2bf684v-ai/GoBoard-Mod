@@ -76,6 +76,9 @@ func buildNodeConfig(server *db.Server, settings *NodeSettings, pushInterval, pu
 	if server.Protocol == node.VLess {
 		out.Encryption, out.EncryptionSettings = buildVLessEncryption(cfg.Decryption)
 	}
+	if server.Protocol == node.TUIC {
+		out.CongestionControl, out.ZeroRTTHandshake = cfg.CongestionControl, cfg.ZeroRTTHandshake
+	}
 	out.TLSSettings = buildTLSSettings(server, settings, out.TLS)
 	out.Network, out.NetworkSettings = buildNetwork(server)
 	if server.Protocol == node.Mieru {
@@ -178,7 +181,7 @@ func nodeTLSMode(server *db.Server) int {
 	case node.TLSReality:
 		return 2
 	}
-	if server.Protocol == node.Trojan || server.Protocol == node.AnyTLS {
+	if server.Protocol == node.Trojan || server.Protocol == node.AnyTLS || server.Protocol == node.TUIC {
 		return 1
 	}
 	return 0
@@ -247,6 +250,8 @@ func buildNetwork(server *db.Server) (string, any) {
 		host = server.Host
 	}
 	switch server.Protocol {
+	case node.TUIC:
+		return "", nil
 	case node.Shadowsocks:
 		if cfg.Obfs == node.ObfsHTTP {
 			if cfg.Host != "" {
