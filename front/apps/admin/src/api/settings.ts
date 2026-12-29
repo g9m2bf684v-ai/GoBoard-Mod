@@ -1,5 +1,6 @@
 import type { ThemeColor } from "@goboard/shared/components/theme-provider"
 import type { ResetMethod } from "@goboard/shared/lib/billing"
+import type { ClientDownload } from "@goboard/shared/lib/clients"
 
 import { client } from "./client"
 
@@ -60,6 +61,11 @@ export interface SubscribeSettings {
   show_tags_in_name: boolean
   default_remind_expire: boolean
   default_remind_traffic: boolean
+  encryption_enabled: boolean
+  encryption_key: string
+  encryption_iv: string
+  encryption_plan_ids: number[]
+  encryption_user_agents: string[]
 }
 
 export interface InviteSettings {
@@ -84,6 +90,9 @@ export interface ServerSettings {
   pull_interval: number
   push_interval: number
   disable_node_device_limit: boolean
+  node_install_script_url: string
+  allow_query_token: boolean
+  allow_legacy_shared_token: boolean
 }
 
 export type EmailEncryption = "none" | "tls" | "starttls"
@@ -110,6 +119,12 @@ export interface TelegramSettings {
   welcome_text: string
   help_text: string
   group_ids: string[]
+}
+
+export interface ClientSettings {
+  client_only_mode: boolean
+  downloads: ClientDownload[]
+  order_client_ua: string
 }
 
 export interface AppSettings {
@@ -211,12 +226,20 @@ export interface ExternalClashRule {
   fetch_ua: string
   ua_whitelist: string[]
   ua_rule_ids: number[]
+  proxy_dns_server: string
+}
+
+export interface DomainRewriteRule {
+  ua: string
+  domain: string
+  ip: string
 }
 
 export interface GuardSettings {
   external_clash_enabled: boolean
   external_clash_rules: ExternalClashRule[]
   node_whitelist_rules: NodeWhitelistRule[]
+  domain_rewrite_rules: DomainRewriteRule[]
 }
 
 export interface Settings {
@@ -230,6 +253,7 @@ export interface Settings {
   risk: RiskSettings
   guard: GuardSettings
   app: AppSettings
+  client: ClientSettings
   appearance: AppearanceSettings
   backup: BackupSettings
   plugins: PluginSettings

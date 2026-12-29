@@ -228,7 +228,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	(&client.Handler{Subscriptions: subscriptions, Settings: settings, Devices: devices, Risk: riskSvc}).Register(r)
 	(&staff.Handler{Accounts: accounts, Devices: devices}).Register(r.Group("/api/v1/staff"))
 	soga.NewHandler(nodes, loads, tracker).Register(r)
-	v2nodeapi.NewHandler(v2node).Register(r)
+	v2nodeapi.NewHandler(v2node, settings).Register(r)
 	return &App{
 		Handler: r, Accounts: accounts, Settings: settings, Resets: resets, Catalog: catalog, Orders: orders, Jobs: jobs, Scheduler: scheduler,
 		Payments: payments, Mailer: mailer, Captcha: captcha, Tickets: tickets, Loads: loads, Commissions: commissions, TelegramBot: bot, Backups: backups,

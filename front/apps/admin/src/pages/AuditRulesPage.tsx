@@ -45,7 +45,7 @@ export function AuditRulesPage() {
       <PageHeader
         title={t("审计规则")}
         description={t(
-          "命中规则的访问会被拦截并记入审计日志。规则通过节点接口下发到 soga 节点；v2node 的审计契约尚未开放，节点需要保持关闭审计开关。"
+          "命中规则的访问会被拦截并记入审计日志。规则会下发给 soga 和 v2node 节点。"
         )}
       >
         <Button onClick={() => setDialog({ kind: "create" })}>

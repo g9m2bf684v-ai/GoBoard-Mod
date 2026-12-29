@@ -24,9 +24,11 @@ import (
 )
 
 const (
-	defaultFetchUA = "ClashforWindows/0.20.39 clash.meta/v1.18.0"
-	maxFetchBytes  = 10 << 20
-	maxCacheItems  = 64
+	defaultFetchUA         = "ClashforWindows/0.20.39 clash.meta/v1.18.0"
+	maxFetchBytes          = 10 << 20
+	maxCacheItems          = 64
+	maxExternalClashNodes  = 500
+	maxExternalClashCached = 5000
 )
 
 var privateNets = func() []netip.Prefix {
@@ -56,6 +58,12 @@ type Service struct {
 
 	client  *http.Client
 	resolve func(context.Context, string) ([]netip.Addr, error)
+
+	dohMu       sync.Mutex
+	dohCache    map[string]dohCacheEntry
+	dohFailures map[string]time.Time
+	dohPending  map[string]bool
+	dohSem      chan struct{}
 }
 
 type cacheEntry struct {
@@ -65,7 +73,11 @@ type cacheEntry struct {
 }
 
 func New(s *store.Store) *Service {
-	svc := &Service{store: s, now: time.Now, cache: map[string]cacheEntry{}}
+	svc := &Service{
+		store: s, now: time.Now, cache: map[string]cacheEntry{},
+		dohCache: map[string]dohCacheEntry{}, dohFailures: map[string]time.Time{},
+		dohPending: map[string]bool{}, dohSem: make(chan struct{}, dohWarmWorkers),
+	}
 	svc.resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
 		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 		if err != nil {
@@ -85,7 +97,11 @@ func New(s *store.Store) *Service {
 
 // Clone of New for package tests.
 func newForTest(s *store.Store) *Service {
-	svc := &Service{store: s, now: time.Now, cache: map[string]cacheEntry{}}
+	svc := &Service{
+		store: s, now: time.Now, cache: map[string]cacheEntry{},
+		dohCache: map[string]dohCacheEntry{}, dohFailures: map[string]time.Time{},
+		dohPending: map[string]bool{}, dohSem: make(chan struct{}, dohWarmWorkers),
+	}
 	svc.resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 	}
@@ -158,7 +174,8 @@ func (s *Service) TestClash(ctx context.Context, rule ExternalClashRule) (int, [
 	return len(nodes), names, nil
 }
 
-// ClearCache clears all fetched external node data. It is called after changing guard settings.
+// ClearCache clears all fetched external node data. It is called by the admin
+// refresh-cache action; cache entries also expire on their configured TTL.
 func (s *Service) ClearCache() {
 	s.mu.Lock()
 	s.cache = map[string]cacheEntry{}
@@ -174,22 +191,29 @@ func (s *Service) fetchClash(ctx context.Context, rule ExternalClashRule) ([]db.
 	if fetchUA == "" {
 		fetchUA = defaultFetchUA
 	}
+	doh, err := normalizeDoHURL(rule.ProxyDNSServer)
+	if err != nil {
+		return nil, err
+	}
 	key := cacheKey(rawURL, fetchUA)
 	now := s.now()
 	s.mu.Lock()
 	entry, ok := s.cache[key]
 	s.mu.Unlock()
 	if ok && now.Before(entry.expiry) {
+		s.warmNodesDoH(entry.nodes, doh)
 		return cloneServers(entry.nodes), nil
 	}
 	nodes, err := s.fetchAndParse(ctx, rawURL, fetchUA)
 	if err != nil {
 		if ok {
 			slog.WarnContext(ctx, "刷新外部 Clash 失败，使用旧缓存", "url", rawURL, "err", err)
+			s.warmNodesDoH(entry.nodes, doh)
 			return cloneServers(entry.nodes), nil
 		}
 		return nil, err
 	}
+	s.warmNodesDoH(nodes, doh)
 	ttl := time.Duration(rule.CacheMinutes) * time.Minute
 	if ttl <= 0 {
 		ttl = 30 * time.Minute
@@ -266,13 +290,30 @@ func (s *Service) fetchAndParse(ctx context.Context, rawURL, fetchUA string) ([]
 	if len(body) > maxFetchBytes {
 		return nil, errors.New("外部订阅内容过大，超过 10MB 限制")
 	}
-	return ParseClash(body)
+	nodes, err := ParseClash(body)
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) > maxExternalClashCached {
+		nodes = nodes[:maxExternalClashCached]
+	}
+	return nodes, nil
 }
 
 // Merge combines internal servers with matching external Clash nodes and applies the
 // node UA whitelist to the complete merged list. The cache, source filters and node
 // whitelist are all independent of the target user's subscription.
 func (s *Service) Merge(ctx context.Context, cfg Settings, user *db.User, servers []db.Server, ua string) []db.Server {
+	if s == nil || user == nil {
+		return servers
+	}
+	return applyNodeWhitelist(s.MergeExternalClash(ctx, cfg, user, servers, ua), cfg.NodeWhitelistRules, ua)
+}
+
+// MergeExternalClash merges matching external Clash subscriptions into the
+// server list. Node UA whitelist filtering is intentionally separate so the
+// subscription pipeline can insert v2_server_external nodes before applying it.
+func (s *Service) MergeExternalClash(ctx context.Context, cfg Settings, user *db.User, servers []db.Server, ua string) []db.Server {
 	if s == nil || user == nil {
 		return servers
 	}
@@ -295,7 +336,12 @@ func (s *Service) Merge(ctx context.Context, cfg Settings, user *db.User, server
 			}
 		}
 		groupID, pubID := s.targetInfo(ctx, user, needGroup, needPub)
+		added := 0
+	rulesLoop:
 		for i := range cfg.ExternalClashRules {
+			if added >= maxExternalClashNodes {
+				break
+			}
 			rule := cfg.ExternalClashRules[i]
 			if !rule.Enabled || strings.TrimSpace(rule.URL) == "" || !ruleMatches(rule, user, groupID, pubID) {
 				continue
@@ -313,6 +359,11 @@ func (s *Service) Merge(ctx context.Context, cfg Settings, user *db.User, server
 			if rule.FilterRegex != "" {
 				re, _ = regexp.Compile(rule.FilterRegex)
 			}
+			doh, err := normalizeDoHURL(rule.ProxyDNSServer)
+			if err != nil {
+				slog.WarnContext(ctx, "外部 Clash DoH 配置无效", "rule", rule.Name, "err", err)
+				continue
+			}
 			for _, n := range nodes {
 				name := n.Name
 				if rule.Prefix != "" {
@@ -327,11 +378,21 @@ func (s *Service) Merge(ctx context.Context, cfg Settings, user *db.User, server
 				seen[name] = true
 				n.Name = name
 				n.ID = externalServerID(rule.URL, name)
+				s.applyDoH(&n, doh)
 				out = append(out, n)
+				added++
+				if added >= maxExternalClashNodes {
+					break rulesLoop
+				}
 			}
 		}
 	}
-	return applyNodeWhitelist(out, cfg.NodeWhitelistRules, ua)
+	return out
+}
+
+// ApplyNodeWhitelist filters merged servers by the node UA whitelist.
+func ApplyNodeWhitelist(servers []db.Server, rules []NodeWhitelistRule, ua string) []db.Server {
+	return applyNodeWhitelist(servers, rules, ua)
 }
 
 func (s *Service) targetInfo(ctx context.Context, user *db.User, needGroup, needPub bool) (groupID, pubID int64) {

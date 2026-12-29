@@ -1,0 +1,104 @@
+package service
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+)
+
+func TestExternalNodeImportLinks(t *testing.T) {
+	st, mock := newTestStore(t)
+	mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(0)).WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}))
+	mock.ExpectExec(`(?s)INSERT INTO v2_server_external`).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
+			AddRow(externalNodeTestRow(t, 1, "VLESS", nil, nil, true, false, "v.example.com")...))
+	s := NewExternalNodes(st, &SettingsStore{})
+	result, err := s.Import(context.Background(), "links",
+		"vless://11111111-1111-1111-1111-111111111111@v.example.com:443?security=tls&sni=v.example.com#VLESS",
+		ExternalImportOptions{Show: true, HealthEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Imported != 1 || result.Skipped != 0 || len(result.Errors) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalNodeImportClash(t *testing.T) {
+	st, mock := newTestStore(t)
+	mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(0)).WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}))
+	mock.ExpectExec(`(?s)INSERT INTO v2_server_external`).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
+			AddRow(externalNodeTestRow(t, 1, "clash-ss", nil, nil, true, false, "ss.example.com")...))
+	s := NewExternalNodes(st, &SettingsStore{})
+	result, err := s.Import(context.Background(), "clash", `proxies:
+  - name: clash-ss
+    type: ss
+    server: ss.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: sspass
+`, ExternalImportOptions{Show: true, HealthEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Imported != 1 || result.Skipped != 0 || len(result.Errors) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalNodeGroupCRUD(t *testing.T) {
+	st, mock := newTestStore(t)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	columns := []string{"id", "name", "sort", "created_at", "updated_at"}
+	mock.ExpectQuery(`SELECT id, name, sort, created_at, updated_at FROM v2_external_node_group ORDER BY sort, id`).
+		WillReturnRows(sqlmock.NewRows(columns).AddRow(int64(1), "core", int32(0), now, now))
+	mock.ExpectExec(`INSERT INTO v2_external_node_group`).WithArgs("core", int32(1)).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectQuery(`SELECT id, name, sort, created_at, updated_at FROM v2_external_node_group WHERE id = \?`).
+		WithArgs(int64(1)).WillReturnRows(sqlmock.NewRows(columns).AddRow(int64(1), "core", int32(1), now, now))
+	mock.ExpectExec(`UPDATE v2_external_node_group SET name = \?, sort = \? WHERE id = \?`).
+		WithArgs("renamed", int32(2), int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT id, name, sort, created_at, updated_at FROM v2_external_node_group WHERE id = \?`).
+		WithArgs(int64(1)).WillReturnRows(sqlmock.NewRows(columns).AddRow(int64(1), "renamed", int32(2), now, now))
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE v2_server_external SET node_group_id = NULL WHERE node_group_id = \?`).
+		WithArgs(int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM v2_external_node_group WHERE id = \?`).
+		WithArgs(int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	s := NewExternalNodes(st, &SettingsStore{})
+	groups, err := s.ListGroups(context.Background())
+	if err != nil || len(groups) != 1 || groups[0].Name != "core" {
+		t.Fatalf("groups = %+v, %v", groups, err)
+	}
+	created, err := s.SaveGroup(context.Background(), 0, "core", 1)
+	if err != nil || created.ID != 1 || created.Name != "core" {
+		t.Fatalf("created = %+v, %v", created, err)
+	}
+	updated, err := s.SaveGroup(context.Background(), 1, "renamed", 2)
+	if err != nil || updated.Name != "renamed" || updated.Sort != 2 {
+		t.Fatalf("updated = %+v, %v", updated, err)
+	}
+	if err := s.DeleteGroup(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

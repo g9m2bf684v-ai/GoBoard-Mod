@@ -57,7 +57,7 @@ func (h *Handler) subscribe(c *gin.Context, token string) {
 		h.Risk.Abort(c)
 		return
 	}
-	query := service.SubscriptionQuery{Types: c.Query("types"), Filter: c.Query("filter"), UserAgent: c.Request.UserAgent()}
+	query := service.SubscriptionQuery{Types: c.Query("types"), Filter: c.Query("filter"), UserAgent: c.Request.UserAgent(), Flag: c.Query("flag"), IV: c.GetHeader("X-IV")}
 	if h.Devices != nil {
 		decision, derr := h.Devices.CheckSubscription(c.Request.Context(), user.ID, ident, c.ClientIP(), c.Request.UserAgent())
 		if derr != nil {
@@ -79,6 +79,9 @@ func (h *Handler) subscribe(c *gin.Context, token string) {
 	c.Header("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(site.Name+client.Format.Extension()))
 	if site.SiteURL != "" {
 		c.Header("Profile-Web-Page-Url", site.SiteURL)
+	}
+	for _, header := range out.Headers {
+		c.Header(header[0], header[1])
 	}
 	c.Data(http.StatusOK, out.ContentType, out.Body)
 }

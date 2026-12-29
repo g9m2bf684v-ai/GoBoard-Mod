@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vmihailenco/msgpack/v5"
 
+	"goboard/internal/service"
 	"goboard/internal/store/db"
 	v2 "goboard/internal/v2node"
 )
@@ -49,9 +50,24 @@ type Backend interface {
 }
 
 // Handler implements the v2node HTTP endpoints.
-type Handler struct{ Backend Backend }
+type settingsSource interface {
+	Get() *service.Settings
+}
 
-func NewHandler(backend Backend) *Handler { return &Handler{Backend: backend} }
+type Handler struct {
+	Backend Backend
+	// Settings is optional for the protocol unit tests. Production wires the
+	// live settings store so auth flags take effect without a restart.
+	Settings settingsSource
+}
+
+func NewHandler(backend Backend, settings ...settingsSource) *Handler {
+	h := &Handler{Backend: backend}
+	if len(settings) > 0 {
+		h.Settings = settings[0]
+	}
+	return h
+}
 
 // Register mounts the v2node API on the same HTTP server as the panel.
 func (h *Handler) Register(r *gin.Engine) {
@@ -83,10 +99,21 @@ func queryNode(c *gin.Context) (int64, string) {
 	return id, c.Query("node_type")
 }
 
+// allowQueryToken returns whether ?token= is accepted. Tests without a live
+// settings store retain the historical query-token behavior.
+func (h *Handler) allowQueryToken() bool {
+	if h.Settings == nil {
+		return true
+	}
+	return h.Settings.Get().Server.AllowQueryToken
+}
+
 // nodeToken reads the node credential from query, X-Token or Authorization.
-func nodeToken(c *gin.Context) string {
-	if v := strings.TrimSpace(c.Query("token")); v != "" {
-		return v
+func nodeToken(c *gin.Context, allowQuery bool) string {
+	if allowQuery {
+		if v := strings.TrimSpace(c.Query("token")); v != "" {
+			return v
+		}
 	}
 	if v := strings.TrimSpace(c.GetHeader("X-Token")); v != "" {
 		return v
@@ -100,17 +127,20 @@ func nodeToken(c *gin.Context) string {
 
 // machineToken is the machine credential precedence used by the source
 // panel: Authorization: Bearer first, then the token query parameter.
-func machineToken(c *gin.Context) string {
+func (h *Handler) machineToken(c *gin.Context) string {
 	v := strings.TrimSpace(c.GetHeader("Authorization"))
 	if len(v) > 7 && strings.EqualFold(v[:7], "Bearer ") {
 		return strings.TrimSpace(v[7:])
+	}
+	if !h.allowQueryToken() {
+		return ""
 	}
 	return strings.TrimSpace(c.Query("token"))
 }
 
 func (h *Handler) authenticateNode(c *gin.Context) (*v2.NodeAuth, bool) {
 	id, typ := queryNode(c)
-	auth, err := h.Backend.AuthenticateNode(c.Request.Context(), id, typ, nodeToken(c), c.ClientIP())
+	auth, err := h.Backend.AuthenticateNode(c.Request.Context(), id, typ, nodeToken(c, h.allowQueryToken()), c.ClientIP())
 	if err != nil {
 		fail(c, err)
 		return nil, false
@@ -251,7 +281,7 @@ func (h *Handler) enroll(c *gin.Context) {
 }
 
 func (h *Handler) machineConfig(c *gin.Context) {
-	machine, err := h.Backend.AuthenticateMachine(c.Request.Context(), machineToken(c))
+	machine, err := h.Backend.AuthenticateMachine(c.Request.Context(), h.machineToken(c))
 	if err != nil {
 		fail(c, err)
 		return
@@ -266,7 +296,7 @@ func (h *Handler) machineConfig(c *gin.Context) {
 
 func (h *Handler) nodeErrors(c *gin.Context) {
 	limitBody(c, maxMachineBody)
-	machine, err := h.Backend.AuthenticateMachine(c.Request.Context(), machineToken(c))
+	machine, err := h.Backend.AuthenticateMachine(c.Request.Context(), h.machineToken(c))
 	if err != nil {
 		fail(c, err)
 		return

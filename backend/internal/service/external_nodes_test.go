@@ -213,7 +213,7 @@ func TestExternalNodeServersForUser(t *testing.T) {
 }
 
 var externalNodeTestColumns = []string{
-	"id", "name", "group_ids", "plan_ids", "config", "show", "sort", "allow_private",
+	"id", "name", "group_ids", "plan_ids", "config", "show", "node_group_id", "sort", "allow_private",
 	"ddns_enabled", "ddns_domain", "ddns_source_domain", "ddns_update_url", "cf_api_token", "cf_zone_id",
 	"ddns_record_type", "ddns_interval", "ddns_last_ip", "ddns_last_ipv6", "ddns_last_sync_at",
 	"ddns_last_error", "health_enabled", "health_mode", "health_url", "health_interval", "health_timeout_ms",
@@ -233,7 +233,7 @@ func externalNodeTestRow(t *testing.T, id int64, name string, groups, plans []in
 	configJSON, _ := json.Marshal(cfg)
 	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	return []driver.Value{
-		id, name, groupsJSON, plansJSON, configJSON, show, int64(0), false,
+		id, name, groupsJSON, plansJSON, configJSON, show, nil, int64(0), false,
 		ddns, "node.example.com", "myip.example.com", "https://dyn.example.com/update", "secret", "zone",
 		"v4", int64(360), "", "", nil, "", true, "tcp", "", int64(60), int64(3000),
 		"", false, int64(0), nil, int64(0), "", now, now,

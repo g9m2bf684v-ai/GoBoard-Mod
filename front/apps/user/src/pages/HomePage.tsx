@@ -1,4 +1,5 @@
 import { Button, buttonVariants } from "@goboard/shared/components/button"
+import { ClientDownloadList } from "@goboard/shared/components/client-downloads"
 import {
   Card,
   CardContent,
@@ -28,7 +29,7 @@ import { subscriptionApi, type Subscription } from "../api/subscription"
 import { RateUsages, trafficApi, type UserTrafficDay } from "../api/traffic"
 import { ResetSubscriptionButton } from "../components/reset-subscription"
 import { PlanPeriods } from "../plan-periods"
-import { usePrivateConfig } from "../site-config"
+import { usePrivateConfig, useSiteConfig } from "../site-config"
 import { UnfinishedOrderNotice, useUnfinishedOrder } from "../UnfinishedOrder"
 import { HomeNotices } from "./HomeNotices"
 import { OpenTicketNotice } from "./OpenTicketNotice"
@@ -267,9 +268,35 @@ function SubscribeCard({
   onReset: () => void
 }) {
   const [dialog, setDialog] = useState<"import" | "qrcode">()
+  const privateConfig = usePrivateConfig()
+  const site = useSiteConfig()
   const close = () => setDialog(undefined)
+
+  if (site?.client_only) {
+    return (
+      <Card>
+        <CardHeader className="flex flex-wrap items-center justify-between gap-1 [&>button]:bg-transparent [&>button]:px-1 [&>button:hover]:bg-destructive/10">
+          <CardTitle>
+            <h2 className="flex items-center gap-3 text-lg font-semibold">
+              <Download
+                aria-hidden
+                className="size-10 shrink-0 rounded-xl bg-primary/10 p-2 text-primary"
+              />
+              {t("客户端下载")}
+            </h2>
+          </CardTitle>
+          <ResetSubscriptionButton onReset={onReset} />
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <ClientDownloadList clients={site.clients ?? []} />
+          <PlanActions subscription={subscription} />
+        </CardContent>
+      </Card>
+    )
+  }
+
   const target = new URL(subscription.subscribe_url, window.location.origin)
-  if (usePrivateConfig()?.force_https) target.protocol = "https:"
+  if (privateConfig?.force_https) target.protocol = "https:"
   const url = target.href
 
   return (

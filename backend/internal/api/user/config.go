@@ -13,21 +13,23 @@ type captcha struct {
 
 // config 是未登录可见的站点配置，不能包含密钥和内部设置。
 type config struct {
-	Name                     string     `json:"name"`
-	Description              string     `json:"description"`
-	LogoURL                  string     `json:"logo_url"`
-	TosURL                   string     `json:"tos_url"`
-	RegistrationEnabled      bool       `json:"registration_enabled"`
-	InviteRequired           bool       `json:"invite_required"`
-	EmailVerificationEnabled bool       `json:"email_verification_enabled"`
-	LoginByMailLink          bool       `json:"login_by_mail_link"`
-	PasswordResetEnabled     bool       `json:"password_reset_enabled"`
-	RemindEnabled            bool       `json:"remind_enabled"`
-	EmailSuffixes            []string   `json:"email_suffixes"`
-	Currency                 string     `json:"currency"`
-	CurrencySymbol           string     `json:"currency_symbol"`
-	Captcha                  *captcha   `json:"captcha"`
-	Appearance               appearance `json:"appearance"`
+	Name                     string                   `json:"name"`
+	Description              string                   `json:"description"`
+	LogoURL                  string                   `json:"logo_url"`
+	TosURL                   string                   `json:"tos_url"`
+	RegistrationEnabled      bool                     `json:"registration_enabled"`
+	InviteRequired           bool                     `json:"invite_required"`
+	EmailVerificationEnabled bool                     `json:"email_verification_enabled"`
+	LoginByMailLink          bool                     `json:"login_by_mail_link"`
+	PasswordResetEnabled     bool                     `json:"password_reset_enabled"`
+	RemindEnabled            bool                     `json:"remind_enabled"`
+	EmailSuffixes            []string                 `json:"email_suffixes"`
+	Currency                 string                   `json:"currency"`
+	CurrencySymbol           string                   `json:"currency_symbol"`
+	Captcha                  *captcha                 `json:"captcha"`
+	Appearance               appearance               `json:"appearance"`
+	ClientOnly               bool                     `json:"client_only"`
+	Clients                  []service.ClientDownload `json:"clients"`
 }
 
 type appearance struct {
@@ -54,6 +56,8 @@ func PublicConfig(s *service.Settings) any {
 			DefaultColorMode: s.Appearance.DefaultColorMode, BackgroundURL: s.Appearance.BackgroundURL,
 			CustomHTML: s.Appearance.CustomHTML, CustomNotice: s.Appearance.CustomNotice,
 		},
+		ClientOnly: s.Client.ClientOnlyMode,
+		Clients:    s.Client.Downloads,
 	}
 	if s.Safe.EmailSuffixWhitelistEnabled {
 		out.EmailSuffixes = s.Safe.EmailSuffixWhitelist

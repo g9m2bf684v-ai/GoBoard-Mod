@@ -13,12 +13,14 @@ import { t } from "@goboard/shared/lib/i18n"
 import { Plus, Trash2 } from "lucide-react"
 import { useState } from "react"
 
+import { externalNodesApi } from "../api/external-nodes"
 import { guardApi } from "../api/guard"
 import { groupsApi, type Group } from "../api/groups"
 import { plansApi, type Plan } from "../api/plans"
-import { serversApi, type ServerSummary } from "../api/servers"
+import { serversApi } from "../api/servers"
 import {
   settingsApi,
+  type DomainRewriteRule,
   type ExternalClashRule,
   type GuardSettings,
   type NodeRef,
@@ -56,6 +58,7 @@ function cloneRules(settings: GuardSettings) {
       ...r,
       nodes: r.nodes.map((n) => ({ ...n })),
     })),
+    domain: settings.domain_rewrite_rules.map((r) => ({ ...r })),
   }
 }
 
@@ -75,6 +78,7 @@ function newRule(): ExternalClashRule {
     fetch_ua: "",
     ua_whitelist: [],
     ua_rule_ids: [],
+    proxy_dns_server: "",
   }
 }
 
@@ -82,13 +86,21 @@ function newNodeRule(): NodeWhitelistRule {
   return { id: 0, name: "", ua: "", all_nodes: true, nodes: [], remark: "" }
 }
 
+function newDomainRule(): DomainRewriteRule {
+  return { ua: "", domain: "", ip: "" }
+}
+
+type GuardNodeOption = { key: string; type: string; id: number; label: string }
+
 function GuardEditor({ settings }: { settings: GuardSettings }) {
   const [enabled, setEnabled] = useState(settings.external_clash_enabled)
   const initial = cloneRules(settings)
   const [external, setExternal] = useState<ExternalClashRule[]>(initial.external)
   const [nodeRules, setNodeRules] = useState<NodeWhitelistRule[]>(initial.node)
+  const [domainRules, setDomainRules] = useState<DomainRewriteRule[]>(initial.domain)
   const { pending, error, run } = useAction()
   const servers = useQuery((signal) => serversApi.list(signal), "")
+  const externalNodes = useQuery((signal) => externalNodesApi.list(signal), "")
   const plans = useQuery((signal) => plansApi.list(signal), "")
   const groups = useQuery((signal) => groupsApi.list(signal), "")
 
@@ -102,6 +114,25 @@ function GuardEditor({ settings }: { settings: GuardSettings }) {
       rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule))
     )
   }
+  function updateDomainRule(index: number, patch: Partial<DomainRewriteRule>) {
+    setDomainRules((rules) =>
+      rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule))
+    )
+  }
+  const nodeOptions: GuardNodeOption[] = [
+    ...(servers.data ?? []).map((server) => ({
+      key: `${server.protocol}:${server.id}`,
+      type: server.protocol,
+      id: server.id,
+      label: `${server.name} · ${server.protocol} #${server.id}`,
+    })),
+    ...(externalNodes.data ?? []).map((node) => ({
+      key: `external:${node.id}`,
+      type: "external",
+      id: node.id,
+      label: `${node.name} · external #${node.id}`,
+    })),
+  ]
 
   return (
     <>
@@ -132,11 +163,13 @@ function GuardEditor({ settings }: { settings: GuardSettings }) {
                     external_clash_enabled: enabled,
                     external_clash_rules: external,
                     node_whitelist_rules: nodeRules,
+                    domain_rewrite_rules: domainRules,
                   })
                   setEnabled(saved.external_clash_enabled)
                   const next = cloneRules(saved)
                   setExternal(next.external)
                   setNodeRules(next.node)
+                  setDomainRules(next.domain)
                   Toast.success(t("已保存订阅防护设置"))
                 })
               }
@@ -173,10 +206,38 @@ function GuardEditor({ settings }: { settings: GuardSettings }) {
         </div>
       </div>
 
+      <h2 className="mt-8 mb-2 text-base font-semibold">{t("订阅域名重写")}</h2>
+      <p className="mb-4 text-sm text-muted-foreground">
+        {t(
+          "当订阅请求的 UA 包含关键词时，把内部节点的连接域名替换为目标地址；原域名会保留在 SNI 与 WebSocket Host，避免 TLS 校验失败。"
+        )}
+      </p>
+      <div className="grid gap-4">
+        {domainRules.map((rule, index) => (
+          <DomainRewriteCard
+            key={`domain-${index}`}
+            rule={rule}
+            onChange={(patch) => updateDomainRule(index, patch)}
+            onRemove={() =>
+              setDomainRules((rules) => rules.filter((_, i) => i !== index))
+            }
+          />
+        ))}
+        <div>
+          <Button
+            variant="outline"
+            onClick={() => setDomainRules((rules) => [...rules, newDomainRule()])}
+          >
+            <Plus className="size-4" />
+            {t("添加域名重写规则")}
+          </Button>
+        </div>
+      </div>
+
       <h2 className="mt-8 mb-2 text-base font-semibold">{t("订阅节点 UA 白名单")}</h2>
       <p className="mb-4 text-sm text-muted-foreground">
         {t(
-          "规则在外部节点合并后统一执行。启用“全部节点”会约束所有内部节点与外部节点；关闭时只约束下方勾选的内部节点。"
+          "规则在外部节点合并后统一执行。启用“全部节点”会约束所有内部节点与外部节点；关闭时只约束下方勾选的节点。保存时会自动移除已删除节点。"
         )}
       </p>
       <div className="grid gap-4">
@@ -184,7 +245,7 @@ function GuardEditor({ settings }: { settings: GuardSettings }) {
           <NodeRuleCard
             key={`node-${index}`}
             rule={rule}
-            servers={servers.data ?? []}
+            nodes={nodeOptions}
             onChange={(patch) => updateNodeRule(index, patch)}
             onRemove={() => setNodeRules((rules) => rules.filter((_, i) => i !== index))}
           />
@@ -289,6 +350,19 @@ function ExternalRuleCard({
           onChange={(event) => onChange({ fetch_ua: event.target.value })}
           placeholder="留空使用 Clash 默认 UA"
         />
+        <InputField
+          fieldClassName="sm:col-span-2"
+          label={t("Proxy DNS Server (DoH)")}
+          value={rule.proxy_dns_server}
+          onChange={(event) => onChange({ proxy_dns_server: event.target.value })}
+          placeholder="https://dns.google/resolve"
+          type="url"
+        />
+        <p className="text-xs text-muted-foreground sm:col-span-2">
+          {t(
+            "可选。启用后会用该 DoH 解析外部节点域名并缓存结果；订阅请求只读缓存，不在下载路径等待解析。"
+          )}
+        </p>
         <div className="grid gap-1">
           <span className="text-sm font-medium">{t("生效范围")}</span>
           <Select
@@ -331,10 +405,10 @@ function ExternalRuleCard({
           />
         )}
         <TagsField
-          label={t("来源 UA 白名单")}
+          label={t("额外 UA 关键词（与引用的 UA 规则合并）")}
           name={`ua-${rule.id}`}
           defaultValues={rule.ua_whitelist}
-          placeholder={t("留空不限制来源")}
+          placeholder={t("留空则只使用引用的 UA 规则")}
           onChange={(tags) => onChange({ ua_whitelist: tags })}
         />
         <TagsField
@@ -351,14 +425,57 @@ function ExternalRuleCard({
   )
 }
 
+function DomainRewriteCard({
+  rule,
+  onChange,
+  onRemove,
+}: {
+  rule: DomainRewriteRule
+  onChange: (patch: Partial<DomainRewriteRule>) => void
+  onRemove: () => void
+}) {
+  return (
+    <Card>
+      <CardHeader className="flex-row items-center justify-between gap-2">
+        <CardTitle>
+          <h3>{rule.domain || t("未命名规则")}</h3>
+        </CardTitle>
+        <Button variant="ghost" size="icon" aria-label={t("删除")} onClick={onRemove}>
+          <Trash2 className="size-4" />
+        </Button>
+      </CardHeader>
+      <CardContent className="grid gap-4 sm:grid-cols-3">
+        <InputField
+          label={t("UA 关键词")}
+          value={rule.ua}
+          onChange={(event) => onChange({ ua: event.target.value })}
+          placeholder="ClashMeta"
+        />
+        <InputField
+          label={t("原域名")}
+          value={rule.domain}
+          onChange={(event) => onChange({ domain: event.target.value })}
+          placeholder="node.example.com"
+        />
+        <InputField
+          label={t("目标 IP / 域名")}
+          value={rule.ip}
+          onChange={(event) => onChange({ ip: event.target.value })}
+          placeholder="203.0.113.10"
+        />
+      </CardContent>
+    </Card>
+  )
+}
+
 function NodeRuleCard({
   rule,
-  servers,
+  nodes,
   onChange,
   onRemove,
 }: {
   rule: NodeWhitelistRule
-  servers: ServerSummary[]
+  nodes: GuardNodeOption[]
   onChange: (patch: Partial<NodeWhitelistRule>) => void
   onRemove: () => void
 }) {
@@ -387,38 +504,38 @@ function NodeRuleCard({
         />
         <SwitchField
           fieldClassName="sm:col-span-2"
-          label={t("全部节点（内部节点 + 外部 Clash 节点）")}
+          label={t("全部节点（内部节点 + 外部节点）")}
           checked={rule.all_nodes}
           onChange={(event) => onChange({ all_nodes: event.target.checked })}
         />
         {!rule.all_nodes && (
           <div className="grid gap-2 sm:col-span-2">
-            <span className="text-sm font-medium">{t("指定内部节点")}</span>
+            <span className="text-sm font-medium">{t("指定节点（内部 + 外部）")}</span>
             <select
               multiple
-              size={Math.min(Math.max(servers.length, 2), 10)}
+              size={Math.min(Math.max(nodes.length, 2), 12)}
               className="w-full rounded-lg border bg-background p-2 text-sm"
-              value={servers
-                .map((server) => `${server.protocol}:${server.id}`)
+              value={nodes
+                .map((node) => node.key)
                 .filter((key) => selected.has(key))}
               onChange={(event) => {
-                const nodes: NodeRef[] = Array.from(event.target.selectedOptions)
+                const refs: NodeRef[] = Array.from(event.target.selectedOptions)
                   .map((option) => {
                     const [protocol, id] = option.value.split(":")
                     return { type: protocol, id: Number(id) }
                   })
                   .filter((node) => node.type && node.id)
-                onChange({ nodes })
+                onChange({ nodes: refs })
               }}
             >
-              {servers.map((server) => (
-                <option key={server.id} value={`${server.protocol}:${server.id}`}>
-                  {server.name} · {server.protocol} #{server.id}
+              {nodes.map((node) => (
+                <option key={node.key} value={node.key}>
+                  {node.label}
                 </option>
               ))}
             </select>
             <p className="text-xs text-muted-foreground">
-              {t("按住 Ctrl / Command 多选；新建的外部节点请使用“全部节点”。")}
+              {t("按住 Ctrl / Command 多选；保存时会自动移除已删除的节点。")}
             </p>
           </div>
         )}

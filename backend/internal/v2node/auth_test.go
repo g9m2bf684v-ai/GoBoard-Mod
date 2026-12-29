@@ -139,3 +139,24 @@ func TestMachineTokenMustOwnNode(t *testing.T) {
 		t.Fatalf("foreign machine error = %v", err)
 	}
 }
+
+func TestAuthenticateNodeLegacySharedToken(t *testing.T) {
+	svc, mock := mockService(t)
+	expectServerAndNode(mock)
+	if _, err := svc.AuthenticateNode(context.Background(), 7, "v2node", "secret", "1.2.3.4"); err != ErrUnauthorized {
+		t.Fatalf("legacy shared token accepted by default: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	svc.settings = fakeSettings{s: &service.Settings{Server: service.ServerSettings{
+		NodeKey: "secret", AllowLegacySharedToken: true, PullInterval: 60, PushInterval: 60,
+	}}}
+	expectServerAndNode(mock)
+	if _, err := svc.AuthenticateNode(context.Background(), 7, "v2node", "secret", "1.2.3.4"); err != nil {
+		t.Fatalf("legacy shared token rejected while enabled: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

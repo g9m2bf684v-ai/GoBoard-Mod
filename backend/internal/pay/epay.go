@@ -27,6 +27,7 @@ func (EPay) Info() Info {
 			{Key: "pid", Label: httpx.Term("商户 ID"), Kind: FieldText, Required: true},
 			{Key: "key", Label: httpx.Term("商户密钥"), Kind: FieldSecret, Required: true},
 			{Key: "type", Label: httpx.Term("支付渠道代码"), Kind: FieldText},
+			{Key: "return_url", Label: httpx.Term("支付完成跳转地址"), Kind: FieldURL},
 		},
 	}
 }
@@ -48,8 +49,12 @@ func (EPay) sign(params map[string]string, key string) string {
 
 // Create 不请求支付平台，由用户的浏览器打开带签名的地址。
 func (g EPay) Create(_ context.Context, _ *Client, cfg Config, o Order) (*Checkout, error) {
+	returnURL := strings.TrimSpace(cfg["return_url"])
+	if returnURL == "" {
+		returnURL = o.ReturnURL
+	}
 	params := map[string]string{
-		"pid": cfg["pid"], "type": cfg["type"], "out_trade_no": o.No, "notify_url": o.NotifyURL, "return_url": o.ReturnURL,
+		"pid": cfg["pid"], "type": cfg["type"], "out_trade_no": o.No, "notify_url": o.NotifyURL, "return_url": returnURL,
 		"name": o.No, "money": o.Amount,
 	}
 	query := url.Values{"sign": {g.sign(params, cfg["key"])}, "sign_type": {"MD5"}}
@@ -79,6 +84,9 @@ func (g EPay) Notify(_ context.Context, _ *Client, cfg Config, n *Notification) 
 	}
 	if params["trade_status"] != "TRADE_SUCCESS" {
 		return nil, nil
+	}
+	if params["out_trade_no"] == "" || params["trade_no"] == "" {
+		return nil, errSignature
 	}
 	return &Receipt{CheckoutNo: params["out_trade_no"], TransactionNo: params["trade_no"], Amount: params["money"], Currency: "CNY"}, nil
 }

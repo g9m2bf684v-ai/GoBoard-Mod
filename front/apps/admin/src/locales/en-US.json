@@ -1588,7 +1588,7 @@
   "等待": "Waiting",
   "踢出设备“{{name}}”？": "Kick device “{{name}}”?",
   "设备会立即下线，用户可以重新登录。": "The device goes offline immediately and can sign in again.",
-  "命中规则的访问会被拦截并记入审计日志。规则通过节点接口下发到 soga 节点；v2node 的审计契约尚未开放，节点需要保持关闭审计开关。": "Matching traffic is blocked and recorded in the audit log. Rules are pushed to soga nodes; the v2node audit contract is not available yet, so v2node nodes must keep audit disabled.",
+  "命中规则的访问会被拦截并记入审计日志。规则会下发给 soga 和 v2node 节点。": "Matching traffic is blocked and recorded in the audit log. Rules are pushed to both soga and v2node nodes.",
   "新建审计规则": "New audit rule",
   "编辑审计规则": "Edit audit rule",
   "不写前缀时匹配包含该文字的域名，可用前缀：domain: full: regexp: geosite: ip: geoip: port:": "Without a prefix this matches domains containing the text. Prefixes: domain: full: regexp: geosite: ip: geoip: port:",

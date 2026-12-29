@@ -135,8 +135,12 @@ func TestParseClashConvertsSupportedProxies(t *testing.T) {
 	if nodes[2].Client.FixedPassword != "secret" || nodes[2].Config.ServiceName != "svc" {
 		t.Fatalf("trojan = %+v", nodes[2])
 	}
-	if nodes[3].Protocol != "shadowsocks" || nodes[3].Client.FixedPassword != "sspass" {
+	if nodes[3].Protocol != "shadowsocks" || nodes[3].Client.FixedPassword != "sspass" ||
+		nodes[3].Config.StreamType != "" || nodes[3].Config.TLSType != "" {
 		t.Fatalf("ss = %+v", nodes[3])
+	}
+	if nodes[5].Config.StreamType != "" || nodes[6].Config.StreamType != "" {
+		t.Fatalf("non-stream protocols kept stream: anytls=%+v socks=%+v", nodes[5], nodes[6])
 	}
 	if nodes[4].Protocol != "hysteria" || nodes[4].Client.FixedPassword != "hypass" || nodes[4].Client.UpMbps != 100 {
 		t.Fatalf("hy2 = %+v", nodes[4])

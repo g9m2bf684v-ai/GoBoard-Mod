@@ -17,6 +17,7 @@ import { useSiteSettings } from "../../site-settings"
 import { AppearanceSettings } from "./AppearanceSettings"
 import { AppSettings } from "./AppSettings"
 import { BackupSettings } from "./BackupSettings"
+import { ClientSettings } from "./ClientSettings"
 import { EmailSettings } from "./EmailSettings"
 import { InviteSettings } from "./InviteSettings"
 import { SafeSettings } from "./SafeSettings"
@@ -120,8 +121,13 @@ function SettingsTabs({
         },
         {
           value: "app",
-          label: t("客户端"),
+          label: "APP",
           content: () => <AppSettings {...tab("app")} />,
+        },
+        {
+          value: "client",
+          label: t("客户端"),
+          content: () => <ClientSettings {...tab("client")} />,
         },
         {
           value: "appearance",

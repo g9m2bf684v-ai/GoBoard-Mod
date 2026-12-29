@@ -58,6 +58,7 @@ type Settings struct {
 	Plugins     PluginSettings      `json:"plugins"`
 	LegacyTheme LegacyThemeSettings `json:"legacy_theme"`
 	External    ExternalSettings    `json:"external"`
+	Client      ClientSettings      `json:"client"`
 }
 
 type SiteSettings struct {
@@ -137,6 +138,15 @@ type SubscribeSettings struct {
 	ShowTagsInName       bool        `json:"show_tags_in_name"`
 	DefaultRemindExpire  bool        `json:"default_remind_expire"`
 	DefaultRemindTraffic bool        `json:"default_remind_traffic"`
+
+	// EncryptionEnabled 开启后订阅最终响应体会按 AES-CBC 加密并以 base64 返回。
+	// Key 必须是 16 字节（AES-128）或 32 字节（AES-256），IV 固定 16 字节；
+	// 客户端可通过 X-IV 覆盖 IV。PlanIDs / UserAgents 同时填写时需同时满足。
+	EncryptionEnabled    bool     `json:"encryption_enabled"`
+	EncryptionKey        Secret   `json:"encryption_key"`
+	EncryptionIV         string   `json:"encryption_iv"`
+	EncryptionPlanIDs    []int64  `json:"encryption_plan_ids"`
+	EncryptionUserAgents []string `json:"encryption_user_agents"`
 }
 
 type InviteSettings struct {
@@ -163,6 +173,12 @@ type ServerSettings struct {
 	NodeKey      Secret `json:"node_key"`
 	PullInterval int32  `json:"pull_interval"`
 	PushInterval int32  `json:"push_interval"`
+	// InstallScriptURL 是 v2node 节点机一键安装命令使用的 install.sh 地址，可由管理员替换为镜像。
+	InstallScriptURL string `json:"node_install_script_url"`
+	// AllowQueryToken 允许 v2node 接口通过查询参数 ?token= 传节点凭据；关闭后只接受 Header。
+	AllowQueryToken bool `json:"allow_query_token"`
+	// AllowLegacySharedToken 允许 v2node 旧节点使用面板对接密钥作为全局 token；新节点应使用 per-node token / machine credential。
+	AllowLegacySharedToken bool `json:"allow_legacy_shared_token"`
 	// DisableNodeDeviceLimit 默认 true：设备数量只由面板的 v2_user_devices 计数，
 	// 不再把 device_limit 交给节点按 IP 数执行，避免节点提前拦截而面板无法下发提示节点。
 	DisableNodeDeviceLimit bool `json:"disable_node_device_limit"`
@@ -409,13 +425,17 @@ func defaultSettings() *Settings {
 		Subscribe: SubscribeSettings{
 			Path: "s", DefaultResetMethod: ResetMonthlyFirst, PlanChangeEnabled: true, SurplusEnabled: true,
 			DefaultRemindExpire: true, DefaultRemindTraffic: true,
+			EncryptionPlanIDs: []int64{}, EncryptionUserAgents: []string{},
 		},
 		Invite: InviteSettings{
 			CodeLimit: 5, CommissionRate: 10, CommissionFirstOrderOnly: true, CommissionAutoConfirm: true,
 			WithdrawEnabled: true, WithdrawMin: 10000, WithdrawMethods: []string{"支付宝", "USDT", "PayPal"},
 		},
-		Server: ServerSettings{PullInterval: 60, PushInterval: 60, DisableNodeDeviceLimit: true},
-		Email:  EmailSettings{Port: 465, Encryption: EmailTLS},
+		Server: ServerSettings{
+			PullInterval: 60, PushInterval: 60, DisableNodeDeviceLimit: true,
+			InstallScriptURL: defaultInstallScriptURL, AllowQueryToken: true, AllowLegacySharedToken: true,
+		},
+		Email: EmailSettings{Port: 465, Encryption: EmailTLS},
 		Telegram: TelegramSettings{
 			TicketNotifyEnabled: true, PaymentNotifyEnabled: true, ServerNotifyEnabled: true, OrderNotifyEnabled: true,
 			WelcomeText: defaultTelegramWelcome, HelpText: defaultTelegramHelp, GroupIDs: []string{},
@@ -432,6 +452,7 @@ func defaultSettings() *Settings {
 		Plugins:     PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
 		LegacyTheme: LegacyThemeSettings{Configs: map[string]map[string]any{}},
 		External:    ExternalSettings{Enabled: true, ScanIntervalSeconds: 60, HealthIntervalSeconds: 60, TimeoutMillis: 3000, MaxConcurrency: 4},
+		Client:      ClientSettings{Downloads: []ClientDownload{}},
 		Backup:      BackupSettings{Time: "03:30", Keep: 7},
 	}
 }
@@ -567,6 +588,8 @@ func (s *Settings) group(name string) settingsGroup {
 		return &s.LegacyTheme
 	case "external":
 		return &s.External
+	case "client":
+		return &s.Client
 	default:
 		return nil
 	}
@@ -753,6 +776,53 @@ func (s *SubscribeSettings) normalize() error {
 	if !s.DefaultResetMethod.valid() || s.DefaultResetMethod == ResetSystem {
 		return httpx.Invalid("流量重置方式不正确")
 	}
+	s.EncryptionIV = strings.TrimSpace(s.EncryptionIV)
+	keyLen := len(string(s.EncryptionKey))
+	if keyLen != 0 && keyLen != 16 && keyLen != 32 {
+		return httpx.Invalid("订阅加密密钥必须是 16 字节或 32 字节")
+	}
+	if s.EncryptionIV != "" && len([]byte(s.EncryptionIV)) != 16 {
+		return httpx.Invalid("订阅加密 IV 必须是 16 字节")
+	}
+	if s.EncryptionEnabled {
+		if keyLen != 16 && keyLen != 32 {
+			return httpx.Invalid("启用订阅加密时必须填写 16 字节或 32 字节密钥")
+		}
+		if len([]byte(s.EncryptionIV)) != 16 {
+			return httpx.Invalid("启用订阅加密时必须填写 16 字节固定 IV")
+		}
+	}
+	if len(s.EncryptionPlanIDs) > 100 {
+		return httpx.Invalid("订阅加密套餐最多 100 个")
+	}
+	seenPlan := map[int64]bool{}
+	plans := make([]int64, 0, len(s.EncryptionPlanIDs))
+	for _, id := range s.EncryptionPlanIDs {
+		if id <= 0 || seenPlan[id] {
+			continue
+		}
+		seenPlan[id] = true
+		plans = append(plans, id)
+	}
+	s.EncryptionPlanIDs = orEmpty(plans)
+	if len(s.EncryptionUserAgents) > 100 {
+		return httpx.Invalid("订阅加密 UA 关键词最多 100 个")
+	}
+	seenUA := map[string]bool{}
+	agents := make([]string, 0, len(s.EncryptionUserAgents))
+	for _, raw := range s.EncryptionUserAgents {
+		agent := strings.TrimSpace(raw)
+		if agent == "" || len(agent) > 255 {
+			return httpx.Invalid("订阅加密 UA 关键词不能为空且不能超过 255 个字符")
+		}
+		key := strings.ToLower(agent)
+		if seenUA[key] {
+			continue
+		}
+		seenUA[key] = true
+		agents = append(agents, agent)
+	}
+	s.EncryptionUserAgents = orEmpty(agents)
 	return nil
 }
 
@@ -792,6 +862,8 @@ func (s *InviteSettings) normalize() error {
 	return nil
 }
 
+const defaultInstallScriptURL = "https://raw.githubusercontent.com/g9m2bf684v-ai/v2node/main/install.sh"
+
 func (s *ServerSettings) normalize() error {
 	if s.NodeKey == "" {
 		s.NodeKey = Secret(rand.Text())
@@ -799,10 +871,27 @@ func (s *ServerSettings) normalize() error {
 	if len(s.NodeKey) < 16 || !pathPattern.MatchString(string(s.NodeKey)) {
 		return httpx.Invalid("对接密钥应为 16 到 64 位字母、数字、下划线或连字符")
 	}
+	s.InstallScriptURL = normalizeInstallScriptURL(s.InstallScriptURL)
+	u := parseURL(&s.InstallScriptURL)
+	if u == nil || !secureURL(u) {
+		return httpx.Invalid("节点安装脚本地址应为 https 网址")
+	}
 	return firstError(
 		inRange("节点拉取间隔", int64(s.PullInterval), 10, 3600),
 		inRange("节点上报间隔", int64(s.PushInterval), 10, 3600),
 	)
+}
+
+func normalizeInstallScriptURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" ||
+		strings.Contains(raw, "wyx2685/v2node") ||
+		strings.Contains(raw, "v2node/master/script/install.sh") ||
+		strings.Contains(raw, "gunzi-666/v2node") ||
+		strings.Contains(raw, "youyi-backen/main/install.sh") {
+		return defaultInstallScriptURL
+	}
+	return raw
 }
 
 func (s *EmailSettings) destination() destination {
@@ -1180,6 +1269,11 @@ func (s *SettingsStore) update(
 	if err := firstError(group.normalize(), checkHost()); err != nil {
 		return err
 	}
+	if g, ok := group.(*guardSettings); ok {
+		if err := s.cleanGuardNodeRefs(ctx, g); err != nil {
+			return err
+		}
+	}
 	if err := next.validateGroups(); err != nil {
 		return err
 	}
@@ -1250,6 +1344,65 @@ func (s *SettingsStore) applyReferences(ctx context.Context, tx *sql.Tx, q *db.Q
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// cleanGuardNodeRefs removes node references that no longer exist. The generic
+// settings save path calls this for the guard group, so saving a whitelist also
+// drops deleted internal/external nodes.
+func (s *SettingsStore) cleanGuardNodeRefs(ctx context.Context, settings *guardSettings) error {
+	if s.store == nil || s.store.DB == nil {
+		return nil
+	}
+	valid := map[string]bool{}
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT id, protocol FROM server`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id int64
+		var protocol string
+		if err := rows.Scan(&id, &protocol); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		valid[protocol+":"+strconv.FormatInt(id, 10)] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows, err = s.store.DB.QueryContext(ctx, `SELECT id FROM v2_server_external`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		valid["external:"+strconv.FormatInt(id, 10)] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	gs := (*guard.Settings)(settings)
+	for i := range gs.NodeWhitelistRules {
+		rule := &gs.NodeWhitelistRules[i]
+		kept := make([]guard.NodeRef, 0, len(rule.Nodes))
+		for _, ref := range rule.Nodes {
+			if valid[strings.ToLower(ref.Type)+":"+strconv.FormatInt(ref.ID, 10)] {
+				kept = append(kept, ref)
+			}
+		}
+		rule.Nodes = kept
 	}
 	return nil
 }

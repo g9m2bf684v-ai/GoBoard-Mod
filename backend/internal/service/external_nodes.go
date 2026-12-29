@@ -77,6 +77,7 @@ type ExternalNodeInput struct {
 	GroupIDs     []int64        `json:"group_ids"`
 	PlanIDs      []int64        `json:"plan_ids"`
 	Show         bool           `json:"show"`
+	NodeGroupID  *int64         `json:"node_group_id"`
 	Sort         int32          `json:"sort"`
 	AllowPrivate bool           `json:"allow_private"`
 	Protocol     node.Protocol  `json:"protocol"`
@@ -110,6 +111,7 @@ type ExternalNode struct {
 	GroupIDs     []int64        `json:"group_ids"`
 	PlanIDs      []int64        `json:"plan_ids"`
 	Show         bool           `json:"show"`
+	NodeGroupID  *int64         `json:"node_group_id"`
 	Sort         int32          `json:"sort"`
 	AllowPrivate bool           `json:"allow_private"`
 	Protocol     node.Protocol  `json:"protocol"`
@@ -168,7 +170,7 @@ func (s *ExternalNodes) nodeLock(id int64) *sync.Mutex {
 	return v.(*sync.Mutex)
 }
 
-var externalNodeColumns = `id, name, group_ids, plan_ids, config, show, sort, allow_private,
+var externalNodeColumns = `id, name, group_ids, plan_ids, config, show, node_group_id, sort, allow_private,
 	ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
 	ddns_last_ip, ddns_last_ipv6, ddns_last_sync_at, ddns_last_error,
 	health_enabled, health_mode, health_url, health_interval, health_timeout_ms, health_state, health_alert,
@@ -180,7 +182,7 @@ func scanExternalNode(row interface{ Scan(...any) error }) (*ExternalNode, error
 	var cfToken string
 	var ddnsLast, healthLast sql.NullTime
 	if err := row.Scan(
-		&n.ID, &n.Name, &groupsJSON, &plansJSON, &configJSON, &n.Show, &n.Sort, &n.AllowPrivate,
+		&n.ID, &n.Name, &groupsJSON, &plansJSON, &configJSON, &n.Show, &n.NodeGroupID, &n.Sort, &n.AllowPrivate,
 		&n.DDNSEnabled, &n.DDNSDomain, &n.DDNSSourceDomain, &n.DDNSUpdateURL, &cfToken, &n.CFZoneID,
 		&n.DDNSRecordType, &n.DDNSInterval, &n.DDNSLastIP, &n.DDNSLastIPv6, &ddnsLast, &n.DDNSLastError,
 		&n.HealthEnabled, &n.HealthMode, &n.HealthURL, &n.HealthInterval, &n.HealthTimeoutMS,
@@ -292,6 +294,46 @@ func normalizeExternalURL(label string, raw string, allowPrivate bool) (string, 
 // normalizeExternalConfig validates a client-side node configuration. Unlike
 // internal nodes it strips fixed credentials before node.Config.Normalize, then
 // re-attaches them; this keeps the existing renderer/capability code unchanged.
+func externalProtocolUsesStream(p node.Protocol) bool {
+	switch p {
+	case node.VMess, node.VLess, node.Trojan:
+		return true
+	default:
+		return false
+	}
+}
+
+func externalProtocolUsesTLSField(p node.Protocol) bool {
+	switch p {
+	case node.VMess, node.VLess, node.Trojan, node.AnyTLS, node.Socks:
+		return true
+	default:
+		return false
+	}
+}
+
+func externalClientUsesHost(stream string) bool {
+	switch stream {
+	case node.StreamWS, node.StreamHTTP, node.StreamH2:
+		return true
+	default:
+		return false
+	}
+}
+
+func validExternalALPN(value string) bool {
+	if value == "" || len(value) > 32 {
+		return false
+	}
+	for _, r := range value {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '/' || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func normalizeExternalConfig(protocol node.Protocol, host string, port int32, cfg node.Config, client node.Client) (externalNodeConfig, error) {
 	if !node.ValidHost(host) {
 		return externalNodeConfig{}, httpx.Invalid("连接地址应为域名或 IP")
@@ -347,6 +389,17 @@ func normalizeExternalConfig(protocol node.Protocol, host string, port int32, cf
 			cfg.SSRObfs = "plain"
 		}
 	}
+	if !externalProtocolUsesStream(protocol) {
+		cfg.StreamType = ""
+		cfg.ServiceName = ""
+		cfg.XHTTPSettings = nil
+		if protocol != node.Shadowsocks {
+			cfg.Path = ""
+		}
+	}
+	if !externalProtocolUsesTLSField(protocol) {
+		cfg.TLSType = ""
+	}
 	if cfg.TLSType == node.TLSReality {
 		if client.SNI == "" {
 			client.SNI = host
@@ -363,10 +416,41 @@ func normalizeExternalConfig(protocol node.Protocol, host string, port int32, cf
 	if client.SNI == "" && cfg.UsesTLS(protocol) && !(protocol == node.TUIC && cfg.DisableSNI) {
 		client.SNI = host
 	}
+	if !cfg.UsesTLS(protocol) {
+		client.AllowInsecure = false
+		if cfg.TLSType != node.TLSReality {
+			client.SNI = ""
+		}
+	}
+	if !externalClientUsesHost(cfg.StreamType) {
+		client.Host = ""
+	}
+	if len(client.ALPN) > 2 {
+		return externalNodeConfig{}, httpx.Invalid("ALPN 不正确")
+	}
+	for _, alpn := range client.ALPN {
+		if !validExternalALPN(alpn) {
+			return externalNodeConfig{}, httpx.Invalid("ALPN 不正确")
+		}
+	}
+	if client.Fingerprint != "" && !node.ValidFingerprint(client.Fingerprint) {
+		return externalNodeConfig{}, httpx.Invalid("uTLS 指纹不正确")
+	}
+	if cfg.TLSType == node.TLSReality && client.Fingerprint == node.FingerprintNone {
+		return externalNodeConfig{}, httpx.Invalid("Reality 需要使用 uTLS 指纹")
+	}
+	clientALPN := client.ALPN
+	clientFingerprint := client.Fingerprint
 	fixedUUID, fixedPassword, fixedUsername := client.FixedUUID, client.FixedPassword, client.FixedUsername
 	fixedRealityKey, fixedRealityShort := client.RealityPublicKey, client.RealityShortID
+	clientEncryption := client.Encryption
+	stripClientEncryption := protocol == node.VLess && cfg.Decryption == ""
 	client.FixedUUID, client.FixedPassword, client.FixedUsername = "", "", ""
 	client.RealityPublicKey, client.RealityShortID = "", ""
+	client.ALPN, client.Fingerprint = nil, ""
+	if stripClientEncryption {
+		client.Encryption = ""
+	}
 	normalized, normalizedClient, err := cfg.Normalize(protocol, client)
 	if err != nil {
 		return externalNodeConfig{}, err
@@ -396,6 +480,10 @@ func normalizeExternalConfig(protocol node.Protocol, host string, port int32, cf
 	}
 	normalizedClient.FixedUUID, normalizedClient.FixedPassword, normalizedClient.FixedUsername = fixedUUID, fixedPassword, fixedUsername
 	normalizedClient.RealityPublicKey, normalizedClient.RealityShortID = fixedRealityKey, fixedRealityShort
+	normalizedClient.ALPN, normalizedClient.Fingerprint = clientALPN, clientFingerprint
+	if stripClientEncryption {
+		normalizedClient.Encryption = clientEncryption
+	}
 	return externalNodeConfig{Protocol: protocol, Host: host, Port: port, Config: normalized, Client: externalClientFromNode(normalizedClient)}, nil
 }
 
@@ -407,6 +495,18 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 	}
 	in.GroupIDs = slices.Compact(slices.Sorted(slices.Values(in.GroupIDs)))
 	in.PlanIDs = slices.Compact(slices.Sorted(slices.Values(in.PlanIDs)))
+	if in.NodeGroupID != nil {
+		if *in.NodeGroupID <= 0 {
+			return externalNodeConfig{}, httpx.Invalid("外部节点分组不正确")
+		}
+		var exists int
+		if err := s.store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM v2_external_node_group WHERE id = ?`, *in.NodeGroupID).Scan(&exists); err != nil {
+			return externalNodeConfig{}, err
+		}
+		if exists == 0 {
+			return externalNodeConfig{}, httpx.Invalid("外部节点分组不存在")
+		}
+	}
 	for _, list := range []struct {
 		label string
 		ids   []int64
@@ -564,11 +664,11 @@ func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeIn
 	}
 	if id == 0 {
 		res, err := s.store.DB.ExecContext(ctx, `INSERT INTO v2_server_external
-			(name, group_ids, plan_ids, config, show, sort, allow_private,
+			(name, group_ids, plan_ids, config, show, node_group_id, sort, allow_private,
 			 ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
 			 health_enabled, health_mode, health_url, health_interval, health_timeout_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			in.Name, groups, plans, configJSON, in.Show, in.Sort, in.AllowPrivate,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			in.Name, groups, plans, configJSON, in.Show, in.NodeGroupID, in.Sort, in.AllowPrivate,
 			in.DDNSEnabled, in.DDNSDomain, in.DDNSSourceDomain, in.DDNSUpdateURL, token, in.CFZoneID, in.DDNSRecordType, in.DDNSInterval,
 			in.HealthEnabled, in.HealthMode, in.HealthURL, in.HealthInterval, in.HealthTimeoutMS)
 		if err != nil {
@@ -577,11 +677,11 @@ func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeIn
 		id, _ = res.LastInsertId()
 	} else {
 		if _, err := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
-			name = ?, group_ids = ?, plan_ids = ?, config = ?, show = ?, sort = ?, allow_private = ?,
+			name = ?, group_ids = ?, plan_ids = ?, config = ?, show = ?, node_group_id = ?, sort = ?, allow_private = ?,
 			ddns_enabled = ?, ddns_domain = ?, ddns_source_domain = ?, ddns_update_url = ?, cf_api_token = ?, cf_zone_id = ?,
 			ddns_record_type = ?, ddns_interval = ?, health_enabled = ?, health_mode = ?, health_url = ?,
 			health_interval = ?, health_timeout_ms = ? WHERE id = ?`,
-			in.Name, groups, plans, configJSON, in.Show, in.Sort, in.AllowPrivate,
+			in.Name, groups, plans, configJSON, in.Show, in.NodeGroupID, in.Sort, in.AllowPrivate,
 			in.DDNSEnabled, in.DDNSDomain, in.DDNSSourceDomain, in.DDNSUpdateURL, token, in.CFZoneID,
 			in.DDNSRecordType, in.DDNSInterval, in.HealthEnabled, in.HealthMode, in.HealthURL,
 			in.HealthInterval, in.HealthTimeoutMS, id); err != nil {

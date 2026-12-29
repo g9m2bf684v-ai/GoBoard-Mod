@@ -446,6 +446,8 @@ type PaymentReceived struct {
 	// Credited 是其中存入用户余额的金额，Usage 是用途
 	Credited int64
 	Usage    string
+	// OrderSource 是下单时识别出的来源，用于管理员收款通知展示。
+	OrderSource string
 }
 
 // OnPaymentReceived 注册收款后的操作，启动时调用。fn 在入账的事务内执行，只应调用 Jobs.Enqueue 安排任务，
@@ -479,9 +481,13 @@ func (o *Orders) pay(ctx context.Context, p Payment) error {
 	if err != nil {
 		return notFound(err)
 	}
-	return o.store.TxReadCommitted(ctx, func(_ *sql.Tx, q *db.Queries) error {
+	return o.store.TxReadCommitted(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		user, order, err := o.lock(ctx, q, found.ID)
 		if err != nil {
+			return err
+		}
+		var orderSource string
+		if err := tx.QueryRowContext(ctx, `SELECT source FROM orders WHERE id = ?`, order.ID).Scan(&orderSource); err != nil {
 			return err
 		}
 		usage, credited := paidToBalance, p.Amount
@@ -512,7 +518,7 @@ func (o *Orders) pay(ctx context.Context, p Payment) error {
 			return err
 		}
 		for _, fn := range o.received {
-			if err := fn(ctx, q, PaymentReceived{Payment: p, Credited: credited, Usage: usage}); err != nil {
+			if err := fn(ctx, q, PaymentReceived{Payment: p, Credited: credited, Usage: usage, OrderSource: orderSource}); err != nil {
 				return err
 			}
 		}

@@ -46,13 +46,18 @@ are stored in setting group `guard` and contain:
 - `external_clash_enabled`
 - `external_clash_rules`
 - `node_whitelist_rules`
+- `domain_rewrite_rules`
 
 Each external rule has a URL, name, node-name prefix, exclude regex, cache TTL, target
 scope (`all`, `plan`, `user`, `group`), optional target IDs/public IDs/emails, fetch
-User-Agent, a source UA allowlist and optional references to node whitelist rule IDs.
+User-Agent, a source UA allowlist, optional references to node whitelist rule IDs and
+an optional per-source `proxy_dns_server` DoH endpoint.
 
-Matching rules are merged into the user's subscription *after* their plan nodes. The
-source is fetched with a bounded HTTP client that:
+The post-processing order matches the reference implementation: domain rewrite, then
+external Clash, then `v2_server_external` nodes, then node UA whitelist filtering, and
+finally payload encryption. Matching external sources are merged into the user's
+subscription after their plan nodes. The source is fetched with a bounded HTTP client
+that:
 
 - accepts only `http`/`https` URLs and rejects userinfo in the URL;
 - resolves the hostname and refuses private, loopback, link-local, multicast,
@@ -63,8 +68,12 @@ source is fetched with a bounded HTTP client that:
 
 The full parsed node list is cached in bounded process memory (64 sources). Prefix,
 exclude-regex and UA filtering are applied on each request, so two users with different
-User-Agents never receive a cross-filtered cache result. The admin page has a
-**refresh cache** action and a **test fetch** action; the test returns names only.
+User-Agents never receive a cross-filtered cache result. A source with a DoH endpoint
+resolves its node hostnames in the background and caches the result (ten minute TTL,
+short failure TTL); the subscription request never blocks on a DNS lookup. The admin
+page has a **refresh cache** action and a **test fetch** action; the test returns names
+only. Missing referenced UA rules fail closed: the source is skipped rather than being
+returned to every user.
 
 ### Supported Clash node types
 
@@ -87,13 +96,16 @@ SOCKS5) remain available.
 
 The second guard section is the **node UA whitelist**. Rules are applied after internal
 and external nodes are merged. Each rule contains a UA keyword, an optional list of
-internal `protocol:id` references, and an `all_nodes` switch.
+`type:id` references and an `all_nodes` switch. Internal nodes use their protocol type;
+database external nodes use `external:<v2_server_external.id>`.
 
 - With `all_nodes` on, every internal and external node is gated by that UA, including
-  nodes with no explicit reference. This is the shared rule required for external nodes
-  that do not exist at configuration time.
-- With `all_nodes` off, only the listed internal nodes are restricted. Unreferenced
-  nodes remain available.
+  nodes with no explicit reference. This is the shared rule required for nodes that do
+  not exist at configuration time.
+- With `all_nodes` off, only the listed nodes are restricted. Unreferenced nodes remain
+  available.
+- Saving the guard settings removes references whose internal or external node no
+  longer exists, so deleted nodes do not leave stale whitelist entries.
 - When at least one `all_nodes` rule exists it acts as a global allowlist. A node is
   kept when the request UA matches the global keywords or a keyword of a specific rule
   for that node.
@@ -101,8 +113,24 @@ internal `protocol:id` references, and an `all_nodes` switch.
   whitelist rule IDs. This filters the source as a whole; the source cache still stores
   the full node list.
 
-UA matching uses case-insensitive substring semantics. A request with no UA only passes
-sources/nodes that have no UA restriction.
+UA matching uses case-insensitive substring semantics. When the raw User-Agent is empty,
+the subscription `?flag=` value is used for guard matching (domain rewrite, external
+sources and node whitelist); encryption scope continues to use the raw User-Agent. A
+request with no UA/flag only passes sources/nodes that have no UA restriction.
+
+## Subscription payload encryption
+
+Settings group `subscribe` contains `encryption_enabled`, `encryption_key`,
+`encryption_iv`, `encryption_plan_ids` and `encryption_user_agents`. The key must be
+exactly 16 bytes (AES-128-CBC) or 32 bytes (AES-256-CBC), and the configured IV exactly
+16 bytes. The final subscription body is PKCS#7 padded, encrypted and base64 encoded.
+The response carries `X-Encrypted: 1`, `X-Content-Sha` and `Vary: User-Agent, X-IV`.
+
+Clients may supply `X-IV` to override the configured IV for that request; an invalid
+value makes the encrypted response fail instead of silently using another IV. The plan
+and UA scope values are optional: when both are set both must match, when only one is
+set only that condition must match, and when both are empty encryption applies to every
+subscription. UA matching is case-insensitive.
 
 ## Device-limit policy
 

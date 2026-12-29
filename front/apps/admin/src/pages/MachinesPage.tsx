@@ -15,6 +15,7 @@ import { ArrowDown, ArrowUp, Copy, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { useState } from "react"
 
 import { serversApi, type ServerSummary } from "../api/servers"
+import { settingsApi } from "../api/settings"
 import {
   v2nodeApi,
   type CreatedMachine,
@@ -26,6 +27,9 @@ export function MachinesPage() {
   const machines = useQuery((signal) => v2nodeApi.machines(signal), "")
   const nodes = useQuery((signal) => v2nodeApi.nodes(signal), "")
   const servers = useQuery((signal) => serversApi.list(signal), "")
+  const settings = useQuery((signal) => settingsApi.get(signal), "")
+  const panelURL = (settings.data?.site.site_url || window.location.origin).replace(/\/+$/, "")
+  const installScriptURL = settings.data?.server.node_install_script_url ?? ""
   return (
     <>
       <PageHeader title={t("节点机")} />
@@ -40,6 +44,8 @@ export function MachinesPage() {
                 machines={machines}
                 nodes={nodes}
                 servers={servers.data ?? []}
+                panelURL={panelURL}
+                installScriptURL={installScriptURL}
                 reload={machines.reload}
                 reloadNodes={nodes.reload}
               />
@@ -65,12 +71,25 @@ function copyText(text: string) {
     .catch(() => Toast.error(t("复制失败")))
 }
 
-function CodeDialog({ created, onClose }: { created: CreatedMachine; onClose: () => void }) {
+function CodeDialog({
+  created,
+  panelURL,
+  installScriptURL,
+  onClose,
+}: {
+  created: CreatedMachine
+  panelURL: string
+  installScriptURL: string
+  onClose: () => void
+}) {
+  const command = installScriptURL
+    ? `wget -N ${installScriptURL} && bash install.sh --panel ${panelURL} --code ${created.code}`
+    : ""
   return (
     <Modal title={t("节点机注册码")} onClose={onClose}>
       <ModalBody className="grid gap-3">
         <p className="text-sm text-muted-foreground">
-          {t("在节点机上执行安装命令时填入注册码。注册码有效期为 {{time}}。", {
+          {t("在节点机上执行下方安装命令即可完成注册；注册码有效期为 {{time}}。", {
             time: new Date(created.expires_at * 1000).toLocaleString(),
           })}
         </p>
@@ -81,6 +100,29 @@ function CodeDialog({ created, onClose }: { created: CreatedMachine; onClose: ()
             {t("复制")}
           </Button>
         </div>
+        {command ? (
+          <div className="grid gap-2">
+            <p className="text-sm font-medium">{t("一键安装命令")}</p>
+            <div className="flex items-start gap-2 rounded-lg border bg-muted p-2">
+              <code className="min-w-0 flex-1 break-all text-xs">{command}</code>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void copyText(command)}
+              >
+                <Copy className="size-4" />
+                {t("复制命令")}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {t("安装脚本地址来自 系统设置 → 节点 → v2node 一键安装脚本地址。")}
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-destructive">
+            {t("请先在 系统设置 → 节点 填写 v2node 一键安装脚本地址。")}
+          </p>
+        )}
         <Button onClick={onClose}>{t("完成")}</Button>
       </ModalBody>
     </Modal>
@@ -94,12 +136,16 @@ function MachineList({
   machines,
   nodes,
   servers,
+  panelURL,
+  installScriptURL,
   reload,
   reloadNodes,
 }: {
   machines: MachineQuery
   nodes: NodeQuery
   servers: ServerSummary[]
+  panelURL: string
+  installScriptURL: string
   reload: () => void
   reloadNodes: () => void
 }) {
@@ -241,7 +287,14 @@ function MachineList({
           }}
         />
       )}
-      {enrollment && <CodeDialog created={enrollment} onClose={() => setEnrollment(undefined)} />}
+      {enrollment && (
+        <CodeDialog
+          created={enrollment}
+          panelURL={panelURL}
+          installScriptURL={installScriptURL}
+          onClose={() => setEnrollment(undefined)}
+        />
+      )}
       {revoking && (
         <ConfirmDialog
           title={t("撤销该节点机的注册？")}

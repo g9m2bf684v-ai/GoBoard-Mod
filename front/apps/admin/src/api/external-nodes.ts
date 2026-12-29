@@ -6,6 +6,7 @@ export interface ExternalNode {
   group_ids: number[]
   plan_ids: number[]
   show: boolean
+  node_group_id: number | null
   sort: number
   allow_private: boolean
   protocol: string
@@ -46,6 +47,7 @@ export interface ExternalNodeInput {
   group_ids: number[]
   plan_ids: number[]
   show: boolean
+  node_group_id: number | null
   sort: number
   allow_private: boolean
   protocol: string
@@ -81,4 +83,48 @@ export const externalNodesApi = {
     client.post<null>(`/external-nodes/${id}/show`, { show }),
   sync: (id: number) => client.post<true>(`/external-nodes/${id}/sync`),
   health: (id: number) => client.post<true>(`/external-nodes/${id}/health`),
+}
+
+export interface ExternalNodeGroup {
+  id: number
+  name: string
+  sort: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ExternalNodeGroupInput {
+  name: string
+  sort: number
+}
+
+export interface ExternalImportInput {
+  source: "clash" | "links"
+  content: string
+  group_ids: number[]
+  plan_ids: number[]
+  node_group_id: number | null
+  show: boolean
+  health_enabled: boolean
+}
+
+export interface ExternalImportResult {
+  imported: number
+  skipped: number
+  errors: string[]
+}
+
+export const externalNodeGroupsApi = {
+  list: (signal: AbortSignal) =>
+    client.get<ExternalNodeGroup[]>("/external-node-groups", signal),
+  create: (input: ExternalNodeGroupInput) =>
+    client.post<ExternalNodeGroup>("/external-node-groups", input),
+  update: (id: number, input: ExternalNodeGroupInput) =>
+    client.put<ExternalNodeGroup>(`/external-node-groups/${id}`, input),
+  delete: (id: number) => client.delete(`/external-node-groups/${id}`),
+}
+
+export const externalNodesImportApi = {
+  import: (input: ExternalImportInput) =>
+    client.post<ExternalImportResult>("/external-nodes/import", input),
 }

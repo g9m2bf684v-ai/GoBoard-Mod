@@ -147,14 +147,30 @@ type SubscriptionQuery struct {
 	Types, Filter string
 	// UserAgent 是本次订阅客户端的原始 UA，只用于外部 Clash 来源和节点 UA 白名单过滤。
 	UserAgent string
+	// Flag 是订阅请求的 flag 参数，未提供 UA 时作为 UA 匹配的回退值。
+	Flag string
 	// DeviceBlocked 为 true 时只下发 8 条设备超限提示节点，不泄露真实节点和凭据。
 	DeviceBlocked bool
+	// IV 是请求头 X-IV，可覆盖订阅加密的固定 IV。
+	IV string
+}
+
+// guardUA returns the raw User-Agent, falling back to ?flag= when it is empty.
+// This matches the reference post-processing chain; encryption keeps using the
+// raw UA.
+func (q SubscriptionQuery) guardUA() string {
+	if q.UserAgent != "" {
+		return q.UserAgent
+	}
+	return q.Flag
 }
 
 // Subscription 是生成好的订阅。
 type Subscription struct {
 	Body        []byte
 	ContentType string
+	// Headers 是加密等后处理附加的响应头。
+	Headers [][2]string
 }
 
 // Render 生成订阅。用户不可用时返回一条说明原因的提示，使客户端显示原因而不是更新失败。
@@ -180,6 +196,12 @@ func (s *Subscriptions) Render(ctx context.Context, user *db.User, client subscr
 			if err != nil {
 				return Subscription{}, err
 			}
+			guardCfg := guard.Settings(settings.Guard)
+			guardUA := query.guardUA()
+			servers = guard.RewriteDomains(servers, guardCfg.DomainRewriteRules, guardUA)
+			if s.guard != nil {
+				servers = s.guard.MergeExternalClash(ctx, guardCfg, user, servers, guardUA)
+			}
 			if s.external != nil {
 				if external, err := s.external.ServersForUser(ctx, user); err == nil {
 					servers = append(servers, external...)
@@ -187,9 +209,7 @@ func (s *Subscriptions) Render(ctx context.Context, user *db.User, client subscr
 					slog.WarnContext(ctx, "读取外部节点失败，继续下发内部节点", "err", err)
 				}
 			}
-			if s.guard != nil {
-				servers = s.guard.Merge(ctx, guard.Settings(settings.Guard), user, servers, query.UserAgent)
-			}
+			servers = guard.ApplyNodeWhitelist(servers, guardCfg.NodeWhitelistRules, guardUA)
 			total := len(servers)
 			r.Servers = query.filter(servers)
 			if settings.Subscribe.ShowInfoNodes && total > 0 {
@@ -211,7 +231,24 @@ func (s *Subscriptions) Render(ctx context.Context, user *db.User, client subscr
 		panic("未知用户状态：" + string(StatusOf(user, now)))
 	}
 	body, contentType, err := r.Render()
-	return Subscription{body, contentType}, err
+	if err != nil {
+		return Subscription{}, err
+	}
+	out := Subscription{Body: body, ContentType: contentType}
+	planID := int64(0)
+	if user.PlanID != nil {
+		planID = *user.PlanID
+	}
+	encrypted, headers, applied, err := encryptSubscription(body, settings.Subscribe, user.ID, planID, query.UserAgent, query.IV)
+	if err != nil {
+		return Subscription{}, err
+	}
+	if applied {
+		out.Body = encrypted
+		out.ContentType = "text/plain; charset=utf-8"
+		out.Headers = headers
+	}
+	return out, nil
 }
 
 func usageNotes(u *db.User, now time.Time) []string {

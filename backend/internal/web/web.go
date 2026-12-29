@@ -137,7 +137,9 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeIndex(w, body, http.StatusOK, err)
 		return
 	}
-	if p.legacyThemes != nil && s.LegacyTheme.Enabled {
+	// Client-only mode is implemented by the React site; an older Vue theme
+	// cannot reliably hide subscription links, so fall back to React while it is on.
+	if p.legacyThemes != nil && s.LegacyTheme.Enabled && !s.Client.ClientOnlyMode {
 		if theme, err := p.legacyThemes.Get(s.LegacyTheme.ID); err == nil {
 			if p.serveLegacy(w, r, s, theme, path, first) {
 				return

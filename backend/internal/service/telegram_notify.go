@@ -100,6 +100,7 @@ func (b *TelegramBot) NotifyPayment(ctx context.Context, q *db.Queries, r Paymen
 	lines := []string{
 		"收款 " + settings.Site.CurrencySymbol + csvMoney(r.Amount),
 		"支付接口：" + gateway,
+		"来源：" + orderSourceText(r.OrderSource),
 	}
 	// 支付方式可能刚被删除，此时查不到名称，不能因此使入账失败
 	names, err := q.PaymentNames(ctx, []int64{r.PaymentID})
@@ -178,11 +179,22 @@ func (b *TelegramBot) notifyServers(ctx context.Context, q *db.Queries, title st
 
 // orderNotificationText 构造新订单通知。金额按站点货币显示，来源和原始 UA 为空时
 // 明确标出，方便管理员判断是否异常来源。
-func orderNotificationText(settings *Settings, o CreatedOrder) string {
-	source := o.Source
-	if source == "" {
-		source = "未知"
+func orderSourceText(source string) string {
+	source = strings.TrimSpace(source)
+	if name, ok := strings.CutPrefix(source, "client:"); ok {
+		return "Client (" + name + ")"
 	}
+	if source == "client" {
+		return "Client"
+	}
+	if source == "" {
+		return "未知"
+	}
+	return source
+}
+
+func orderNotificationText(settings *Settings, o CreatedOrder) string {
+	source := orderSourceText(o.Source)
 	ua := o.RawUA
 	if ua == "" {
 		ua = "（空）"

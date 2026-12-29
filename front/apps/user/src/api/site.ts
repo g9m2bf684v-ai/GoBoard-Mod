@@ -1,4 +1,5 @@
 import type { ThemeColor } from "@goboard/shared/components/theme-provider"
+import type { ClientDownload } from "@goboard/shared/lib/clients"
 
 import { client } from "./client"
 
@@ -28,6 +29,8 @@ export interface SiteConfig {
     custom_html: string
     custom_notice: string
   }
+  client_only: boolean
+  clients: ClientDownload[]
 }
 
 // 登录后才能读取的站点配置

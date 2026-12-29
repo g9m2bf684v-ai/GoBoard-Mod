@@ -125,6 +125,31 @@ func TestLegacyThemeFallsBackToReactWhenDisabledOrMissing(t *testing.T) {
 	}
 }
 
+func TestClientOnlyModeFallsBackToReact(t *testing.T) {
+	manager := legacyThemeForWebTest(t)
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectQuery(`SELECT name, value, updated_at FROM setting`).
+		WillReturnRows(sqlmock.NewRows([]string{"name", "value", "updated_at"}).
+			AddRow("legacy_theme", []byte(`{"enabled":true,"id":"alpha","configs":{}}`), time.Now()).
+			AddRow("client", []byte(`{"client_only_mode":true,"downloads":[],"order_client_ua":""}`), time.Now()))
+	settings, err := service.NewSettingsStore(context.Background(), &store.Store{Queries: storedb.New(db), DB: db})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := renderRoot(pagesForLegacyTest(settings, manager))
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="site-config"`) || !strings.Contains(body, `src="/assets/index-abc.js"`) {
+		t.Fatalf("React fallback not served in client-only mode: %s", body)
+	}
+	if strings.Contains(body, "window.APP_CONFIG=") {
+		t.Fatal("legacy theme served in client-only mode")
+	}
+}
+
 func TestLegacyThemeServesAssetsAndRejectsManifest(t *testing.T) {
 	settings := webSettingsForTest(t, `{"enabled":true,"id":"alpha","configs":{}}`)
 	p := pagesForLegacyTest(settings, legacyThemeForWebTest(t))

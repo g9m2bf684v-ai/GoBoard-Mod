@@ -72,7 +72,7 @@ func (h *Handler) createOrder(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	in.Source = orderOrigin(c)
+	in.Source = orderOrigin(c, h.Settings.Get().Client.OrderClientUA)
 	in.RawUA = c.Request.UserAgent()
 	no, err := h.Orders.Create(c.Request.Context(), session.Current(c).ID, c.ClientIP(), in)
 	if err != nil {
@@ -174,12 +174,16 @@ func (h *Handler) cancelOrder(c *gin.Context) (any, error) {
 	return nil, h.Orders.CancelByNo(c.Request.Context(), session.Current(c).ID, c.Param("no"))
 }
 
-// orderSource 记录下单入口。Origin/Referer 只取主机名，原始 UA 单独保存并截断。
-func orderOrigin(c *gin.Context) string {
+// orderSource 记录下单入口。UA 命中已配置的客户端规则时优先记为 client:名称；
+// 否则取 Origin/Referer 的主机名。原始 UA 单独保存并截断。
+func orderOrigin(c *gin.Context, clientUA string) string {
+	if name := service.ClientUASource(clientUA, c.Request.UserAgent()); name != "" {
+		return "client:" + name
+	}
 	for _, header := range []string{"Origin", "Referer"} {
 		if raw := c.GetHeader(header); raw != "" {
 			if u, err := url.Parse(raw); err == nil && u.Host != "" {
-				return "web:" + u.Host
+				return "web:" + strings.ToLower(u.Host)
 			}
 		}
 	}

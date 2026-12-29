@@ -18,25 +18,27 @@ type Settings struct {
 	ExternalClashEnabled bool                `json:"external_clash_enabled"`
 	ExternalClashRules   []ExternalClashRule `json:"external_clash_rules"`
 	NodeWhitelistRules   []NodeWhitelistRule `json:"node_whitelist_rules"`
+	DomainRewriteRules   []DomainRewriteRule `json:"domain_rewrite_rules"`
 }
 
 // ExternalClashRule merges one remote Clash subscription into matching user
 // subscriptions. TargetType is all, plan, user or group.
 type ExternalClashRule struct {
-	ID           int64    `json:"id"`
-	Enabled      bool     `json:"enabled"`
-	Name         string   `json:"name"`
-	URL          string   `json:"url"`
-	Prefix       string   `json:"prefix"`
-	FilterRegex  string   `json:"filter_regex"`
-	CacheMinutes int32    `json:"cache_minutes"`
-	TargetType   string   `json:"target_type"`
-	TargetPlans  []int64  `json:"target_plans"`
-	TargetUsers  []string `json:"target_users"`
-	TargetGroups []int64  `json:"target_groups"`
-	FetchUA      string   `json:"fetch_ua"`
-	UAWhitelist  []string `json:"ua_whitelist"`
-	UARuleIDs    []int64  `json:"ua_rule_ids"`
+	ID             int64    `json:"id"`
+	Enabled        bool     `json:"enabled"`
+	Name           string   `json:"name"`
+	URL            string   `json:"url"`
+	Prefix         string   `json:"prefix"`
+	FilterRegex    string   `json:"filter_regex"`
+	CacheMinutes   int32    `json:"cache_minutes"`
+	TargetType     string   `json:"target_type"`
+	TargetPlans    []int64  `json:"target_plans"`
+	TargetUsers    []string `json:"target_users"`
+	TargetGroups   []int64  `json:"target_groups"`
+	FetchUA        string   `json:"fetch_ua"`
+	UAWhitelist    []string `json:"ua_whitelist"`
+	UARuleIDs      []int64  `json:"ua_rule_ids"`
+	ProxyDNSServer string   `json:"proxy_dns_server"`
 }
 
 // NodeWhitelistRule restricts matching nodes to clients whose UA contains UA.
@@ -52,6 +54,13 @@ type NodeWhitelistRule struct {
 	Remark   string    `json:"remark"`
 }
 
+// DomainRewriteRule rewrites the server address when the request UA matches.
+type DomainRewriteRule struct {
+	UA     string `json:"ua"`
+	Domain string `json:"domain"`
+	IP     string `json:"ip"`
+}
+
 // NodeRef identifies an internal server (protocol + server ID) or an external node
 // ("external" + positive synthetic ID).
 type NodeRef struct {
@@ -62,13 +71,17 @@ type NodeRef struct {
 // DefaultSettings returns the empty guard configuration with panel-only device limits
 // remaining a separate ServerSettings option.
 func DefaultSettings() Settings {
-	return Settings{ExternalClashRules: []ExternalClashRule{}, NodeWhitelistRules: []NodeWhitelistRule{}}
+	return Settings{
+		ExternalClashRules: []ExternalClashRule{}, NodeWhitelistRules: []NodeWhitelistRule{},
+		DomainRewriteRules: []DomainRewriteRule{},
+	}
 }
 
 var allowedNodeTypes = map[string]bool{
 	string(node.VMess): true, string(node.VLess): true, string(node.Trojan): true,
-	string(node.Shadowsocks): true, string(node.Hysteria): true, string(node.AnyTLS): true,
-	string(node.Mieru): true, string(node.Socks): true, "external": true,
+	string(node.Shadowsocks): true, string(node.Hysteria): true, string(node.Hysteria1): true,
+	string(node.TUIC): true, string(node.Naive): true, string(node.SSR): true, string(node.WireGuard): true,
+	string(node.AnyTLS): true, string(node.Mieru): true, string(node.Socks): true, "external": true,
 }
 
 // Normalize validates and canonicalizes the guard settings.
@@ -93,7 +106,7 @@ func (s *Settings) Normalize() error {
 		default:
 			return httpx.Invalid("外部 Clash 规则生效范围不正确")
 		}
-		if len(r.Name) > 80 || len(r.Prefix) > 80 || len(r.FetchUA) > 255 {
+		if len(r.Name) > 80 || len(r.Prefix) > 80 || len(r.FetchUA) > 255 || len(r.FilterRegex) > 512 {
 			return httpx.Invalid("外部 Clash 规则字段过长")
 		}
 		if r.URL != "" {
@@ -105,6 +118,11 @@ func (s *Settings) Normalize() error {
 		if r.Enabled && r.URL == "" {
 			return httpx.Invalid("启用的外部 Clash 规则必须填写地址")
 		}
+		doh, err := normalizeDoHURL(r.ProxyDNSServer)
+		if err != nil {
+			return httpx.Invalid(err.Error())
+		}
+		r.ProxyDNSServer = doh
 		if r.FilterRegex != "" {
 			if _, err := regexp.Compile(r.FilterRegex); err != nil {
 				return httpx.Invalid("外部 Clash 过滤正则不正确")
@@ -127,6 +145,24 @@ func (s *Settings) Normalize() error {
 		seenIDs[r.ID] = true
 		if r.ID > maxID {
 			maxID = r.ID
+		}
+	}
+	if len(s.DomainRewriteRules) > 200 {
+		return httpx.Invalid("域名重写规则最多 200 条")
+	}
+	for i := range s.DomainRewriteRules {
+		r := &s.DomainRewriteRules[i]
+		r.UA = strings.TrimSpace(r.UA)
+		r.Domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.Domain)), ".")
+		r.IP = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.IP)), ".")
+		if r.UA == "" || len(r.UA) > 255 {
+			return httpx.Invalid("域名重写规则的 UA 关键词不能为空且不能超过 255 个字符")
+		}
+		if r.Domain == "" || !node.ValidHost(r.Domain) {
+			return httpx.Invalid("域名重写规则的原域名不正确")
+		}
+		if r.IP == "" || !node.ValidHost(r.IP) {
+			return httpx.Invalid("域名重写规则的目标地址不正确")
 		}
 	}
 	// Node whitelist IDs are stable references from external rules. Assign missing IDs

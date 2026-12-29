@@ -121,7 +121,10 @@ func (s *Service) AuthenticateNode(ctx context.Context, nodeID int64, nodeType, 
 		return &NodeAuth{Server: server, MachineID: &id}, nil
 	}
 	if !tokenMatches(s.NodeToken(nodeID), token) {
-		return nil, ErrUnauthorized
+		if !s.settings.Get().Server.AllowLegacySharedToken ||
+			!tokenMatches(string(s.settings.Get().Server.NodeKey), token) {
+			return nil, ErrUnauthorized
+		}
 	}
 	return &NodeAuth{Server: server}, nil
 }

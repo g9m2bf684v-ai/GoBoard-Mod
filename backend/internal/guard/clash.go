@@ -293,8 +293,35 @@ func parseProxy(m map[string]any) (db.Server, bool) {
 	default:
 		return db.Server{}, false
 	}
+	if !protocolUsesStream(s.Protocol) {
+		s.Config.StreamType = ""
+		s.Config.Path = ""
+		s.Config.ServiceName = ""
+		s.Config.XHTTPSettings = nil
+	}
+	if !protocolUsesTLSField(s.Protocol) {
+		s.Config.TLSType = ""
+	}
 	s.Client = client
 	return s, true
+}
+
+func protocolUsesStream(p node.Protocol) bool {
+	switch p {
+	case node.VMess, node.VLess, node.Trojan:
+		return true
+	default:
+		return false
+	}
+}
+
+func protocolUsesTLSField(p node.Protocol) bool {
+	switch p {
+	case node.VMess, node.VLess, node.Trojan, node.AnyTLS, node.Socks:
+		return true
+	default:
+		return false
+	}
 }
 
 func parseTransport(network string, m map[string]any) (stream, path, service, host string) {

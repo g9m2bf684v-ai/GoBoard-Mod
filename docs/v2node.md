@@ -62,7 +62,9 @@ the source gvboard. The `node_id` is the GoBoard `server.id`, not the soga
 The admin **Machines** page (`/machines`) manages v2node machines and nodes:
 
 - create/update/delete a machine, assign v2node-enabled servers and change log level/remark;
-- create or re-enroll a machine and copy the one-time enrollment code;
+- create or re-enroll a machine and copy the one-time enrollment code; the enrollment
+  dialog also renders a one-click install command from `server.node_install_script_url`
+  and the configured user site URL (or the current origin);
 - revoke a machine, which invalidates its token and enrollment state;
 - move machines up/down (persisted `node_machine.sort`);
 - enable a server for v2node, edit listen/certificate/DNS/MTU/port/audit settings and copy its `node_token`;
@@ -72,6 +74,13 @@ The admin **Machines** page (`/machines`) manages v2node machines and nodes:
 The admin server API remains the source for normal soga fields. The v2node page only
 writes `v2node_node` rows and machine assignments, so a server can continue serving
 soga while v2node is prepared.
+
+`server.node_install_script_url` overrides the one-click install script. Empty values
+and known legacy URLs (`wyx2685/v2node`, `gunzi-666/v2node`, `youyi-backen`) fall back
+to the default `https://raw.githubusercontent.com/g9m2bf684v-ai/v2node/main/install.sh`.
+The enrollment dialog renders the standard
+`wget -N <script> && bash install.sh --panel <panel> --code <code>` command, using
+the configured user site URL when present and otherwise the current browser origin.
 
 ## Node API
 
@@ -90,9 +99,13 @@ soga while v2node is prepared.
 | POST | `/api/v1/server/UniProxy/audit` |
 
 Node requests use `node_type=v2node`, `node_id=<server.id>` and a node token
-(query `token`, `X-Token`, or `Authorization: Bearer`). Machine requests use
-the `gvm_` credential in the Authorization header (node routes also accept it
-in the query). Invalid credentials always return a bare 404.
+(`X-Token` or `Authorization: Bearer`). Machine requests use the `gvm_`
+credential in the Authorization header. Query `token` is accepted for node and
+machine routes only when `server.allow_query_token` is on (default on for
+compatibility; turn it off to require headers). The legacy shared `node_key` is accepted by v2node only while
+`server.allow_legacy_shared_token` is on (default on for migration); per-node
+and machine credentials always work. The soga node API continues to use the
+shared `node_key`. Invalid credentials always return a bare 404.
 
 `UniProxy/user` returns `{"users":[...]}` and supports
 `X-Response-Format: msgpack`. It returns UUID for every protocol and adds

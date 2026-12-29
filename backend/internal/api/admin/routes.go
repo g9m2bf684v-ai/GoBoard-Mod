@@ -249,6 +249,11 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.POST("/subscribe-templates/:name/preview", httpx.Handler(h.previewSubscribeTemplate).Gin)
 
 	private.GET("/external-nodes", httpx.Handler(h.listExternalNodes).Gin)
+	private.POST("/external-nodes/import", httpx.Handler(h.importExternalNodes).Gin)
+	private.GET("/external-node-groups", httpx.Handler(h.listExternalNodeGroups).Gin)
+	private.POST("/external-node-groups", httpx.Handler(h.createExternalNodeGroup).Gin)
+	private.PUT("/external-node-groups/:id", httpx.Handler(h.updateExternalNodeGroup).Gin)
+	private.DELETE("/external-node-groups/:id", httpx.Handler(h.deleteExternalNodeGroup).Gin)
 	private.POST("/external-nodes", httpx.Handler(h.createExternalNode).Gin)
 	private.GET("/external-nodes/:id", httpx.Handler(h.getExternalNode).Gin)
 	private.PUT("/external-nodes/:id", httpx.Handler(h.updateExternalNode).Gin)

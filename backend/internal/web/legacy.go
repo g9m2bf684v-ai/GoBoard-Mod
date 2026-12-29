@@ -100,10 +100,12 @@ func (p *Pages) legacyIndex(s *service.Settings, theme *legacytheme.Theme, nonce
 	}
 	config := theme.Config(s.LegacyTheme.Configs[theme.ID])
 	appConfig := map[string]any{
-		"api":      "/api/v1/user",
-		"site":     site,
-		"register": register,
-		"theme":    map[string]any{"id": theme.ID, "config": config},
+		"api":         "/api/v1/user",
+		"site":        site,
+		"register":    register,
+		"theme":       map[string]any{"id": theme.ID, "config": config},
+		"client_only": s.Client.ClientOnlyMode,
+		"clients":     s.Client.Downloads,
 	}
 	encoded, err := json.Marshal(appConfig)
 	if err != nil {
