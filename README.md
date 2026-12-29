@@ -15,7 +15,7 @@ A management panel for proxy services. Users buy plans and get their subscriptio
 - **Devices and risk**: per-user device limits with eight warning nodes, MySQL-session revocation, concurrent-safe device quota, IP/CIDR blacklist, bounded-memory auto-ban and offline IP geolocation. Device limits are enforced by the panel by default; nodes can still receive the plan limit when the setting is turned off
 - **Subscription guard**: merge external Clash YAML subscriptions by plan/group/user, prefix/filter and cache full node lists, plus node UA whitelist rules applied after merge to internal and external nodes. Fetches reject private/reserved addresses and redirects (SSRF); the cache is bounded in memory with no Redis
 - **v2node machines**: admin UI for machine enrollment, revoke/re-enroll, teardown and sort; per-node v2node settings, machine assignment and node token copy
-- **Operations**: one-click GitHub installer with update rollback points (binary + database), automatic 03:30 backups with configurable retention and S3/MinIO upload, manual backup, guarded restore/import and a systemd service menu
+- **Operations**: one-click GitHub installer with update rollback points (binary + web + database), automatic 03:30 backups with configurable retention and S3/MinIO upload, manual backup, guarded restore/import, MySQL/RabbitMQ/proxy/SSL update checks and a systemd service menu
 - **Interface**: works on phones and has a dark mode. The user site is available in English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Vietnamese, Russian and Persian; the admin and staff sites in English, Simplified Chinese and Russian (the admin pages added in this port use Chinese source strings with English/Russian coverage for the new guard/risk/machine controls; older untranslated admin strings fall back to Chinese)
 
 ## Requirements
@@ -24,19 +24,64 @@ A management panel for proxy services. Users buy plans and get their subscriptio
 - MySQL 8.0.19 or later, plus the MySQL 8 `mysqldump` and `mysql` clients for backups/restores
 - nginx or another reverse proxy that provides HTTPS
 - One or more servers running GoBoardNode or soga, or a gvboard-compatible v2node/v2node machine node
-- A terminal and systemd for the installer
+- systemd; a TTY for interactive installs (non-interactive fresh installs can pass flags/environment variables)
 
 ## Installation
 
-One-click install or open the operations menu:
+Public repository, one-click install:
 
 ```bash
-sudo bash <(curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/install.sh)
+curl -fsSL https://raw.githubusercontent.com/g9m2bf684v-ai/GoBoard-Mod/main/install.sh \
+  | sudo bash -s -- --domain panel.example.com --email admin@example.com
 ```
 
-The release asset has `REPO` filled with the repository that published it. If you run the repository copy directly, set `GOBOARD_REPO=OWNER/REPO` or edit the `REPO` line. Fresh installs are interactive and create the admin password once. Installed systems open a menu with update/rollback, backup, restore, import, service control, logs and S3 settings.
+Private repository (the current state of this repository), using `GITHUB_TOKEN`:
 
-The installer stores the database backup directory at `/usr/local/goboard/backups` by default. Automatic backups run daily at 03:30, keep 7 local copies, and can upload to any S3-compatible endpoint. All administrator-facing backups are in the admin Backup page; the CLI equivalents are:
+```bash
+TOKEN="github_pat_..."
+curl -fsSL \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: application/vnd.github.raw" \
+  "https://api.github.com/repos/g9m2bf684v-ai/GoBoard-Mod/contents/install.sh?ref=main" \
+  | sudo GITHUB_TOKEN="$TOKEN" bash -s -- \
+      --domain panel.example.com --email admin@example.com \
+      --repo g9m2bf684v-ai/GoBoard-Mod
+```
+
+`raw.githubusercontent.com` does not authenticate private repositories. The token is only
+used for the script and Release asset downloads; it is never written to the config or
+database. A fine-grained token needs repository contents read permission.
+
+For a public repository the Release asset is also directly installable:
+
+```bash
+curl -fsSL https://github.com/g9m2bf684v-ai/GoBoard-Mod/releases/latest/download/install.sh \
+  | sudo bash -s -- --domain panel.example.com --email admin@example.com
+```
+
+The default repository is `g9m2bf684v-ai/GoBoard-Mod`; override it with `--repo` or
+`GOBOARD_REPO`. `--version <tag>` selects a specific Release, and `--port` changes the
+panel listen port (default 8080). `--domain` is mandatory for automatic fresh installs,
+and is validated as a hostname. `--email` is the administrator email and is used by
+Certbot/acme.sh when SSL is configured. The installer uses `/dev/tty` for all prompts,
+never the piped script stdin; without a TTY it requires the corresponding flags or
+`GOBOARD_DB_*`/`GOBOARD_ADMIN_EMAIL` environment variables. The generated administrator
+password is shown once.
+
+The installer creates the schema and first administrator, verifies the Release SHA-256
+from `checksums.txt`, installs the binary, user/admin/staff web bundles, systemd unit and
+config, then starts the service. If Nginx or Caddy is already installed, it writes and
+validates a dedicated reverse-proxy site for the domain and can obtain TLS with
+Certbot/acme.sh. Installed systems open a 10-item systemd menu covering update, rollback,
+backup, restore/import, MySQL, RabbitMQ, Nginx/Caddy/SSL/OS updates, service control,
+connection information and S3/automatic-backup settings. Updates create a rollback point
+(binary + web + `.env` + database), require the Release SHA-256 and automatically restore
+the previous version if the health check fails.
+
+The installer stores the database backup directory at `/usr/local/goboard/backups` by
+default. Automatic backups run daily at 03:30, keep 7 local copies, and can upload to any
+S3-compatible endpoint. All administrator-facing backups are in the admin Backup page;
+the CLI equivalents are:
 
 ```bash
 goboard backup
