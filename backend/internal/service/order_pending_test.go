@@ -83,7 +83,7 @@ func TestCancelPendingRejectsProcessing(t *testing.T) {
 	}
 }
 
-func TestSaveStoresOriginAndInvokesNotifyAsync(t *testing.T) {
+func TestSaveStoresOriginAndInvokesNotifyInTransaction(t *testing.T) {
 	st, mock := newTestStore(t)
 	orderID := int64(77)
 	mock.ExpectExec(`(?s)INSERT INTO orders .*`).WillReturnResult(sqlmock.NewResult(orderID, 1))
@@ -94,7 +94,7 @@ func TestSaveStoresOriginAndInvokesNotifyAsync(t *testing.T) {
 
 	notified := make(chan CreatedOrder, 1)
 	o := &Orders{store: st}
-	o.OnCreated(func(_ context.Context, created CreatedOrder) error {
+	o.OnCreated(func(_ context.Context, _ *storedb.Queries, created CreatedOrder) error {
 		notified <- created
 		return nil
 	})

@@ -53,7 +53,63 @@ func (s *Subscriptions) Servers(ctx context.Context, user *db.User) ([]db.Server
 	if err != nil {
 		return nil, err
 	}
-	return servers, serverList(servers).inherit(ctx, s.store.Queries)
+	if err := serverList(servers).inherit(ctx, s.store.Queries); err != nil {
+		return nil, err
+	}
+	if err := s.markSS2022Compat(ctx, servers); err != nil {
+		return nil, err
+	}
+	return servers, nil
+}
+
+// markSS2022Compat attaches the per-node SS2022 derivation mode. Child nodes
+// inherit their parent's node config, so they also use the parent's mode.
+func (s *Subscriptions) markSS2022Compat(ctx context.Context, servers []db.Server) error {
+	if len(servers) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(servers))
+	seen := map[int64]bool{}
+	for _, server := range servers {
+		id := server.ID
+		if server.ParentID != nil {
+			id = *server.ParentID
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.store.DB.QueryContext(ctx,
+		`SELECT server_id, ss2022_mode FROM v2node_node WHERE server_id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	compat := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		var mode string
+		if err := rows.Scan(&id, &mode); err != nil {
+			return err
+		}
+		compat[id] = mode == "v2node"
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range servers {
+		id := servers[i].ID
+		if servers[i].ParentID != nil {
+			id = *servers[i].ParentID
+		}
+		servers[i].SS2022V2Node = compat[id]
+	}
+	return nil
 }
 
 var tokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)

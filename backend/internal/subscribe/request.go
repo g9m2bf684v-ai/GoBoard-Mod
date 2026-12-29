@@ -115,6 +115,9 @@ func (e endpoint) shadowsocksPassword() string {
 	}
 	password := e.server.Config.UserPassword(e.user.Uuid)
 	if e.server.Config.Is2022() {
+		if e.server.SS2022V2Node {
+			password = e.server.Config.UserPasswordV2Node(e.user.Uuid)
+		}
 		return e.server.Config.Password + ":" + password
 	}
 	return password

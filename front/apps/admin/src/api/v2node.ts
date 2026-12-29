@@ -66,6 +66,7 @@ export interface NodeSettings {
   server_port_range: string
   user_hint_is_mandatory: boolean
   audit_enable: boolean
+  ss2022_mode: string
   sort: number
   created_at?: string
   updated_at?: string
@@ -86,6 +87,7 @@ export interface NodeSettingsInput {
   server_port_range: string
   user_hint_is_mandatory: boolean
   audit_enable: boolean
+  ss2022_mode: string
 }
 
 export interface NodeSettingsView {
@@ -109,6 +111,7 @@ export interface NodeSettingsView {
   server_port_range: string
   user_hint_is_mandatory: boolean
   audit_enable: boolean
+  ss2022_mode: string
   sort: number
 }
 

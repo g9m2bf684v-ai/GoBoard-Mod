@@ -26,6 +26,7 @@ import { siteApi, type SiteConfig } from "./api/site"
 import { LoginLink } from "./login-link"
 import { PrivateConfigContext, SiteConfigContext } from "./site-config"
 import { SiteDocument } from "./site-document"
+import { SiteNotice } from "./components/site-notice"
 
 const Layout = page(() => import("./Layout"), "Layout")
 
@@ -95,6 +96,7 @@ export function App({ initialConfig }: { initialConfig?: SiteConfig }) {
       >
         <SiteConfigContext value={config}>
           <PrivateConfigContext value={privateConfig}>
+            <SiteNotice />
             <BrowserRouter basename={import.meta.env.BASE_URL}>
               <Suspense fallback={<Loading />}>
                 <Routes>

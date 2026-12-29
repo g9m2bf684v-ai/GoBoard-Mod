@@ -20,3 +20,13 @@ func TestRiskDefaults(t *testing.T) {
 		t.Fatal("node-side device limit should be disabled by default")
 	}
 }
+
+func TestAppearanceAndPluginDefaults(t *testing.T) {
+	s := defaultSettings()
+	if s.Appearance.DefaultColorMode != "system" {
+		t.Fatalf("default color mode = %q", s.Appearance.DefaultColorMode)
+	}
+	if s.Plugins.WebhookEnabled || len(s.Plugins.WebhookEvents) != 2 {
+		t.Fatalf("plugin defaults = %+v", s.Plugins)
+	}
+}

@@ -1,0 +1,216 @@
+import { Button } from "@goboard/shared/components/button"
+import { DataList } from "@goboard/shared/components/data-list"
+import { ConfirmDialog, FormModal } from "@goboard/shared/components/dialog"
+import {
+  InputField,
+  MultiSelectField,
+  SelectField,
+  TextareaField,
+} from "@goboard/shared/components/fields"
+import { PageHeader } from "@goboard/shared/components/page"
+import { QueryView } from "@goboard/shared/components/query-view"
+import { Tags } from "@goboard/shared/components/status-badge"
+import { useQuery } from "@goboard/shared/hooks/use-query"
+import { t } from "@goboard/shared/lib/i18n"
+import { useId, useState } from "react"
+
+import { auditRulesApi, type AuditRule } from "../api/audit-rules"
+import { serversApi } from "../api/servers"
+
+type AuditDialog =
+  | { kind: "create" }
+  | { kind: "edit" | "delete"; rule: AuditRule }
+
+export function AuditRulesPage() {
+  const query = useQuery(async (signal) => {
+    const [rules, servers] = await Promise.all([
+      auditRulesApi.list(signal),
+      serversApi.list(signal),
+    ])
+    // 子节点没有自己的 soga，不能单独设置规则
+    return {
+      rules,
+      servers: servers.filter(({ parent_id }) => parent_id === null),
+    }
+  })
+  const [dialog, setDialog] = useState<AuditDialog>()
+  const close = () => setDialog(undefined)
+  const done = () => {
+    close()
+    query.reload()
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={t("审计规则")}
+        description={t(
+          "命中规则的访问会被拦截并记入审计日志。规则通过节点接口下发到 soga 节点；v2node 的审计契约尚未开放，节点需要保持关闭审计开关。"
+        )}
+      >
+        <Button onClick={() => setDialog({ kind: "create" })}>
+          {t("新建规则")}
+        </Button>
+      </PageHeader>
+      <QueryView query={query}>
+        {({ rules, servers }) => (
+          <DataList
+            label={t("审计规则")}
+            rows={rules}
+            rowKey={(rule) => rule.id}
+            empty={t("暂无审计规则")}
+            columns={[
+              { header: t("名称"), cell: (rule) => <bdi>{rule.name}</bdi> },
+              {
+                header: t("匹配规则"),
+                long: true,
+                cell: ({ matches }) => (
+                  <span className="grid gap-0.5 font-mono text-xs">
+                    {matches.map((match) => (
+                      <span key={match} className="wrap-anywhere">
+                        {match}
+                      </span>
+                    ))}
+                  </span>
+                ),
+              },
+              {
+                header: t("节点"),
+                long: true,
+                cell: (rule) =>
+                  rule.all_servers ? (
+                    t("全部节点")
+                  ) : rule.server_ids.length === 0 ? (
+                    t("无节点")
+                  ) : (
+                    <Tags
+                      tags={servers
+                        .filter(({ id }) => rule.server_ids.includes(id))
+                        .map(({ name }) => name)}
+                    />
+                  ),
+              },
+            ]}
+            actions={(rule) => (
+              <span className="flex justify-end gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setDialog({ kind: "edit", rule })}
+                >
+                  {t("编辑")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setDialog({ kind: "delete", rule })}
+                >
+                  {t("删除")}
+                </Button>
+              </span>
+            )}
+          />
+        )}
+      </QueryView>
+      {dialog?.kind === "create" || dialog?.kind === "edit" ? (
+        <AuditRuleModal
+          rule={dialog.kind === "edit" ? dialog.rule : undefined}
+          servers={query.data?.servers ?? []}
+          onClose={close}
+          onDone={done}
+        />
+      ) : null}
+      {dialog?.kind === "delete" ? (
+        <ConfirmDialog
+          title={t("删除规则“{{name}}”？", { name: dialog.rule.name })}
+          description={t("它的审计日志会一并删除，删除后无法恢复。")}
+          confirmLabel={t("删除")}
+          onClose={close}
+          onConfirm={async () => {
+            await auditRulesApi.delete(dialog.rule.id)
+            done()
+          }}
+        />
+      ) : null}
+    </>
+  )
+}
+
+function AuditRuleModal({
+  rule,
+  servers,
+  onDone,
+  onClose,
+}: {
+  rule?: AuditRule
+  servers: { id: number; name: string }[]
+  onDone: () => void
+  onClose: () => void
+}) {
+  const id = useId()
+  const [allServers, setAllServers] = useState(rule?.all_servers ?? true)
+  return (
+    <FormModal
+      title={rule ? t("编辑审计规则") : t("新建审计规则")}
+      onClose={onClose}
+      onSubmit={async (values) => {
+        const input = {
+          name: values.text("name"),
+          matches: values.lines("match_rules"),
+          all_servers: allServers,
+          server_ids: values.list("server_ids").map(Number),
+        }
+        if (rule) await auditRulesApi.update(rule.id, input)
+        else await auditRulesApi.create(input)
+        onDone()
+      }}
+    >
+      <InputField
+        fieldClassName="sm:col-span-2"
+        label={t("名称")}
+        name="name"
+        defaultValue={rule?.name}
+        maxLength={64}
+        required
+      />
+      <TextareaField
+        fieldClassName="sm:col-span-2"
+        label={t("匹配规则（每行一条）")}
+        name="match_rules"
+        className="font-mono"
+        rows={6}
+        autoCapitalize="none"
+        placeholder={"domain:example.com\ngeosite:netflix"}
+        defaultValue={rule?.matches.join("\n")}
+        aria-describedby={`${id}-matches`}
+        required
+      />
+      <p
+        id={`${id}-matches`}
+        className="-mt-1 text-sm wrap-anywhere text-muted-foreground sm:col-span-2"
+      >
+        {t(
+          "不写前缀时匹配包含该文字的域名，可用前缀：domain: full: regexp: geosite: ip: geoip: port:"
+        )}
+      </p>
+      <SelectField
+        fieldClassName="sm:col-span-2"
+        label={t("作用范围")}
+        value={allServers ? "all" : "selected"}
+        onChange={(event) => setAllServers(event.target.value === "all")}
+      >
+        <option value="all">{t("全部节点")}</option>
+        <option value="selected">{t("指定节点")}</option>
+      </SelectField>
+      {!allServers && (
+        <MultiSelectField
+          fieldClassName="sm:col-span-2"
+          label={t("节点")}
+          name="server_ids"
+          options={servers.map(({ id, name }) => ({ value: id, label: name }))}
+          defaultValues={rule?.server_ids}
+        />
+      )}
+    </FormModal>
+  )
+}

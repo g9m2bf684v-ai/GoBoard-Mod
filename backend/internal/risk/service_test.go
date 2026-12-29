@@ -260,3 +260,26 @@ func TestMiddlewareBypassesNodeAndAdminIP(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordActivityAsyncBatchAndQueueDrop(t *testing.T) {
+	st := baseRisk()
+	st.ActivityEnabled = true
+	svc, mock := testService(t, st)
+	svc.activityStarted.Store(true)
+	svc.activityCh = make(chan activityEvent, 1)
+	item := activityEvent{userID: 7, event: "login", ip: "203.0.113.5", ua: "x", hash: "h", hour: time.Unix(0, 0), now: time.Unix(0, 0)}
+	mock.ExpectExec(`(?s)INSERT INTO v2_risk_activity .*ON DUPLICATE KEY UPDATE .*GREATEST.*`).
+		WithArgs(int64(7), "login", "203.0.113.5", "", "x", "h", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			int64(8), "login", "203.0.113.6", "", "y", "h2", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 2))
+	svc.writeActivityBatch(context.Background(), []activityEvent{item, {userID: 8, event: "login", ip: "203.0.113.6", ua: "y", hash: "h2"}})
+	// Fill the bounded queue: the next record must be dropped instead of blocking.
+	svc.recordActivity(context.Background(), 7, "login", netip.MustParseAddr("203.0.113.5"), "x")
+	svc.recordActivity(context.Background(), 7, "login", netip.MustParseAddr("203.0.113.5"), "x")
+	if got := svc.activityDrops.Load(); got != 1 {
+		t.Fatalf("drops = %d, want 1", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -38,7 +38,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title={t("系统设置")} />
+      <PageHeader title={t("系统配置")} />
       <QueryView query={query}>
         {({ settings, plans }) => (
           <SettingsTabs loaded={settings} plans={plans} />

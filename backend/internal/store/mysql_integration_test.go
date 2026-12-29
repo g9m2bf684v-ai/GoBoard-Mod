@@ -12,7 +12,7 @@ import (
 
 // TestMySQLPhase2MigrationsAndCRUD is enabled in CI with GOBOARD_TEST_DSN pointing
 // at a disposable MySQL 8.0.19+ database. It runs every migration (including
-// 00059-00066), then exercises the phase 2A/2B/2C tables.
+// 00059-00071), then exercises the phase 2A/2B/2C and phase 3 tables.
 func TestMySQLPhase2MigrationsAndCRUD(t *testing.T) {
 	dsn := os.Getenv("GOBOARD_TEST_DSN")
 	if dsn == "" {
@@ -35,8 +35,8 @@ func TestMySQLPhase2MigrationsAndCRUD(t *testing.T) {
 	if err := s.DB.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil {
 		t.Fatalf("read goose version: %v", err)
 	}
-	if version < 66 {
-		t.Fatalf("migration version = %d, want >= 66", version)
+	if version < 71 {
+		t.Fatalf("migration version = %d, want >= 71", version)
 	}
 
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -181,5 +181,46 @@ func TestMySQLPhase2MigrationsAndCRUD(t *testing.T) {
 	// 00065 added these order columns.
 	if _, err := s.DB.ExecContext(ctx, `SELECT source, raw_ua, refund_amount FROM orders LIMIT 0`); err != nil {
 		t.Fatalf("order columns: %v", err)
+	}
+
+	// Phase 3: period history, sub-sites, and the v2node SS2022 compatibility flag.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO new_period_log
+		(user_id, type, order_id, plan_id, new_plan_id, old_expired_at, new_expired_at, u, d, transfer_enable)
+		VALUES (?, 2, NULL, NULL, NULL, 100, 200, 10, 20, 1000)`, clientID); err != nil {
+		t.Fatalf("insert period log: %v", err)
+	}
+	var periodUser int64
+	if err := s.DB.QueryRowContext(ctx, `SELECT user_id FROM new_period_log WHERE user_id = ? ORDER BY id DESC LIMIT 1`, clientID).Scan(&periodUser); err != nil || periodUser != clientID {
+		t.Fatalf("period log user = %d, %v", periodUser, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM new_period_log WHERE user_id = ?`, clientID); err != nil {
+		t.Fatalf("delete period log: %v", err)
+	}
+
+	pathSuffix := suffix[len(suffix)-6:]
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO staff_site
+		(staff_id, domain, staff_path, enabled, commission_percent, permissions)
+		VALUES (?, ?, ?, TRUE, 10, JSON_OBJECT())`,
+		staffID, "sub-"+suffix+".example.test", "s"+pathSuffix); err != nil {
+		t.Fatalf("insert staff site: %v", err)
+	}
+	var staffSiteEmail string
+	if err := s.DB.QueryRowContext(ctx, `SELECT u.email FROM staff_site ss JOIN user u ON u.id = ss.staff_id WHERE ss.staff_path = ?`, "s"+pathSuffix).Scan(&staffSiteEmail); err != nil || staffSiteEmail != staffEmail {
+		t.Fatalf("staff site email = %q, %v", staffSiteEmail, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM staff_site WHERE staff_id = ?`, staffID); err != nil {
+		t.Fatalf("delete staff site: %v", err)
+	}
+
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO v2node_node (server_id, listen_ip, ss2022_mode)
+		VALUES (?, '0.0.0.0', 'v2node')`, serverID); err != nil {
+		t.Fatalf("insert v2node SS2022 mode: %v", err)
+	}
+	var ss2022Mode string
+	if err := s.DB.QueryRowContext(ctx, `SELECT ss2022_mode FROM v2node_node WHERE server_id = ?`, serverID).Scan(&ss2022Mode); err != nil || ss2022Mode != "v2node" {
+		t.Fatalf("ss2022 mode = %q, %v", ss2022Mode, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM v2node_node WHERE server_id = ?`, serverID); err != nil {
+		t.Fatalf("delete v2node node after SS2022 mode: %v", err)
 	}
 }

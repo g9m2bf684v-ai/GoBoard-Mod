@@ -1,5 +1,6 @@
 import {
   InputField,
+  SelectField,
   SwitchField,
   TextareaField,
 } from "@goboard/shared/components/fields"
@@ -39,6 +40,14 @@ export function AppearanceSettings({
               label={t("允许用户自定义主题色")}
               {...fields.checked("allow_custom_theme")}
             />
+            <SelectField
+              label={t("默认深浅色")}
+              {...fields.select("default_color_mode")}
+            >
+              <option value="system">{t("跟随系统")}</option>
+              <option value="light">{t("浅色")}</option>
+              <option value="dark">{t("深色")}</option>
+            </SelectField>
             <InputField
               label={t("背景图网址")}
               {...fields.value("background_url")}
@@ -51,6 +60,15 @@ export function AppearanceSettings({
               theme={theme}
               background={background}
               site={site}
+            />
+          </Section>
+          <Section title={t("站点公告")}>
+            <TextareaField
+              fieldClassName="sm:col-span-2"
+              label={t("顶部公告（纯文本）")}
+              rows={4}
+              maxLength={500}
+              {...fields.value("custom_notice")}
             />
           </Section>
           <Section title={t("自定义 HTML")}>

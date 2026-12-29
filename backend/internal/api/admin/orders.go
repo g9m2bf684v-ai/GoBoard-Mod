@@ -233,3 +233,18 @@ func (h *Handler) cancelOrder(c *gin.Context) (any, error) {
 	}
 	return nil, h.Orders.Cancel(c.Request.Context(), id)
 }
+
+func (h *Handler) listPeriodLogs(c *gin.Context) (any, error) {
+	page, err := httpx.NewPage(c)
+	if err != nil {
+		return nil, err
+	}
+	typ, _ := strconv.Atoi(c.Query("type"))
+	items, total, err := h.Orders.PeriodLogs(c.Request.Context(), service.PeriodLogFilter{
+		Type: typ, Keyword: c.Query("keyword"),
+	}, page)
+	if err != nil {
+		return nil, err
+	}
+	return httpx.List[service.PeriodLog]{Items: items, Total: total}, nil
+}

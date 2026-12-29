@@ -197,9 +197,25 @@ func orderNotificationText(settings *Settings, o CreatedOrder) string {
 	}, "\n")
 }
 
-// NotifyOrderCreated 由下单后的独立 goroutine 调用，直接向已绑定的管理员发送新订单
-// 通知。调用方已经设置 10 秒超时；这里不会阻塞下单事务。只有已注册且启用的机器人
-// 才会发送，失败只返回给调用方记录日志。
+// EnqueueOrderCreated 在订单事务内把新订单通知交给共享任务队列，由队列重试。
+// 机器人未启用或关闭订单通知时什么也不做。
+func (b *TelegramBot) EnqueueOrderCreated(ctx context.Context, q *db.Queries, o CreatedOrder) error {
+	settings := b.settings.Get()
+	if b.active() == nil || !settings.Telegram.OrderNotifyEnabled {
+		return nil
+	}
+	return b.jobs.Enqueue(ctx, q, telegramOrderJob, o, JobOptions{Key: "order:" + o.OrderNo})
+}
+
+// deliverOrderCreated 是任务队列的处理函数，为本次发送设置明确的超时。
+func (b *TelegramBot) deliverOrderCreated(ctx context.Context, o CreatedOrder) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return b.NotifyOrderCreated(ctx, o)
+}
+
+// NotifyOrderCreated 在任务中直接向已绑定的管理员发送新订单通知。调用方负责
+// 重试；只有已注册且启用的机器人才会发送。
 func (b *TelegramBot) NotifyOrderCreated(ctx context.Context, o CreatedOrder) error {
 	settings := b.settings.Get()
 	bot := b.active()

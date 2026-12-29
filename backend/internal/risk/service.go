@@ -43,6 +43,11 @@ type Service struct {
 	hitMu sync.Mutex
 	hits  map[int64]int64
 
+	// activityCh 是有界队列；写满时丢弃并计数，绝不阻塞登录/订阅请求。
+	activityCh      chan activityEvent
+	activityStarted atomic.Bool
+	activityDrops   atomic.Int64
+
 	reloadMu sync.Mutex
 
 	adminMu    sync.Mutex
@@ -79,6 +84,7 @@ func New(ctx context.Context, s *store.Store, settings SettingsSource, geo geoip
 		logins:     newCounterSet(50000, 64, time.Now),
 		hits:       map[int64]int64{},
 		adminCache: map[string]adminCacheEntry{},
+		activityCh: make(chan activityEvent, activityQueueSize),
 	}
 	if err := svc.Reload(ctx); err != nil {
 		return nil, err
@@ -97,12 +103,19 @@ func (s *Service) Run(ctx context.Context) {
 	cleanup := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	defer cleanup.Stop()
+	s.activityStarted.Store(true)
+	activityDone := make(chan struct{})
+	go func() {
+		defer close(activityDone)
+		s.writeActivities(ctx)
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			s.flushHits(flushCtx)
 			cancel()
+			<-activityDone
 			return
 		case <-tick.C:
 			s.flushHits(ctx)
@@ -666,7 +679,27 @@ func (s *Service) ListActivities(ctx context.Context, f ActivityFilter, page htt
 	return items, total, rows.Err()
 }
 
-// recordActivity 写入按小时聚合的活动记录。失败只记录日志，绝不影响登录或订阅主流程。
+// activityEvent 是等待批量写入的一条活动记录。
+type activityEvent struct {
+	userID int64
+	event  string
+	ip     string
+	region string
+	ua     string
+	hash   string
+	hour   time.Time
+	now    time.Time
+}
+
+const (
+	activityQueueSize = 4096
+	activityBatchSize = 200
+	activityFlushEach = 500 * time.Millisecond
+)
+
+// recordActivity 把按小时聚合的活动记录放入有界队列，由后台批量写入。
+// 队列写满时丢弃并计数，绝不阻塞登录或订阅主流程；未启动后台任务时同步写入，
+// 便于测试和命令行工具。失败只记录日志。
 func (s *Service) recordActivity(ctx context.Context, userID int64, event string, ip netip.Addr, ua string) {
 	if !s.settings.Get().Risk.ActivityEnabled {
 		return
@@ -674,15 +707,91 @@ func (s *Service) recordActivity(ctx context.Context, userID int64, event string
 	ua = truncateRun(ua, 255)
 	sum := sha256.Sum256([]byte(ua))
 	now := s.now().UTC().Truncate(time.Second)
-	hour := now.Truncate(time.Hour)
-	region := s.locate(ip.String())
+	item := activityEvent{
+		userID: userID, event: event, ip: ip.String(), region: s.locate(ip.String()),
+		ua: ua, hash: hex.EncodeToString(sum[:]), hour: now.Truncate(time.Hour), now: now,
+	}
+	if !s.activityStarted.Load() {
+		s.writeActivity(ctx, item)
+		return
+	}
+	select {
+	case s.activityCh <- item:
+	default:
+		if n := s.activityDrops.Add(1); n == 1 || n%1000 == 0 {
+			slog.WarnContext(ctx, "风险活动队列已满，丢弃记录", "dropped", n)
+		}
+	}
+}
+
+func (s *Service) writeActivity(ctx context.Context, item activityEvent) {
 	_, err := s.store.DB.ExecContext(ctx,
 		`INSERT INTO v2_risk_activity (user_id, event_type, ip_address, ip_region, raw_ua, ua_hash, hour_start, times, first_at, last_at, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE times = times + 1, last_at = VALUES(last_at), ip_region = VALUES(ip_region), updated_at = VALUES(updated_at)`,
-		userID, event, ip.String(), region, ua, hex.EncodeToString(sum[:]), hour, now, now, now, now)
+		item.userID, item.event, item.ip, item.region, item.ua, item.hash, item.hour, item.now, item.now, item.now, item.now)
 	if err != nil {
-		slog.WarnContext(ctx, "记录风险活动失败", "event", event, "err", err)
+		slog.WarnContext(ctx, "记录风险活动失败", "event", item.event, "err", err)
+	}
+}
+
+// writeActivities consumes the bounded queue in batches and flushes on a short
+// timer. On shutdown it drains what is already queued using a fresh timeout context.
+func (s *Service) writeActivities(ctx context.Context) {
+	tick := time.NewTicker(activityFlushEach)
+	defer tick.Stop()
+	pending := make([]activityEvent, 0, activityBatchSize)
+	flush := func(flushCtx context.Context) {
+		if len(pending) == 0 {
+			return
+		}
+		s.writeActivityBatch(flushCtx, pending)
+		pending = pending[:0]
+	}
+	for {
+		select {
+		case item := <-s.activityCh:
+			pending = append(pending, item)
+			if len(pending) >= activityBatchSize {
+				flush(ctx)
+			}
+		case <-tick.C:
+			flush(ctx)
+		case <-ctx.Done():
+			for {
+				select {
+				case item := <-s.activityCh:
+					pending = append(pending, item)
+					continue
+				default:
+				}
+				break
+			}
+			flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			flush(flushCtx)
+			cancel()
+			return
+		}
+	}
+}
+
+func (s *Service) writeActivityBatch(ctx context.Context, items []activityEvent) {
+	if len(items) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString(`INSERT INTO v2_risk_activity (user_id, event_type, ip_address, ip_region, raw_ua, ua_hash, hour_start, times, first_at, last_at, created_at, updated_at) VALUES `)
+	args := make([]any, 0, len(items)*11)
+	for i, item := range items {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`(?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`)
+		args = append(args, item.userID, item.event, item.ip, item.region, item.ua, item.hash, item.hour, item.now, item.now, item.now, item.now)
+	}
+	b.WriteString(` ON DUPLICATE KEY UPDATE times = times + 1, last_at = GREATEST(last_at, VALUES(last_at)), ip_region = VALUES(ip_region), updated_at = VALUES(updated_at)`)
+	if _, err := s.store.DB.ExecContext(ctx, b.String(), args...); err != nil {
+		slog.WarnContext(ctx, "批量记录风险活动失败", "count", len(items), "err", err)
 	}
 }
 

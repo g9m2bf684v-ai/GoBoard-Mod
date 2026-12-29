@@ -43,7 +43,7 @@ export function NoticesPage() {
 
   return (
     <>
-      <PageHeader title={t("公告")}>
+      <PageHeader title={t("公告管理")}>
         <Button onClick={() => setDialog({ kind: "create" })}>
           {t("新建公告")}
         </Button>

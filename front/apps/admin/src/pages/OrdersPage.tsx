@@ -67,7 +67,7 @@ export function OrdersPage() {
 
   return (
     <>
-      <PageHeader title={t("订单")}>
+      <PageHeader title={t("订单管理")}>
         <Button disabled={!plans.data} onClick={() => setAssigning(true)}>
           {t("分配订单")}
         </Button>

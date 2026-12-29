@@ -108,7 +108,7 @@ export function UsersPage() {
 
   return (
     <>
-      <PageHeader title={t("用户")}>
+      <PageHeader title={t("用户管理")}>
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"

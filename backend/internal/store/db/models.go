@@ -409,6 +409,9 @@ type Server struct {
 	TrafficResetDay *int32
 	TrafficResetAt  *time.Time
 	ConfigToken     string
+	// SS2022V2Node is populated by subscription assembly when the server's
+	// v2node settings select the v2node derivation. It is not a database column.
+	SS2022V2Node bool
 }
 
 type ServerGroup struct {

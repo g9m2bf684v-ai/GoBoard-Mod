@@ -216,7 +216,7 @@ export function RouteRulesPage() {
 
   return (
     <>
-      <PageHeader title={t("路由规则")}>
+      <PageHeader title={t("路由管理")}>
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"

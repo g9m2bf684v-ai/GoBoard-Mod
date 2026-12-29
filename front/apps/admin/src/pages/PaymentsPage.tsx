@@ -21,7 +21,7 @@ type PaymentDialog =
 export function PaymentsPage() {
   return (
     <>
-      <PageHeader title={t("支付方式")} />
+      <PageHeader title={t("支付配置")} />
       <Tabs
         label={t("支付方式")}
         tabs={[

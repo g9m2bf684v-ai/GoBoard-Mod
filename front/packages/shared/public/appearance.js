@@ -2,9 +2,23 @@
 {
   const root = document.documentElement
   const system = matchMedia("(prefers-color-scheme: dark)")
+  const embedded = document.getElementById("site-config")
+  let site = null
+  try {
+    site = embedded ? JSON.parse(embedded.textContent) : null
+  } catch {
+    site = null
+  }
   const apply = () => {
-    const mode = localStorage.getItem("goboard.appearance")
-    const dark = mode === "dark" || (mode !== "light" && system.matches)
+    const saved = localStorage.getItem("goboard.appearance")
+    const fallback = site?.appearance?.default_color_mode
+    const mode =
+      saved === "light" || saved === "dark" || saved === "system"
+        ? saved
+        : fallback === "light" || fallback === "dark"
+          ? fallback
+          : "system"
+    const dark = mode === "dark" || (mode === "system" && system.matches)
     root.classList.toggle("dark", dark)
     root.style.colorScheme = dark ? "dark" : "light"
   }

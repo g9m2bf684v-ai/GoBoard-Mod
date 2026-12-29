@@ -52,3 +52,18 @@ func (h *Handler) deleteUserDevices(c *gin.Context) (any, error) {
 	}
 	return gin.H{"removed": n}, nil
 }
+
+func (h *Handler) listDevices(c *gin.Context) (any, error) {
+	page, err := httpx.NewPage(c)
+	if err != nil {
+		return nil, err
+	}
+	if h.Devices == nil {
+		return httpx.List[device.AdminDevice]{Items: []device.AdminDevice{}}, nil
+	}
+	items, total, err := h.Devices.ListAll(c.Request.Context(), c.Query("q"), page)
+	if err != nil {
+		return nil, err
+	}
+	return httpx.List[device.AdminDevice]{Items: items, Total: total}, nil
+}

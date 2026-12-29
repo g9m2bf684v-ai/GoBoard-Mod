@@ -87,7 +87,7 @@ export function KnowledgePage() {
 
   return (
     <>
-      <PageHeader title={t("知识库")}>
+      <PageHeader title={t("知识库管理")}>
         <Button onClick={() => setDialog({ kind: "create" })}>
           {t("新建文章")}
         </Button>

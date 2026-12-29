@@ -469,3 +469,69 @@ func (c *sogaConfig) dnsYAML() ([]byte, error) {
 	}
 	return out, nil
 }
+
+// AuditRuleInput is the dedicated audit-rule form. Audit rules are block-action
+// route rules; keeping the action fixed prevents a UI mistake from turning an
+// audit block into direct/proxy routing.
+type AuditRuleInput struct {
+	Name       string   `json:"name"`
+	Matches    []string `json:"matches"`
+	AllServers bool     `json:"all_servers"`
+	ServerIDs  []int64  `json:"server_ids"`
+}
+
+func (in AuditRuleInput) routeInput() RouteRuleInput {
+	return RouteRuleInput{
+		Name: in.Name, Action: RouteBlock, Matches: in.Matches,
+		AllServers: in.AllServers, ServerIDs: in.ServerIDs,
+	}
+}
+
+// AuditRules returns only the block rules that are pushed to soga's /audit_rules.
+func (r *Routes) AuditRules(ctx context.Context) ([]RouteRule, error) {
+	all, err := r.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RouteRule, 0, len(all))
+	for _, rule := range all {
+		if rule.Action == RouteBlock {
+			out = append(out, rule)
+		}
+	}
+	return out, nil
+}
+
+func (r *Routes) CreateAuditRule(ctx context.Context, in AuditRuleInput) (int64, error) {
+	return r.CreateRule(ctx, in.routeInput())
+}
+
+func (r *Routes) UpdateAuditRule(ctx context.Context, id int64, in AuditRuleInput) error {
+	return r.UpdateRule(ctx, id, in.routeInput())
+}
+
+// DeleteAuditRule deletes a block rule; deleting a non-block rule through this
+// endpoint is rejected so the audit UI cannot remove routing rules by ID.
+func (r *Routes) DeleteAuditRule(ctx context.Context, id int64) error {
+	rule, err := r.ruleByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rule.Action != RouteBlock {
+		return httpx.ErrNotFound
+	}
+	return r.DeleteRule(ctx, id)
+}
+
+func (r *Routes) ruleByID(ctx context.Context, id int64) (*RouteRule, error) {
+	rules, err := r.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rules {
+		if rules[i].ID == id {
+			return &rules[i], nil
+		}
+	}
+	return nil, httpx.ErrNotFound
+}

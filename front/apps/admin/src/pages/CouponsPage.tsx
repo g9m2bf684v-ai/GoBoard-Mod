@@ -77,7 +77,7 @@ export function CouponsPage() {
 
   return (
     <>
-      <PageHeader title={t("优惠券")}>
+      <PageHeader title={t("优惠券管理")}>
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"

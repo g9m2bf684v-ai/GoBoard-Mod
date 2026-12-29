@@ -55,6 +55,7 @@ type Settings struct {
 	App        AppSettings        `json:"app"`
 	Appearance AppearanceSettings `json:"appearance"`
 	Backup     BackupSettings     `json:"backup"`
+	Plugins    PluginSettings     `json:"plugins"`
 }
 
 type SiteSettings struct {
@@ -262,11 +263,60 @@ func (c ThemeColor) valid() bool {
 type AppearanceSettings struct {
 	AllowCustomTheme bool       `json:"allow_custom_theme"`
 	ThemeColor       ThemeColor `json:"theme_color"`
-	BackgroundURL    string     `json:"background_url"`
+	// DefaultColorMode is the initial light/dark preference for visitors without a saved choice.
+	DefaultColorMode string `json:"default_color_mode"`
+	BackgroundURL    string `json:"background_url"`
 	// CustomHTML 插入用户端页面底部，其中的脚本会执行
 	CustomHTML string `json:"custom_html"`
+	// CustomNotice is a plain-text banner shown at the top of the user site; it is
+	// rendered as text, never as HTML or Markdown.
+	CustomNotice string `json:"custom_notice"`
 	// ExternalOrigins 是自定义 HTML 可以加载内容的来源，形如 https://*.example.com
 	ExternalOrigins []string `json:"external_origins"`
+}
+
+// PluginSettings 是编译进程序的安全扩展配置。只支持受控的内置 Webhook，
+// 不加载运行时可执行代码，避免任意插件获得数据库与面板权限。
+type PluginSettings struct {
+	WebhookEnabled bool     `json:"webhook_enabled"`
+	WebhookURL     string   `json:"webhook_url"`
+	WebhookSecret  Secret   `json:"webhook_secret"`
+	WebhookEvents  []string `json:"webhook_events"`
+}
+
+var webhookEvents = []string{"order.created", "payment.received"}
+
+func (s *PluginSettings) normalize() error {
+	if s.WebhookURL != "" {
+		if err := normalizeURL("Webhook 地址", &s.WebhookURL); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(s.WebhookURL, "https://") {
+			return httpx.Invalid("Webhook 地址必须使用 HTTPS")
+		}
+	}
+	if s.WebhookSecret != "" && len([]rune(string(s.WebhookSecret))) < 16 {
+		return httpx.Invalid("Webhook 签名密钥至少需要 16 个字符")
+	}
+	events := []string{}
+	for _, event := range s.WebhookEvents {
+		if !slices.Contains(webhookEvents, event) {
+			return httpx.Invalid("Webhook 事件不正确")
+		}
+		if !slices.Contains(events, event) {
+			events = append(events, event)
+		}
+	}
+	s.WebhookEvents = events
+	if s.WebhookEnabled {
+		if s.WebhookURL == "" || s.WebhookSecret == "" {
+			return httpx.Invalid("启用 Webhook 时必须填写地址和签名密钥")
+		}
+		if len(events) == 0 {
+			return httpx.Invalid("启用 Webhook 时至少选择一个事件")
+		}
+	}
+	return nil
 }
 
 func defaultSettings() *Settings {
@@ -300,7 +350,8 @@ func defaultSettings() *Settings {
 			AutoBanSeconds: 0, CommonUserAgents: defaultRiskUserAgents, IPAllowlist: []string{},
 			ActivityEnabled: true, ActivityRetentionDays: 30,
 		},
-		Appearance: AppearanceSettings{ThemeColor: "#4F46E5", AllowCustomTheme: true, ExternalOrigins: []string{}},
+		Appearance: AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", AllowCustomTheme: true, ExternalOrigins: []string{}},
+		Plugins:    PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
 		Backup:     BackupSettings{Time: "03:30", Keep: 7},
 	}
 }
@@ -430,6 +481,8 @@ func (s *Settings) group(name string) settingsGroup {
 		return &s.Appearance
 	case "backup":
 		return &s.Backup
+	case "plugins":
+		return &s.Plugins
 	default:
 		return nil
 	}
@@ -808,6 +861,16 @@ var hexThemeColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 func (s *AppearanceSettings) normalize() error {
 	if !s.ThemeColor.valid() && !hexThemeColor.MatchString(string(s.ThemeColor)) {
 		return httpx.Invalid("主题色不正确")
+	}
+	switch s.DefaultColorMode {
+	case "", "system":
+		s.DefaultColorMode = "system"
+	case "light", "dark":
+	default:
+		return httpx.Invalid("默认深浅色只能是跟随系统、浅色或深色")
+	}
+	if err := normalizeText("站点公告", &s.CustomNotice, 500); err != nil {
+		return err
 	}
 	if len(s.CustomHTML) > 64<<10 {
 		return httpx.Invalid("自定义 HTML 不能超过 64 KB")

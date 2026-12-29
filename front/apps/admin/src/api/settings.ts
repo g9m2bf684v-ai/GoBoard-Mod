@@ -124,9 +124,18 @@ export interface AppSettings {
 export interface AppearanceSettings {
   theme_color: ThemeColor | `#${string}`
   allow_custom_theme: boolean
+  default_color_mode: "system" | "light" | "dark"
   background_url: string
   custom_html: string
+  custom_notice: string
   external_origins: string[]
+}
+
+export interface PluginSettings {
+  webhook_enabled: boolean
+  webhook_url: string
+  webhook_secret: string
+  webhook_events: string[]
 }
 
 export interface BackupSettings {
@@ -209,6 +218,7 @@ export interface Settings {
   app: AppSettings
   appearance: AppearanceSettings
   backup: BackupSettings
+  plugins: PluginSettings
 }
 
 export type SettingsGroup = keyof Settings

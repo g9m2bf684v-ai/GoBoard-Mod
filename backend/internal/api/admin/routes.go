@@ -48,6 +48,8 @@ type Handler struct {
 	Risk               *risk.Service
 	Devices            *device.Service
 	Guard              *guard.Service
+	SubSites           *service.SubSites
+	Webhooks           *service.Webhooks
 
 	basePath string
 }
@@ -94,6 +96,7 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.GET("/users/:id/sessions", httpx.Handler(h.listUserSessions).Gin)
 	private.DELETE("/users/:id/sessions", httpx.Handler(h.revokeUserSessions).Gin)
 	private.DELETE("/users/:id/sessions/:session", httpx.Handler(h.revokeUserSession).Gin)
+	private.GET("/devices", httpx.Handler(h.listDevices).Gin)
 	private.GET("/users/:id/devices", httpx.Handler(h.listUserDevices).Gin)
 	private.DELETE("/users/:id/devices", httpx.Handler(h.deleteUserDevices).Gin)
 	private.DELETE("/users/:id/devices/:device", httpx.Handler(h.deleteUserDevice).Gin)
@@ -113,6 +116,8 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.PUT("/groups/:id", httpx.Handler(h.updateGroup).Gin)
 	private.DELETE("/groups/:id", httpx.Handler(h.deleteGroup).Gin)
 
+	private.GET("/period-logs", httpx.Handler(h.listPeriodLogs).Gin)
+	private.GET("/balance-logs", httpx.Handler(h.listAllBalanceLogs).Gin)
 	private.GET("/orders", httpx.Handler(h.listOrders).Gin)
 	private.POST("/orders", httpx.Handler(h.assignOrder).Gin)
 	private.GET("/orders/:id", httpx.Handler(h.getOrder).Gin)
@@ -177,6 +182,12 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.POST("/servers/:id/reset-config-token", httpx.Handler(h.resetServerConfigToken).Gin)
 	private.GET("/servers/:id/loads", httpx.Handler(h.serverLoads).Gin)
 
+	private.GET("/sub-sites", httpx.Handler(h.listSubSites).Gin)
+	private.POST("/sub-sites", httpx.Handler(h.createSubSite).Gin)
+	private.PUT("/sub-sites/:id", httpx.Handler(h.updateSubSite).Gin)
+	private.PUT("/sub-sites/:id/enabled", httpx.Handler(h.setSubSiteEnabled).Gin)
+	private.DELETE("/sub-sites/:id", httpx.Handler(h.deleteSubSite).Gin)
+
 	private.GET("/route-rules", httpx.Handler(h.listRouteRules).Gin)
 	private.POST("/route-rules", httpx.Handler(h.createRouteRule).Gin)
 	private.POST("/route-rules/sort", httpx.Handler(h.sortRouteRules).Gin)
@@ -186,6 +197,10 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.POST("/outbounds", httpx.Handler(h.createOutbound).Gin)
 	private.PUT("/outbounds/:id", httpx.Handler(h.updateOutbound).Gin)
 	private.DELETE("/outbounds/:id", httpx.Handler(h.deleteOutbound).Gin)
+	private.GET("/audit-rules", httpx.Handler(h.listAuditRules).Gin)
+	private.POST("/audit-rules", httpx.Handler(h.createAuditRule).Gin)
+	private.PUT("/audit-rules/:id", httpx.Handler(h.updateAuditRule).Gin)
+	private.DELETE("/audit-rules/:id", httpx.Handler(h.deleteAuditRule).Gin)
 	private.GET("/audit-logs", httpx.Handler(h.listAuditLogs).Gin)
 
 	private.GET("/notices", httpx.Handler(h.listNotices).Gin)
@@ -230,6 +245,8 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.DELETE("/subscribe-templates/:name", httpx.Handler(h.resetSubscribeTemplate).Gin)
 	private.POST("/subscribe-templates/:name/preview", httpx.Handler(h.previewSubscribeTemplate).Gin)
 
+	private.GET("/plugins", httpx.Handler(h.listPlugins).Gin)
+	private.POST("/plugins/webhook/test", httpx.Handler(h.testWebhook).Gin)
 	private.GET("/jobs", httpx.Handler(h.listJobs).Gin)
 	private.POST("/jobs/:id/retry", httpx.Handler(h.retryJob).Gin)
 	private.DELETE("/jobs/:id", httpx.Handler(h.deleteJob).Gin)

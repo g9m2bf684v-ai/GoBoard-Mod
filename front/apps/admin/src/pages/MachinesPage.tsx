@@ -538,6 +538,7 @@ function NodeForm({
           server_port_range: values.text("server_port_range"),
           user_hint_is_mandatory: values.checked("user_hint_is_mandatory"),
           audit_enable: values.checked("audit_enable"),
+          ss2022_mode: values.text("ss2022_mode"),
         })
         onDone()
       }}
@@ -609,6 +610,23 @@ function NodeForm({
         name="audit_enable"
         defaultChecked={view?.audit_enable}
       />
+      <SelectField
+        fieldClassName="sm:col-span-2"
+        label={t("SS2022 派生模式")}
+        name="ss2022_mode"
+        defaultValue={view?.ss2022_mode ?? ""}
+      >
+        <option value="">{t("自动（SS2022 节点使用 v2node 兼容派生）")}</option>
+        <option value="v2node">{t("v2node 兼容（base64(uuid[:n])）")}</option>
+        <option value="standard">
+          {t("标准（GoBoard/soga，base64(SHA-256(uuid)[:n])）")}
+        </option>
+      </SelectField>
+      <p className="text-sm text-muted-foreground sm:col-span-2">
+        {t(
+          "兼容模式只影响启用了 v2node 的 SS2022 节点订阅密码；其它 soga/Clash 节点保持不变。"
+        )}
+      </p>
     </FormModal>
   )
 }

@@ -4,14 +4,23 @@ import { DateTime } from "../lib/date-time"
 
 export function PageHeader({
   title,
+  description,
   children,
 }: {
   title: string
+  description?: ReactNode
   children?: ReactNode
 }) {
   return (
     <div className="mb-4 flex min-h-11 flex-wrap items-center justify-between gap-3">
-      <h1 className="min-w-0 text-xl font-semibold wrap-anywhere">{title}</h1>
+      <div className="grid min-w-0 gap-1">
+        <h1 className="min-w-0 text-xl font-semibold wrap-anywhere">{title}</h1>
+        {description && (
+          <p className="max-w-3xl text-sm wrap-anywhere text-muted-foreground">
+            {description}
+          </p>
+        )}
+      </div>
       {children}
     </div>
   )

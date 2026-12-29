@@ -85,8 +85,8 @@ func TestSupportsV2NodeRejectsChildAndSocks(t *testing.T) {
 		t.Fatal("SS TLS obfs has no v2node equivalent")
 	}
 	server = testServer(node.Shadowsocks, node.Config{Port: 443, Obfs: node.ObfsPlain, Cipher: "2022-blake3-aes-256-gcm"})
-	if supportsV2Node(server) {
-		t.Fatal("SS2022 key derivation differs between GoBoard and v2node")
+	if !supportsV2Node(server) {
+		t.Fatal("SS2022 is supported with the v2node compatibility derivation")
 	}
 	server = testServer(node.Shadowsocks, node.Config{Port: 443, Obfs: node.ObfsPlain, Cipher: "aes-128-gcm"})
 	if !supportsV2Node(server) {
@@ -117,5 +117,24 @@ func TestNodeSettingsViewJSONHidesHashes(t *testing.T) {
 	}
 	if strings.Contains(string(b), "token_hash") {
 		t.Fatalf("view leaked a token hash: %s", b)
+	}
+}
+
+func TestNormalizeNodeSettingsSS2022Compat(t *testing.T) {
+	server := testServer(node.Shadowsocks, node.Config{Port: 443, Obfs: node.ObfsPlain, Cipher: "2022-blake3-aes-256-gcm"})
+	got, err := normalizeNodeSettings(server, NodeSettingsInput{ListenIP: "0.0.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SS2022Mode != "v2node" {
+		t.Fatalf("SS2022 mode = %q, want v2node", got.SS2022Mode)
+	}
+	if _, err := normalizeNodeSettings(server, NodeSettingsInput{ListenIP: "0.0.0.0", SS2022Mode: "standard"}); err == nil {
+		t.Fatal("standard derivation must be rejected for SS2022 v2node")
+	}
+	legacy := testServer(node.Shadowsocks, node.Config{Port: 443, Obfs: node.ObfsPlain, Cipher: "aes-128-gcm"})
+	got, err = normalizeNodeSettings(legacy, NodeSettingsInput{ListenIP: "0.0.0.0"})
+	if err != nil || got.SS2022Mode != "standard" {
+		t.Fatalf("legacy mode = %+v, %v", got, err)
 	}
 }

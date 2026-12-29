@@ -64,7 +64,7 @@ export function OverviewPage() {
 
   return (
     <>
-      <PageHeader title={t("概览")}>
+      <PageHeader title={t("仪表盘")}>
         <Link to="/system" className={buttonVariants({ variant: "outline" })}>
           <Activity aria-hidden />
           {t("系统状态")}

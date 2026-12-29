@@ -16,7 +16,7 @@ export function GiftCardsPage() {
 
   return (
     <>
-      <PageHeader title={t("礼品卡")} />
+      <PageHeader title={t("礼品卡管理")} />
       <Tabs
         label={t("礼品卡")}
         tabs={[

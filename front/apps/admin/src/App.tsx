@@ -26,7 +26,17 @@ const LoginPage = page(() => import("./pages/LoginPage"), "LoginPage")
 const pages = {
   "/": page(() => import("./pages/OverviewPage"), "OverviewPage"),
   "/users": page(() => import("./pages/UsersPage"), "UsersPage"),
+  "/sub-sites": page(() => import("./pages/SubSitesPage"), "SubSitesPage"),
+  "/devices": page(() => import("./pages/DevicesPage"), "DevicesPage"),
   "/orders": page(() => import("./pages/OrdersPage"), "OrdersPage"),
+  "/balance-logs": page(
+    () => import("./pages/BalanceLogsPage"),
+    "BalanceLogsPage"
+  ),
+  "/period-logs": page(
+    () => import("./pages/PeriodLogsPage"),
+    "PeriodLogsPage"
+  ),
   "/coupons": page(() => import("./pages/CouponsPage"), "CouponsPage"),
   "/gift-cards": page(() => import("./pages/GiftCardsPage"), "GiftCardsPage"),
   "/users/:id": page(() => import("./pages/UserPage"), "UserPage"),
@@ -49,6 +59,15 @@ const pages = {
   "/risk": page(() => import("./pages/RiskPage"), "RiskPage"),
   "/guard": page(() => import("./pages/GuardPage"), "GuardPage"),
   "/machines": page(() => import("./pages/MachinesPage"), "MachinesPage"),
+  "/external-nodes": page(
+    () => import("./pages/OutboundsPage"),
+    "OutboundsPage"
+  ),
+  "/monitor": page(() => import("./pages/NodeMonitorPage"), "NodeMonitorPage"),
+  "/audit-rules": page(
+    () => import("./pages/AuditRulesPage"),
+    "AuditRulesPage"
+  ),
   "/route-rules": page(
     () => import("./pages/RouteRulesPage"),
     "RouteRulesPage"
@@ -58,6 +77,8 @@ const pages = {
     () => import("./pages/settings/SettingsPage"),
     "SettingsPage"
   ),
+  "/plugins": page(() => import("./pages/PluginsPage"), "PluginsPage"),
+  "/theme": page(() => import("./pages/ThemePage"), "ThemePage"),
   "/admin-logs": page(() => import("./pages/AdminLogsPage"), "AdminLogsPage"),
   "/backups": page(() => import("./pages/BackupsPage"), "BackupsPage"),
   "/system": page(() => import("./pages/SystemPage"), "SystemPage"),

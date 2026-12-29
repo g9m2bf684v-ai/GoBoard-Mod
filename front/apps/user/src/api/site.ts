@@ -23,8 +23,10 @@ export interface SiteConfig {
   appearance: {
     theme_color: ThemeColor | `#${string}`
     allow_custom_theme: boolean
+    default_color_mode: "system" | "light" | "dark"
     background_url: string
     custom_html: string
+    custom_notice: string
   }
 }
 

@@ -55,11 +55,10 @@ func supportsV2Node(server *db.Server) bool {
 		if server.Config.Obfs == node.ObfsTLS {
 			return false
 		}
-		// GoBoard derives SS2022 user keys as base64(SHA-256(uuid)[:n]),
-		// while v2node derives them as base64(uuid[:n]). Mixing the two
-		// would produce a node that authenticates no client. Keep SS2022 on
-		// soga until the two sides share one derivation.
-		return !server.Config.Is2022()
+		// SS2022 is supported when the per-node compatibility flag selects
+		// v2node's base64(uuid[:n]) derivation. normalizeNodeSettings enforces
+		// that mode, and subscription rendering follows the same switch.
+		return true
 	case node.VMess, node.VLess:
 		switch server.Config.StreamType {
 		case "", node.StreamTCP, node.StreamWS, node.StreamGRPC, node.StreamXHTTP:
@@ -121,11 +120,11 @@ func (s *Service) nodeSettingsRowAdmin(ctx context.Context, serverID int64) (*No
 	err := s.store.DB.QueryRowContext(ctx, `
 		SELECT machine_id, listen_ip, trusted_x_forwarded_for, cert_mode, cert_file, key_file,
 		       provider, dns_env, tls_cert, tls_key, reject_unknown_sni, mtu,
-		       server_port_range, user_hint_is_mandatory, audit_enable, sort, created_at, updated_at
+		       server_port_range, user_hint_is_mandatory, audit_enable, ss2022_mode, sort, created_at, updated_at
 		FROM v2node_node WHERE server_id = ?`, serverID).Scan(
 		&machineID, &row.ListenIP, &trustedJSON, &row.CertMode, &cert, &key,
 		&row.Provider, &row.DNSEnv, &tlsCert, &tlsKey, &row.RejectUnknownSNI, &row.MTU,
-		&row.ServerPortRange, &row.UserHintIsMandatory, &row.AuditEnable, &row.Sort, &row.CreatedAt, &row.UpdatedAt,
+		&row.ServerPortRange, &row.UserHintIsMandatory, &row.AuditEnable, &row.SS2022Mode, &row.Sort, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -166,17 +165,17 @@ func (s *Service) SaveNodeSettings(ctx context.Context, serverID int64, in NodeS
 	_, err = s.store.DB.ExecContext(ctx, `
 		INSERT INTO v2node_node (server_id, listen_ip, trusted_x_forwarded_for, cert_mode, cert_file, key_file,
 			provider, dns_env, tls_cert, tls_key, reject_unknown_sni, mtu, server_port_range,
-			user_hint_is_mandatory, audit_enable)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			user_hint_is_mandatory, audit_enable, ss2022_mode)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON DUPLICATE KEY UPDATE listen_ip = VALUES(listen_ip), trusted_x_forwarded_for = VALUES(trusted_x_forwarded_for),
 			cert_mode = VALUES(cert_mode), cert_file = VALUES(cert_file), key_file = VALUES(key_file),
 			provider = VALUES(provider), dns_env = VALUES(dns_env), tls_cert = VALUES(tls_cert), tls_key = VALUES(tls_key),
 			reject_unknown_sni = VALUES(reject_unknown_sni), mtu = VALUES(mtu),
 			server_port_range = VALUES(server_port_range), user_hint_is_mandatory = VALUES(user_hint_is_mandatory),
-			audit_enable = VALUES(audit_enable)`,
+			audit_enable = VALUES(audit_enable), ss2022_mode = VALUES(ss2022_mode)`,
 		serverID, settings.ListenIP, string(trusted), settings.CertMode, settings.CertFile, settings.KeyFile,
 		settings.Provider, settings.DNSEnv, settings.TLSCert, settings.TLSKey, settings.RejectUnknownSNI,
-		settings.MTU, settings.ServerPortRange, settings.UserHintIsMandatory, settings.AuditEnable)
+		settings.MTU, settings.ServerPortRange, settings.UserHintIsMandatory, settings.AuditEnable, settings.SS2022Mode)
 	if err != nil {
 		if store.IsDuplicate(err) {
 			return nil, httpx.Conflict("该节点已配置 v2node")
@@ -193,6 +192,7 @@ func normalizeNodeSettings(server *db.Server, in NodeSettingsInput) (NodeSetting
 		DNSEnv: strings.TrimSpace(in.DNSEnv), TLSCert: in.TLSCert, TLSKey: in.TLSKey,
 		RejectUnknownSNI: in.RejectUnknownSNI, MTU: in.MTU, ServerPortRange: strings.TrimSpace(in.ServerPortRange),
 		UserHintIsMandatory: in.UserHintIsMandatory, AuditEnable: in.AuditEnable,
+		SS2022Mode: strings.ToLower(strings.TrimSpace(in.SS2022Mode)),
 	}
 	if out.ListenIP == "" {
 		out.ListenIP = "0.0.0.0"
@@ -236,6 +236,22 @@ func normalizeNodeSettings(server *db.Server, in NodeSettingsInput) (NodeSetting
 	}
 	if out.AuditEnable {
 		return out, httpx.Invalid("v2node 审计暂未开放，请在后续版本配置")
+	}
+	if server.Config.Is2022() {
+		// The v2node core derives SS2022 user keys as base64(uuid[:n]). The
+		// default is chosen automatically for SS2022 nodes; lower-case standard
+		// is rejected so a node can never authenticate no clients silently.
+		if out.SS2022Mode == "" {
+			out.SS2022Mode = "v2node"
+		}
+		if out.SS2022Mode != "v2node" {
+			return out, httpx.Invalid("SS2022 节点必须使用 v2node 兼容派生模式")
+		}
+	} else {
+		if out.SS2022Mode != "" && out.SS2022Mode != "standard" {
+			return out, httpx.Invalid("只有 SS2022 节点需要选择派生模式")
+		}
+		out.SS2022Mode = "standard"
 	}
 	if server.Protocol == node.Mieru {
 		if out.MTU == 0 {

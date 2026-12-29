@@ -35,6 +35,7 @@ const (
 	telegramSendJob    = "telegram.send"
 	telegramJoinJob    = "telegram.join"
 	telegramUnhookJob  = "telegram.unhook"
+	telegramOrderJob   = "telegram.order"
 	telegramTimeout    = 10 * time.Second
 	maxTelegramReply   = 1 << 20
 	maxTelegramMessage = 4096
@@ -88,6 +89,7 @@ func NewTelegramBot(ctx context.Context, s *store.Store, settings *SettingsStore
 	jobs.Handle(telegramSendJob, b.deliver)
 	jobs.Handle(telegramJoinJob, b.answerJoin)
 	jobs.Handle(telegramUnhookJob, b.unhook)
+	jobs.Handle(telegramOrderJob, b.deliverOrderCreated)
 	return b, nil
 }
 

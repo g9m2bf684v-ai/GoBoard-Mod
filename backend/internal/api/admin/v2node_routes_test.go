@@ -35,6 +35,20 @@ func TestV2NodeRoutesRegister(t *testing.T) {
 		"PUT /api/v1/admin/users/:id/staff":               true,
 		"POST /api/v1/admin/guard/external-clash/test":    true,
 		"POST /api/v1/admin/guard/external-clash/refresh": true,
+		"GET /api/v1/admin/period-logs":                   true,
+		"GET /api/v1/admin/balance-logs":                  true,
+		"GET /api/v1/admin/audit-rules":                   true,
+		"POST /api/v1/admin/audit-rules":                  true,
+		"PUT /api/v1/admin/audit-rules/:id":               true,
+		"DELETE /api/v1/admin/audit-rules/:id":            true,
+		"GET /api/v1/admin/sub-sites":                     true,
+		"POST /api/v1/admin/sub-sites":                    true,
+		"PUT /api/v1/admin/sub-sites/:id":                 true,
+		"PUT /api/v1/admin/sub-sites/:id/enabled":         true,
+		"DELETE /api/v1/admin/sub-sites/:id":              true,
+		"GET /api/v1/admin/plugins":                       true,
+		"POST /api/v1/admin/plugins/webhook/test":         true,
+		"GET /api/v1/admin/devices":                       true,
 	}
 	got := map[string]bool{}
 	for _, route := range r.Routes() {

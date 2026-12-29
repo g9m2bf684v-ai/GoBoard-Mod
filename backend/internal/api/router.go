@@ -56,6 +56,8 @@ type App struct {
 	V2Node      *v2nodesvc.Service
 	Risk        *risk.Service
 	Devices     *device.Service
+	SubSites    *service.SubSites
+	Webhooks    *service.Webhooks
 	// TrafficQueue 需要先设置地址才会使用
 	TrafficQueue *queue.Queue
 }
@@ -123,6 +125,10 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	subscriptions := service.NewSubscriptions(s, settings, templates)
 	guardSvc := guard.New(s)
 	subscriptions.SetGuard(guardSvc)
+	subSites, err := service.NewSubSites(s, settings)
+	if err != nil {
+		return nil, err
+	}
 	orders := service.NewOrders(s, settings, resets, jobs)
 	payments := service.NewPayments(s, settings, orders)
 	notices, knowledge := service.NewNotices(s), service.NewKnowledge(s, settings)
@@ -131,10 +137,13 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	if err != nil {
 		return nil, err
 	}
+	webhooks := service.NewWebhooks(s, settings, jobs)
 	tickets := service.NewTickets(s, settings, mailer, bot)
 	telegram := service.NewTelegram(s, settings, bot, tickets, mailer)
 	orders.OnPaymentReceived(bot.NotifyPayment)
-	orders.OnCreated(bot.NotifyOrderCreated)
+	orders.OnPaymentReceived(webhooks.EnqueuePayment)
+	orders.OnCreated(bot.EnqueueOrderCreated)
+	orders.OnCreated(webhooks.EnqueueOrderCreated)
 	invites, commissions := service.NewInvites(s, settings), service.NewCommissions(s, settings)
 	withdrawals := service.NewWithdrawals(s, settings, tickets)
 	coupons, giftCards := service.NewCoupons(s), service.NewGiftCards(s, settings, resets)
@@ -151,6 +160,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 		return nil
 	})
 	scheduler.Every(time.Minute, "保存节点负载", loads.Flush)
+	scheduler.Every(time.Minute, "刷新子站路由", subSites.Reload)
 	scheduler.Every(service.LastOnlineInterval, "保存最后在线时间", nodes.SaveLastOnline)
 	scheduler.Every(time.Minute, "恢复中断的任务", jobs.RecoverExpired)
 	scheduler.Every(time.Minute, "取消超时订单", func(ctx context.Context) error { return orders.CancelOverdue(ctx, time.Now()) })
@@ -203,6 +213,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 		Routes: routes, Loads: loads,
 		Backups: backups, System: system,
 		Commissions: commissions, Withdrawals: withdrawals, TelegramBot: bot, V2Node: v2node, Risk: riskSvc, Devices: devices, Guard: guardSvc,
+		SubSites: subSites, Webhooks: webhooks,
 	}).Register(r.Group("/api/v1/admin"))
 	(&client.Handler{Subscriptions: subscriptions, Settings: settings, Devices: devices, Risk: riskSvc}).Register(r)
 	(&staff.Handler{Accounts: accounts, Devices: devices}).Register(r.Group("/api/v1/staff"))
@@ -211,7 +222,8 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	return &App{
 		Handler: r, Accounts: accounts, Settings: settings, Resets: resets, Catalog: catalog, Orders: orders, Jobs: jobs, Scheduler: scheduler,
 		Payments: payments, Mailer: mailer, Captcha: captcha, Tickets: tickets, Loads: loads, Commissions: commissions, TelegramBot: bot, Backups: backups,
-		System: system, Nodes: nodes, V2Node: v2node, Risk: riskSvc, Devices: devices, TrafficQueue: trafficQueue,
+		System: system, Nodes: nodes, V2Node: v2node, Risk: riskSvc, Devices: devices, SubSites: subSites,
+		Webhooks: webhooks, TrafficQueue: trafficQueue,
 	}, nil
 }
 

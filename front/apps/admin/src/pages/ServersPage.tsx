@@ -187,7 +187,7 @@ export function ServersPage() {
 
   return (
     <>
-      <PageHeader title={t("节点")}>
+      <PageHeader title={t("节点管理")}>
         <Button
           disabled={!query.data}
           onClick={() => setDialog({ kind: "create" })}

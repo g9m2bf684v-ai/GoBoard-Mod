@@ -29,7 +29,12 @@ export function GuardPage() {
   const query = useQuery((signal) => settingsApi.get(signal), "")
   return (
     <>
-      <PageHeader title={t("订阅防护")} />
+      <PageHeader
+        title={t("订阅规则")}
+        description={t(
+          "合并外部 Clash 订阅节点，并对合并后的全部内部/外部节点执行 UA 白名单规则。"
+        )}
+      />
       <QueryView query={query}>
         {(settings) => <GuardEditor settings={settings.guard} />}
       </QueryView>

@@ -28,7 +28,7 @@ export function GroupsPage() {
 
   return (
     <>
-      <PageHeader title={t("权限组")}>
+      <PageHeader title={t("权限组管理")}>
         <Button onClick={() => setDialog({ kind: "create" })}>
           {t("新建权限组")}
         </Button>

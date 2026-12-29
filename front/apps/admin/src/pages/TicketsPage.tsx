@@ -43,7 +43,7 @@ export function TicketsPage() {
 
   return (
     <>
-      <PageHeader title={t("工单")} />
+      <PageHeader title={t("工单管理")} />
       <ListFilters
         className="lg:grid-cols-[minmax(0,24rem)_11rem_11rem_11rem]"
         count={

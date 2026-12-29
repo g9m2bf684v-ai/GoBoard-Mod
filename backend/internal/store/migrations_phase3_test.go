@@ -1,0 +1,40 @@
+package store
+
+import (
+	"io/fs"
+	"strings"
+	"testing"
+)
+
+// Phase-3 migrations must stay single-statement so GoBoard's alreadyApplied retry
+// can recover a crash between DDL execution and version recording.
+func TestPhase3MigrationsAreSingleStatement(t *testing.T) {
+	files, err := fs.Glob(migrations, "migrations/0006[7-9]_*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	more, err := fs.Glob(migrations, "migrations/0007[0-1]_*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, more...)
+	if len(files) != 5 {
+		t.Fatalf("phase-3 migrations = %d, want 5: %v", len(files), files)
+	}
+	for _, name := range files {
+		raw, err := migrations.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		n := 0
+		for line := range strings.Lines(up) {
+			if strings.HasSuffix(strings.TrimSpace(line), ";") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("%s has %d statements in Up, want 1", name, n)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -76,4 +77,29 @@ SELECT telegram_id FROM user WHERE is_admin = TRUE AND telegram_id IS NOT NULL A
 		t.Fatal(err)
 	}
 	_ = time.Second
+}
+
+func TestEnqueueOrderCreatedUsesSharedJobQueue(t *testing.T) {
+	st, mock := newTestStore(t)
+	settings := &SettingsStore{}
+	settings.current.Store(&Settings{
+		Telegram: TelegramSettings{BotEnabled: true, BotToken: "token", OrderNotifyEnabled: true},
+	})
+	jobs := NewJobs(st)
+	jobs.Handle(telegramOrderJob, func(context.Context, CreatedOrder) error { return nil })
+	bot := &TelegramBot{store: st, settings: settings, jobs: jobs}
+	bot.registered.Store(&storedb.TelegramBotRow{Token: "token"})
+	mock.ExpectExec(`(?s)INSERT INTO job \(kind, dedupe_key, payload, priority, run_at\) VALUES \(\?, \?, \?, \?, \?\) ON DUPLICATE KEY UPDATE id = id`).
+		WithArgs("telegram.order", sql.NullString{String: "order:20261229000001", Valid: true}, sqlmock.AnyArg(), int8(0), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	err := bot.EnqueueOrderCreated(context.Background(), st.Queries, CreatedOrder{
+		OrderNo: "20261229000001", UserEmail: "u@example.com", PlanName: "Pro",
+		Type: billing.OrderNew, Period: billing.Monthly, Amount: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
 }

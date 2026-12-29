@@ -55,14 +55,14 @@ func nodeSettingsRow() *sqlmock.Rows {
 	return sqlmock.NewRows([]string{
 		"machine_id", "listen_ip", "trusted_x_forwarded_for", "cert_mode", "cert_file", "key_file",
 		"provider", "dns_env", "tls_cert", "tls_key", "reject_unknown_sni", "mtu",
-		"server_port_range", "user_hint_is_mandatory", "audit_enable", "sort", "created_at", "updated_at",
-	}).AddRow(nil, "0.0.0.0", []byte(`[]`), "http", "", "", "", "", nil, nil, false, 0, "", false, false, 0, now, now)
+		"server_port_range", "user_hint_is_mandatory", "audit_enable", "ss2022_mode", "sort", "created_at", "updated_at",
+	}).AddRow(nil, "0.0.0.0", []byte(`[]`), "http", "", "", "", "", nil, nil, false, 0, "", false, false, "standard", 0, now, now)
 }
 
 func expectServerAndNode(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery(`(?s)-- name: ServerByID :one\s+SELECT id, name, protocol, host, port, rate_percent, speed_limit, sort, visible, enabled, config, client, created_at, updated_at, node_id, parent_id, tags, rate_ranges, upload, download, traffic_limit, stop_on_limit, traffic_reset_day, traffic_reset_at, config_token FROM server WHERE id = \?`).
 		WithArgs(int64(7)).WillReturnRows(serverRow())
-	mock.ExpectQuery(`SELECT machine_id, listen_ip, trusted_x_forwarded_for, cert_mode, cert_file, key_file,\s+provider, dns_env, tls_cert, tls_key, reject_unknown_sni, mtu,\s+server_port_range, user_hint_is_mandatory, audit_enable, sort, created_at, updated_at\s+FROM v2node_node WHERE server_id = \?`).
+	mock.ExpectQuery(`SELECT machine_id, listen_ip, trusted_x_forwarded_for, cert_mode, cert_file, key_file,\s+provider, dns_env, tls_cert, tls_key, reject_unknown_sni, mtu,\s+server_port_range, user_hint_is_mandatory, audit_enable, ss2022_mode, sort, created_at, updated_at\s+FROM v2node_node WHERE server_id = \?`).
 		WithArgs(int64(7)).WillReturnRows(nodeSettingsRow())
 }
 

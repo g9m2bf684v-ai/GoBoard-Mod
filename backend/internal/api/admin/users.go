@@ -532,3 +532,24 @@ func (h *Handler) exportResetLogs(c *gin.Context) (any, error) {
 	httpx.AllowSlow(c, exportTimeout)
 	return httpx.File{Name: "traffic-resets.csv", Write: write}, nil
 }
+
+type allBalanceLogs struct {
+	Items   []service.BalanceLogItem `json:"items"`
+	Total   int64                    `json:"total"`
+	Income  int64                    `json:"income"`
+	Expense int64                    `json:"expense"`
+}
+
+func (h *Handler) listAllBalanceLogs(c *gin.Context) (any, error) {
+	page, err := httpx.NewPage(c)
+	if err != nil {
+		return nil, err
+	}
+	items, total, summary, err := h.Accounts.AllBalanceLogs(c.Request.Context(), service.BalanceLogFilter{
+		Account: c.Query("account"), Kind: c.Query("kind"), Keyword: c.Query("keyword"),
+	}, page)
+	if err != nil {
+		return nil, err
+	}
+	return allBalanceLogs{Items: items, Total: total, Income: summary.Income, Expense: summary.Expense}, nil
+}

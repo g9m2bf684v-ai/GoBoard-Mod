@@ -73,7 +73,7 @@ export function PlansPage() {
 
   return (
     <>
-      <PageHeader title={t("套餐")}>
+      <PageHeader title={t("订阅管理")}>
         <Button
           disabled={!query.data}
           onClick={() => setDialog({ kind: "create" })}

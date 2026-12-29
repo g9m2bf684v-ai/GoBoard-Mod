@@ -26,12 +26,15 @@ type Pages struct {
 	config             func(*service.Settings) any
 	api                http.Handler
 	user, admin, staff fs.FS
+	// staffSites resolves enabled dealer sub-site domains and paths. It is nil
+	// when only the built-in /staff mount is available.
+	staffSites *service.SubSites
 }
 
 // New 读取 dir 下 user 与 admin 两个目录中的构建产物。
-func New(dir string, settings *service.SettingsStore, config func(*service.Settings) any, api http.Handler) (*Pages, error) {
+func New(dir string, settings *service.SettingsStore, config func(*service.Settings) any, api http.Handler, staffSites *service.SubSites) (*Pages, error) {
 	p := &Pages{
-		settings: settings, config: config, api: api,
+		settings: settings, config: config, api: api, staffSites: staffSites,
 		user: os.DirFS(filepath.Join(dir, "user")), admin: os.DirFS(filepath.Join(dir, "admin")),
 	}
 	if _, err := p.userIndex(settings.Get(), ""); err != nil {
@@ -66,7 +69,12 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("Content-Security-Policy", adminPolicy)
-	if s.Safe.SiteHostOnly && !s.AllowsHost(r.Host) {
+	isAdminHost := s.Safe.AdminHost != "" && s.Safe.AllowsAdmin(r.Host)
+	staffMount, staffOK := "", false
+	if p.staff != nil && p.staffSites != nil && !isAdminHost {
+		staffMount, staffOK = p.staffSites.StaffMount(r.Host, first)
+	}
+	if s.Safe.SiteHostOnly && !s.AllowsHost(r.Host) && !staffOK {
 		http.Error(w, "403 forbidden", http.StatusForbidden)
 		return
 	}
@@ -75,7 +83,6 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isAdminHost := s.Safe.AdminHost != "" && s.Safe.AllowsAdmin(r.Host)
 	if s.Safe.AdminPath != "" && first == s.Safe.AdminPath && s.Safe.AllowsAdmin(r.Host) {
 		if !nested {
 			http.Redirect(w, r, "/"+first+"/", http.StatusFound)
@@ -91,6 +98,26 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isAdminHost {
 		http.NotFound(w, r)
 		return
+	}
+	// Enabled dealer sub-sites serve the same staff SPA on their domain root or
+	// their configured path. The admin host never serves it.
+	if staffOK {
+		if staffMount == "/" {
+			if serveFile(w, r, p.staff, path) {
+				return
+			}
+			body, err := p.staffIndexAt("/")
+			writeIndex(w, body, http.StatusOK, err)
+			return
+		}
+		if strings.EqualFold(first, strings.TrimPrefix(staffMount, "/")) {
+			if serveFile(w, r, p.staff, rest) {
+				return
+			}
+			body, err := p.staffIndexAt(staffMount)
+			writeIndex(w, body, http.StatusOK, err)
+			return
+		}
 	}
 	// Staff app is a separate origin-scoped UI at /staff/. It shares no token store
 	// with the admin SPA and is always inaccessible on the admin-only host.
@@ -159,6 +186,12 @@ var (
 var staffLinks = regexp.MustCompile(`(src|href)="/`)
 
 func (p *Pages) staffIndex() (string, error) {
+	return p.staffIndexAt("/staff")
+}
+
+// staffIndexAt rewrites Vite asset URLs to the given mount. A root mount (a
+// dealer host) needs no rewrite; the built URLs are already absolute.
+func (p *Pages) staffIndexAt(mount string) (string, error) {
 	page, err := fs.ReadFile(p.staff, "index.html")
 	if err != nil {
 		return "", err
@@ -166,7 +199,10 @@ func (p *Pages) staffIndex() (string, error) {
 	if err := checkBase(page); err != nil {
 		return "", err
 	}
-	return staffLinks.ReplaceAllString(string(page), `$1="/staff/`), nil
+	if mount == "/" {
+		return string(page), nil
+	}
+	return staffLinks.ReplaceAllString(string(page), `$1="`+mount+`/`), nil
 }
 
 // checkBase 检查构建时没有指定 --base，否则页面引用的文件都不存在。

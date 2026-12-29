@@ -29,6 +29,10 @@ func TestStaffRoutes(t *testing.T) {
 	}
 	for _, route := range r.Routes() {
 		delete(want, route.Method+" "+route.Path)
+		switch route.Path {
+		case "/api/v1/staff/devices", "/api/v1/staff/sub-sites", "/api/v1/staff/audit-rules":
+			t.Errorf("admin-only route exposed on staff site: %s %s", route.Method, route.Path)
+		}
 	}
 	for route := range want {
 		t.Errorf("missing route %s", route)

@@ -448,7 +448,7 @@ func (c Config) key2022Size() int {
 // Is2022 表示节点使用 Shadowsocks 2022，客户端密码为「节点密码:用户密码」。
 func (c Config) Is2022() bool { return c.key2022Size() > 0 }
 
-// UserPassword 由用户 uuid 派生该节点上的用户密码。
+// UserPassword 由用户 uuid 派生该节点上的用户密码（GoBoard/soga 约定）。
 func (c Config) UserPassword(uuid string) string {
 	size := c.key2022Size()
 	if size == 0 {
@@ -456,6 +456,19 @@ func (c Config) UserPassword(uuid string) string {
 	}
 	sum := sha256.Sum256([]byte(uuid))
 	return base64.StdEncoding.EncodeToString(sum[:size])
+}
+
+// UserPasswordV2Node 是 v2node 的 SS2022 密钥派生：base64(uuid[:n])。
+// 仅在节点显式启用 ss2022_mode=v2node 时使用，其他节点保持 UserPassword。
+func (c Config) UserPasswordV2Node(uuid string) string {
+	size := c.key2022Size()
+	if size == 0 {
+		return uuid
+	}
+	if len(uuid) < size {
+		return base64.StdEncoding.EncodeToString([]byte(uuid))
+	}
+	return base64.StdEncoding.EncodeToString([]byte(uuid[:size]))
 }
 
 func oneOf(field httpx.Term, value string, allowed ...string) (string, error) {

@@ -137,6 +137,7 @@ type NodeSettings struct {
 	ServerPortRange      string    `json:"server_port_range"`
 	UserHintIsMandatory  bool      `json:"user_hint_is_mandatory"`
 	AuditEnable          bool      `json:"audit_enable"`
+	SS2022Mode           string    `json:"ss2022_mode"`
 	Sort                 int32     `json:"sort"`
 	CreatedAt            time.Time `json:"created_at,omitempty"`
 	UpdatedAt            time.Time `json:"updated_at,omitempty"`
@@ -168,6 +169,7 @@ type NodeSettingsInput struct {
 	ServerPortRange      string   `json:"server_port_range"`
 	UserHintIsMandatory  bool     `json:"user_hint_is_mandatory"`
 	AuditEnable          bool     `json:"audit_enable"`
+	SS2022Mode           string   `json:"ss2022_mode"`
 }
 
 // NodeSettingsView is returned by the admin v2node-node endpoints.

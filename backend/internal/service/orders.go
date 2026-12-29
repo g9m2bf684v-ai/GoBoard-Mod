@@ -35,8 +35,9 @@ type Orders struct {
 	coupons  codeGuard
 	public   publicOffers
 	// received 在收款入账的事务内依次执行
-	received  []func(ctx context.Context, q *db.Queries, r PaymentReceived) error
-	onCreated func(ctx context.Context, o CreatedOrder) error
+	received []func(ctx context.Context, q *db.Queries, r PaymentReceived) error
+	// created 在订单写入的事务内执行，用于把通知任务与订单一起提交
+	created []func(ctx context.Context, q *db.Queries, o CreatedOrder) error
 }
 
 func NewOrders(s *store.Store, settings *SettingsStore, resets *Resets, jobs *Jobs) *Orders {
@@ -366,25 +367,21 @@ func (o *Orders) save(ctx context.Context, q *db.Queries, quote *Quote, key stri
 			OrderNo: params.OrderNo, UserID: user.ID, UserEmail: user.Email, PlanName: quote.plan.Name,
 			Type: quote.Type, Period: quote.period, Amount: a.Total, Source: orderSource, RawUA: rawUA,
 		}
-		o.store.AfterCommit(q, func() {
-			if o.onCreated == nil {
-				return
+		for _, fn := range o.created {
+			if err := fn(ctx, q, created); err != nil {
+				// 通知本身不应阻止下单；任务写入失败时只记录日志。
+				slog.WarnContext(ctx, "加入新订单通知任务失败", "order", created.OrderNo, "err", err)
 			}
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				if err := o.onCreated(ctx, created); err != nil {
-					slog.WarnContext(ctx, "发送新订单通知失败", "order", created.OrderNo, "err", err)
-				}
-			}()
-		})
+		}
 	}
 	return params.OrderNo, err
 }
 
-// OnCreated 注册新订单通知回调。回调在事务提交后以独立 goroutine 执行，并带 10 秒
-// 超时；通知失败不会回滚订单，也不会拖慢下单响应。
-func (o *Orders) OnCreated(fn func(ctx context.Context, o CreatedOrder) error) { o.onCreated = fn }
+// OnCreated 注册新订单回调。回调在订单写入的事务内执行，只能调用 Jobs.Enqueue；
+// 任务随订单一起提交，因此不会遗漏，也会由队列自动重试。回调失败不回滚订单。
+func (o *Orders) OnCreated(fn func(ctx context.Context, q *db.Queries, o CreatedOrder) error) {
+	o.created = append(o.created, fn)
+}
 
 // newOrderNo 由下单时间和 60 位随机数组成，便于对账且无法猜测。
 func newOrderNo() string { return time.Now().Format("20060102150405") + rand.Text()[:12] }
@@ -689,7 +686,7 @@ func (s *Settings) activation(user *db.User, orderType billing.OrderType, planID
 
 // open 开通已收款的订单。订单不是开通中时不做任何事，因此可以重复执行。
 func (o *Orders) open(ctx context.Context, id int64) error {
-	return o.store.TxReadCommitted(ctx, func(_ *sql.Tx, q *db.Queries) error {
+	return o.store.TxReadCommitted(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		found, err := q.OrderByID(ctx, id)
 		if err != nil {
 			return err
@@ -715,7 +712,7 @@ func (o *Orders) open(ctx context.Context, id int64) error {
 		if !valid {
 			return o.refund(ctx, q, &user.User, &order)
 		}
-		if err := o.activate(ctx, q, user, &order); err != nil {
+		if err := o.activate(ctx, tx, q, user, &order); err != nil {
 			return err
 		}
 		err = BalanceChange{UserID: user.ID, Account: AccountBalance, Kind: BalanceSurplus, Amount: order.SurplusCredit, Ref: order.OrderNo}.Apply(ctx, q)
@@ -769,10 +766,19 @@ func (o *Orders) refund(ctx context.Context, q *db.Queries, user *db.User, order
 }
 
 // activate 按订单修改用户的套餐、到期时间和流量，用户及相关套餐必须已锁定。
-func (o *Orders) activate(ctx context.Context, q *db.Queries, user *LockedUser, order *db.Order) error {
+func (o *Orders) activate(ctx context.Context, tx *sql.Tx, q *db.Queries, user *LockedUser, order *db.Order) error {
 	if order.Type == billing.OrderResetTraffic {
 		return o.resets.Reset(ctx, q, &user.User, user.Plan(), ResetReason{Source: ResetByPackage, Note: order.OrderNo})
 	}
+	// Renewal (type=1) and plan change (type=2) histories snapshot the state before
+	// the change, so administrators can reconstruct what the user had.
+	periodLogType := periodLogTypeFor(order.Type)
+	oldPlanID := user.PlanID
+	oldExpiredAt := int64(0)
+	if user.ExpiredAt != nil {
+		oldExpiredAt = user.ExpiredAt.Unix()
+	}
+	oldUpload, oldDownload, oldLimit := user.Upload, user.Download, user.TrafficLimit
 	settings, now := o.settings.Get(), time.Now()
 	active := user.PlanID != nil && (user.ExpiredAt == nil || user.ExpiredAt.After(now))
 	from, expiredAt, clears := settings.activation(&user.User, order.Type, order.PlanID, order.Period, now)
@@ -800,7 +806,35 @@ func (o *Orders) activate(ctx context.Context, q *db.Queries, user *LockedUser, 
 			return err
 		}
 	}
-	return user.setPlan(ctx, q, settings, user.Plans[order.PlanID], expiredAt, now)
+	if err := user.setPlan(ctx, q, settings, user.Plans[order.PlanID], expiredAt, now); err != nil {
+		return err
+	}
+	if periodLogType != 0 {
+		newExpiredAt := int64(0)
+		if user.ExpiredAt != nil {
+			newExpiredAt = user.ExpiredAt.Unix()
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO new_period_log
+			(user_id, type, order_id, plan_id, new_plan_id, deduct_days, old_expired_at, new_expired_at, u, d, transfer_enable)
+			VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+			user.ID, periodLogType, order.ID, oldPlanID, order.PlanID, oldExpiredAt, newExpiredAt,
+			oldUpload, oldDownload, oldLimit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// periodLogTypeFor maps an order type to the public period-history type.
+func periodLogTypeFor(orderType billing.OrderType) int {
+	switch orderType {
+	case billing.OrderRenewal:
+		return 1
+	case billing.OrderChange:
+		return 2
+	default:
+		return 0
+	}
 }
 
 // detachOrders 在删除用户前处理其订单：取消待支付的订单，并保存邮箱。订单作为财务记录保留。
