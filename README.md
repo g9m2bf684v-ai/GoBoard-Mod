@@ -15,16 +15,17 @@ A management panel for proxy services. Users buy plans and get their subscriptio
 - **Devices and risk**: per-user device limits with eight warning nodes, MySQL-session revocation, concurrent-safe device quota, IP/CIDR blacklist, bounded-memory auto-ban and offline IP geolocation. Device limits are enforced by the panel by default; nodes can still receive the plan limit when the setting is turned off
 - **Subscription guard**: merge external Clash YAML subscriptions by plan/group/user, prefix/filter and cache full node lists, plus node UA whitelist rules applied after merge to internal and external nodes. Fetches reject private/reserved addresses and redirects (SSRF); the cache is bounded in memory with no Redis
 - **v2node machines**: admin UI for machine enrollment, revoke/re-enroll, teardown and sort; per-node v2node settings, machine assignment and node token copy
-- **Operations**: one-click GitHub installer with update rollback points (binary + web + database), automatic 03:30 backups with configurable retention and S3/MinIO upload, manual backup, guarded restore/import, MySQL/RabbitMQ/proxy/SSL update checks and a systemd service menu
+- **Operations**: one-click GitHub installer with blank-VPS bootstrap (MySQL 8, optional RabbitMQ, Caddy/Nginx + HTTPS), update rollback points (binary + web + database), automatic 03:30 backups with configurable retention and S3/MinIO upload, manual backup, guarded restore/import, MySQL/RabbitMQ/proxy/SSL update checks and a systemd service menu
 - **Interface**: works on phones and has a dark mode. The user site is available in English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Vietnamese, Russian and Persian; the admin and staff sites in English, Simplified Chinese and Russian (the admin pages added in this port use Chinese source strings with English/Russian coverage for the new guard/risk/machine controls; older untranslated admin strings fall back to Chinese)
 
 ## Requirements
 
-- Linux with systemd, amd64 or arm64
-- MySQL 8.0.19 or later, plus the MySQL 8 `mysqldump` and `mysql` clients for backups/restores
-- nginx or another reverse proxy that provides HTTPS
+- Ubuntu/Debian Linux with systemd, amd64 or arm64, root access and outbound network
+- MySQL 8.0.19 or later, plus the MySQL 8 `mysqldump` and `mysql` clients. The one-click installer can install and configure MySQL 8.0 on a blank Ubuntu/Debian VPS; MariaDB is detected and rejected without overwriting data.
+- RabbitMQ is optional in the code (`GOBOARD_AMQP_URL`): when configured, traffic reports go through a durable queue before batch database writes. The installer installs and configures RabbitMQ by default; `--no-rabbitmq` disables it and uses direct database writes. Redis is not used.
+- A reverse proxy with HTTPS. The installer uses an existing Nginx/Caddy, or installs Caddy by default; Nginx + Certbot is used when Nginx is selected/available.
 - One or more servers running GoBoardNode or soga, or a gvboard-compatible v2node/v2node machine node
-- systemd; a TTY for interactive installs (non-interactive fresh installs can pass flags/environment variables)
+- A TTY for interactive installs; fully non-interactive fresh installs use `--domain` and `--email`
 
 ## Installation
 
@@ -63,20 +64,32 @@ The default repository is `g9m2bf684v-ai/GoBoard-Mod`; override it with `--repo`
 `GOBOARD_REPO`. `--version <tag>` selects a specific Release, and `--port` changes the
 panel listen port (default 8080). `--domain` is mandatory for automatic fresh installs,
 and is validated as a hostname. `--email` is the administrator email and is used by
-Certbot/acme.sh when SSL is configured. The installer uses `/dev/tty` for all prompts,
-never the piped script stdin; without a TTY it requires the corresponding flags or
-`GOBOARD_DB_*`/`GOBOARD_ADMIN_EMAIL` environment variables. The generated administrator
-password is shown once.
+Caddy/Certbot when SSL is configured. The installer uses `/dev/tty` for all prompts,
+never the piped script stdin. With `--domain` and `--email` it can run without a TTY and
+uses the local MySQL auto-provisioning defaults; an external MySQL additionally needs
+`GOBOARD_DB_*` (or `--db-*` flags). The generated administrator, MySQL and RabbitMQ
+passwords are shown once.
 
-The installer creates the schema and first administrator, verifies the Release SHA-256
-from `checksums.txt`, installs the binary, user/admin/staff web bundles, systemd unit and
-config, then starts the service. If Nginx or Caddy is already installed, it writes and
-validates a dedicated reverse-proxy site for the domain and can obtain TLS with
-Certbot/acme.sh. Installed systems open a 10-item systemd menu covering update, rollback,
-backup, restore/import, MySQL, RabbitMQ, Nginx/Caddy/SSL/OS updates, service control,
-connection information and S3/automatic-backup settings. Updates create a rollback point
-(binary + web + `.env` + database), require the Release SHA-256 and automatically restore
-the previous version if the health check fails.
+On a blank Ubuntu/Debian VPS the `--domain` + `--email` command performs the whole
+stack bootstrap: installs base packages, MySQL 8.0 (from the distribution or the official
+MySQL APT repository when the distribution would use MariaDB), creates the `goboard`
+database and a dedicated strong random user, installs RabbitMQ and creates a dedicated
+vhost/user, installs Caddy (or Nginx + Certbot), opens UFW 80/443 when UFW is active, then
+verifies the Release SHA-256 from `checksums.txt`, installs the binary, user/admin/staff web
+bundles, systemd unit and config, starts the service, runs migrations and prints the
+one-time database/RabbitMQ/admin credentials. MySQL `--db-host`, `--db-user` and related
+flags select an external database instead; local MySQL provisioning is skipped in that
+case. `--no-rabbitmq` leaves `GOBOARD_AMQP_URL` empty.
+
+MariaDB is detected and the install stops safely; an existing MySQL 8.0.19+ server and
+database are reused without dropping data. When Nginx or Caddy is already installed, that
+proxy is used; otherwise Caddy is installed by default. The generated
+`/etc/goboard/goboard.env` contains `GOBOARD_DSN` and (when RabbitMQ is enabled)
+`GOBOARD_AMQP_URL`. Installed systems open a 10-item systemd menu covering update,
+rollback, backup, restore/import, MySQL, RabbitMQ, Nginx/Caddy/SSL/OS updates, service
+control, connection information and S3/automatic-backup settings. Updates create a rollback
+point (binary + web + `.env` + database), require the Release SHA-256 and automatically
+restore the previous version if the health check fails.
 
 The installer stores the database backup directory at `/usr/local/goboard/backups` by
 default. Automatic backups run daily at 03:30, keep 7 local copies, and can upload to any

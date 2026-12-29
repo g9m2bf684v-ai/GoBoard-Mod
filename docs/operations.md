@@ -9,13 +9,58 @@ documented `goboard backup`, `goboard restore`, and other shortcuts invoke.
 
 ## Requirements
 
-- Linux with systemd and root access.
-- MySQL **8.0.19 or newer** (MariaDB is not supported) and an existing database/user.
-- `curl`; also `sha256sum` (or `shasum`), `flock`, `tar`, `gzip`, and `systemctl`.
-  `jq`, `python3`, or `perl` improves GitHub release JSON parsing; an awk fallback is
-  used when none is installed.
+- Ubuntu/Debian Linux with systemd, root access, and outbound network.
+- MySQL **8.0.19 or newer** (MariaDB is not supported). On a blank Ubuntu/Debian VPS the
+  installer installs MySQL 8.0 from the distribution packages or the official MySQL APT
+  repository, starts it, and creates the database/user. An existing MySQL 8.0.19+ server
+  and database are reused without dropping data.
+- RabbitMQ is **optional in the current code** through `GOBOARD_AMQP_URL` (see
+  "Runtime dependencies checked from source" below). The installer installs and
+  configures RabbitMQ by default; `--no-rabbitmq` skips it and leaves the URL empty, so
+  traffic writes directly to MySQL. Redis is not used and is not installed.
+- A reverse proxy with HTTPS. The installer uses an existing Nginx/Caddy or installs Caddy
+  by default; Nginx + Certbot is used when Nginx is selected/available.
+- `curl`; also `sha256sum` (or `shasum`), `flock`, `tar`, `gzip`, and `systemctl`. The
+  installer installs base utilities (`curl`, `jq`, `gzip`, `tar`, `openssl`,
+  `ca-certificates`, `cron`, `gnupg`, `util-linux`) and `mysql-client` as needed.
 - A TTY for interactive installs. Piped installation is safe: the installer never reads
-  prompts from the script's stdin; every prompt uses `/dev/tty`.
+  prompts from the script's stdin; every prompt uses `/dev/tty`. With `--domain` and
+  `--email`, a blank VPS install can run without a TTY using local MySQL defaults.
+
+## Automated stack bootstrap
+
+On a blank Ubuntu/Debian VPS, `--domain` + `--email` performs the complete stack
+bootstrap before installing the GoBoard binary:
+
+1. Install base tools (`curl`, `jq`, `gzip`, `tar`, `openssl`, `ca-certificates`, `cron`,
+   `gnupg`, `util-linux`).
+2. Detect MariaDB and stop safely if found; install MySQL 8.0 if missing (distribution
+   package or official MySQL APT repository if the distribution defaults to MariaDB),
+   enable the service, and create the `goboard` database plus a dedicated user with a
+   generated strong password.
+3. Install RabbitMQ by default, create a dedicated vhost (`goboard`) and user with a
+   generated password, and set permissions. If `GOBOARD_AMQP_URL` is supplied in the
+   default `auto` mode, the local RabbitMQ installation is skipped. `--rabbitmq` forces a
+   local install (clearing an inherited URL); `--no-rabbitmq` opts out entirely.
+4. Install Caddy by default when no proxy exists, or use an existing Nginx/Caddy. Nginx
+   mode installs Certbot; Caddy obtains/renews certificates automatically.
+5. If `ufw` is active, add `80/tcp` and `443/tcp` and leave SSH rules untouched.
+6. Download and verify the Release, create the schema/admin, start `goboard`, validate the
+   proxy configuration, and print the DB, RabbitMQ, and admin credentials once.
+
+The credentials are written to `/etc/goboard/goboard.env` as `GOBOARD_DSN` and
+`GOBOARD_AMQP_URL`. A generated MySQL password looks like `A!<hex>` (strong, no quote or
+DSN-delimiter characters); RabbitMQ uses a separate generated value. The admin password
+is printed only once.
+
+If the target is an external MySQL, use `--db-host`/`--db-*` or `GOBOARD_DB_*`. The installer
+does not install/provision MySQL locally in that case; it installs `mysql-client` and
+validates the external version and connection. If `/etc/goboard/goboard.env` already
+exists, the one-click flow opens the installed menu instead of rerunning provisioning;
+`GOBOARD_JWT_SECRET`, the existing database, and existing RabbitMQ accounts are preserved.
+A rerun with a partial local database keeps the data; if the `goboard` user already exists
+and no password was supplied, the installer creates a suffixed account instead of resetting
+the old password.
 
 ## One-click install
 
@@ -56,39 +101,54 @@ never writes the token to the config, release log, or database. `--token` and
 `contents:read` permissions (the Contents API/releases endpoints are read-only here).
 
 `--domain` is mandatory for an automatic fresh install and is validated as a hostname.
-The installer still needs MySQL details and an administrator email; in a terminal those
-prompts appear on `/dev/tty`. For a fully non-interactive run, also export
-`GOBOARD_DB_HOST`, `GOBOARD_DB_PORT`, `GOBOARD_DB_NAME`, `GOBOARD_DB_USER`,
-`GOBOARD_DB_PASSWORD`, `GOBOARD_ADMIN_EMAIL` (and optionally `GOBOARD_DOMAIN`). Without
-`/dev/tty` and without those values it fails with a clear message instead of hanging.
+With `--domain` + `--email`, the installer does not need to prompt for local MySQL: it
+auto-provisions the local stack. In an interactive run without `--domain`, it asks for
+the domain, admin email, and (for a non-default external database) the MySQL prompts on
+`/dev/tty`. For an external database in a non-interactive run, set `GOBOARD_DB_HOST`,
+`GOBOARD_DB_PORT`, `GOBOARD_DB_NAME`, `GOBOARD_DB_USER`, `GOBOARD_DB_PASSWORD` (or the
+corresponding `--db-*` flags) and `GOBOARD_DB_USER`/`GOBOARD_DB_PASSWORD`. `--email` is the
+administrator email; without it and without a TTY the install stops with a clear error.
 
-If Nginx or Caddy is already installed, a fresh install writes a dedicated reverse-proxy
-site for the domain, validates it (`nginx -t` or `caddy validate`), and reloads it. With
-`--email` it also tries Certbot or acme.sh for TLS. If neither proxy is present, the
-domain is saved and the installer warns instead of touching the system. The DNS record
-must already point at the server for certificate issuance to succeed.
+If Nginx or Caddy is already installed, a fresh install uses it; otherwise it installs
+Caddy by default (falling back to Nginx when Caddy is not available). It writes a
+dedicated reverse-proxy site, validates it (`nginx -t` or `caddy validate`), and reloads
+or starts it. With `--email` it configures Certbot for Nginx or TLS email for Caddy. The
+DNS record must already point at the server for certificate issuance to succeed; Caddy
+retries automatically after DNS/firewall fixes.
 
 The installer downloads the architecture-specific release, verifies the SHA-256 value
-from `checksums.txt`, creates the schema and first administrator, installs the binary,
-user/admin/staff web bundles, systemd unit and config, starts the service, and waits up
-to 30 seconds for `/api/v1/user/config`. The generated administrator password is shown
-once.
+from `checksums.txt`, provisions the stack, creates the schema and first administrator,
+installs the binary, user/admin/staff web bundles, systemd unit and config, starts the
+service, and waits up to 30 seconds for `/api/v1/user/config`. The generated DB, RabbitMQ,
+and administrator credentials are printed once.
 
 ## Flags and environment
 
 ```text
---domain <host>     panel hostname; required for automatic fresh installs
---port <port>       fresh-install listen port, default 8080; on update, changes GOBOARD_LISTEN
---email <email>     administrator email; also used for Certbot/acme.sh
---repo <owner/repo> default g9m2bf684v-ai/GoBoard-Mod, or GOBOARD_REPO
---token <pat>       GitHub token for private repositories, or GITHUB_TOKEN
---version <tag>     release tag; default latest (also GOBOARD_VERSION)
--h, --help          usage
+--domain <host>          panel hostname; required for automatic fresh installs
+--port <port>            fresh-install listen port, default 8080; on update, changes GOBOARD_LISTEN
+--email <email>          administrator email; also used for Caddy/Certbot TLS
+--repo <owner/repo>      default g9m2bf684v-ai/GoBoard-Mod, or GOBOARD_REPO
+--token <pat>            GitHub token for private repositories, or GITHUB_TOKEN
+--version <tag>          release tag; default latest (also GOBOARD_VERSION)
+--db-host <host>         MySQL host; empty/127.0.0.1/localhost enables local auto-provisioning
+--db-port <port>         MySQL port, default 3306
+--db-name <name>         database name, default goboard
+--db-user <user>         MySQL user, default goboard; an existing user is preserved and a suffixed user is created
+--db-password <pass>     use this MySQL password; otherwise local provisioning generates one
+--mysql-root-password <pw> local MySQL root password (default: auth_socket/debian.cnf)
+--rabbitmq               force install/configure local RabbitMQ (default)
+--no-rabbitmq            skip RabbitMQ; GOBOARD_AMQP_URL stays empty and traffic writes directly to MySQL
+--proxy <mode>           auto / caddy / nginx / none
+-h, --help               usage
 ```
 
-`GOBOARD_REPO` and `GOBOARD_VERSION` are read from the environment. `GOBOARD_DOMAIN` and
-`GOBOARD_ADMIN_EMAIL` are also accepted. Do not commit this file while a token is in the
-environment or shell history.
+`GOBOARD_REPO`, `GOBOARD_VERSION`, `GOBOARD_DOMAIN`, `GOBOARD_ADMIN_EMAIL`,
+`GOBOARD_DB_HOST/PORT/NAME/USER/PASSWORD`, `MYSQL_ROOT_PASSWORD`, `MYSQL_ROOT_USER`,
+`GOBOARD_AMQP_URL`, `GOBOARD_JWT_SECRET`, and `GOBOARD_RABBITMQ_USER` are read from the
+environment. `--db-password`, `--mysql-root-password`, and `--token` appear in process
+arguments; prefer environment variables or interactive input on a shared host. Do not
+commit shell history containing these values.
 
 The whole command is guarded by `flock` (`/var/lock/goboard-installer.lock`); a second
 installer or `goboard` menu process refuses to run concurrently. Read-only `status`,
@@ -126,9 +186,10 @@ The menu has ten top-level entries:
 5. Update MySQL 8.0: shows current and apt/dnf candidate, blocks MariaDB and non-8.0
    major versions, requires a full DB backup, upgrades packages while preserving
    `my.cnf`/data, restarts MySQL, then restarts and health-checks GoBoard-Mod.
-6. Update RabbitMQ only when it is installed. When it is absent it prints the exact
-   message: `GoBoard-Mod hiện không sử dụng RabbitMQ và máy chủ chưa cài đặt — không cần
-   cài thêm để tiết kiệm tài nguyên VPS`.
+6. Update RabbitMQ only when it is installed. If absent, it reports that the current code
+   supports the optional RabbitMQ traffic queue through `GOBOARD_AMQP_URL`, that traffic is
+   currently written directly to MySQL, and that RabbitMQ can be enabled by installing
+   `rabbitmq-server` and rerunning with `--rabbitmq`.
 7. Other system components: All-in-one Check, Nginx, Caddy, Certbot/acme.sh, certificate
    renewal (dry-run or real), essential OS packages, security updates, installer-script
    update, and domain/proxy reconfiguration. Installer-script changes are syntax-checked
@@ -142,6 +203,36 @@ The menu has ten top-level entries:
 Dangerous menu actions require `[y/N]` confirmation. Each menu selection is guarded by
 the installer lock; `systemctl is-active` and the local health endpoint are checked after
 starts and updates.
+
+## Runtime dependencies checked from source
+
+- MySQL is required: `backend/internal/config/config.go` parses `GOBOARD_DSN` and
+  `backend/go.mod` depends on `github.com/go-sql-driver/mysql`.
+- RabbitMQ is **not removed**; it is an optional traffic queue:
+  - `backend/go.mod` includes `github.com/rabbitmq/amqp091-go`;
+  - `backend/internal/config/config.go` loads `GOBOARD_AMQP_URL` and validates it with
+    `amqp.ParseURI`; an empty value means direct database writes;
+  - `backend/internal/queue/queue.go` implements the durable/quorum queue;
+  - `backend/cmd/goboard/main.go` calls `TrafficQueue.Configure(cfg.AMQPURL, "goboard.traffic")`;
+  - `backend/.env.example` documents `GOBOARD_AMQP_URL`.
+  It is optional, so `--no-rabbitmq` is a legitimate low-RAM mode.
+- Redis is not used; only comments mention that Redis is intentionally avoided. The
+  installer does not install Redis.
+- MinIO appears only as `minio-go` client code for S3-compatible backup upload; no MinIO
+  server is required. The application has an internal scheduler, so `cron` is installed as
+  a base utility but is not a runtime dependency.
+
+The MySQL/RabbitMQ environment variables written by the installer are exactly:
+
+```text
+GOBOARD_DSN='<user>:<password>@tcp(<host>:<port>)/<database>'
+GOBOARD_AMQP_URL='amqp://<user>:<password>@127.0.0.1:5672/<vhost>'
+```
+
+`GOBOARD_AMQP_URL` is written as an empty single-quoted value when RabbitMQ is disabled.
+`GOBOARD_JWT_SECRET` is generated or preserved, and `GOBOARD_LISTEN`, `GOBOARD_WEB_DIR`,
+`GOBOARD_BACKUP_DIR`, `GOBOARD_MYSQLDUMP`, `GOBOARD_MYSQL`, and `GOBOARD_DOMAIN` are also
+managed in the same file.
 
 ## Updates and rollback
 
@@ -213,3 +304,10 @@ linux/amd64 and linux/arm64 binaries, includes the staff web bundle, generates
 `checksums.txt`, builds an installer asset with the repository baked in, and publishes
 a non-draft GitHub release. The workflow's `sed` substitution still targets the
 `REPO=${GOBOARD_REPO:-...}` line at the top of `install.sh`.
+
+**Release requirement:** the one-click installer downloads the latest Release, and after
+installation it copies the Release's `install.sh` asset to `/usr/local/bin/goboard`.
+Therefore a change to `install.sh` only reaches the complete one-click/menu path after it
+is committed, pushed, and published by a new tag/Release (for example `v2.0.1`). Do not
+reuse an already-published tag; bump the version and let `.github/workflows/release.yml`
+build the Release assets before testing on a blank VPS.

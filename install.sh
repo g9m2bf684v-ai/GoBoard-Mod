@@ -20,8 +20,28 @@ HEALTH_TIMEOUT=${GOBOARD_HEALTH_TIMEOUT:-30}
 GITHUB_TOKEN=${GITHUB_TOKEN:-}
 GOBOARD_VERSION=${GOBOARD_VERSION:-}
 DOMAIN=${GOBOARD_DOMAIN:-}
+DOMAIN_EXPLICIT=0
+if [[ -n ${GOBOARD_DOMAIN:-} ]]; then DOMAIN_EXPLICIT=1; fi
 PORT=""
 EMAIL=""
+DB_HOST=${GOBOARD_DB_HOST:-}
+DB_PORT=${GOBOARD_DB_PORT:-3306}
+DB_NAME=${GOBOARD_DB_NAME:-goboard}
+DB_USER=${GOBOARD_DB_USER:-}
+DB_PASSWORD=${GOBOARD_DB_PASSWORD:-}
+DB_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-}
+DB_ROOT_USER=${MYSQL_ROOT_USER:-root}
+AMQP_URL=${GOBOARD_AMQP_URL:-}
+JWT_SECRET=${GOBOARD_JWT_SECRET:-}
+RABBITMQ_MODE=auto
+PROXY_MODE=auto
+RABBITMQ_USER=""
+RABBITMQ_PASSWORD=""
+RABBITMQ_VHOST=goboard
+MYSQL_PROVISIONED_USER=""
+MYSQL_PROVISIONED_PASSWORD=""
+MYSQL_PROVISIONED_DB=""
+BASE_PACKAGES_DONE=0
 COMMAND=""
 COMMAND_ARG=""
 REST_ARGS=()
@@ -138,8 +158,8 @@ parse_args() {
                 shift
                 return 0
                 ;;
-            --domain) [[ $# -ge 2 ]] || die "--domain 需要参数"; DOMAIN=$2; shift 2 ;;
-            --domain=*) DOMAIN=${1#*=}; shift ;;
+            --domain) [[ $# -ge 2 ]] || die "--domain 需要参数"; DOMAIN=$2; DOMAIN_EXPLICIT=1; shift 2 ;;
+            --domain=*) DOMAIN=${1#*=}; DOMAIN_EXPLICIT=1; shift ;;
             --port) [[ $# -ge 2 ]] || die "--port 需要参数"; PORT=$2; shift 2 ;;
             --port=*) PORT=${1#*=}; shift ;;
             --email) [[ $# -ge 2 ]] || die "--email 需要参数"; EMAIL=$2; shift 2 ;;
@@ -150,6 +170,22 @@ parse_args() {
             --token=*) GITHUB_TOKEN=${1#*=}; shift ;;
             --version) [[ $# -ge 2 ]] || die "--version 需要参数"; GOBOARD_VERSION=$2; shift 2 ;;
             --version=*) GOBOARD_VERSION=${1#*=}; shift ;;
+            --db-host) [[ $# -ge 2 ]] || die "--db-host 需要参数"; DB_HOST=$2; shift 2 ;;
+            --db-host=*) DB_HOST=${1#*=}; shift ;;
+            --db-port) [[ $# -ge 2 ]] || die "--db-port 需要参数"; DB_PORT=$2; shift 2 ;;
+            --db-port=*) DB_PORT=${1#*=}; shift ;;
+            --db-name) [[ $# -ge 2 ]] || die "--db-name 需要参数"; DB_NAME=$2; shift 2 ;;
+            --db-name=*) DB_NAME=${1#*=}; shift ;;
+            --db-user) [[ $# -ge 2 ]] || die "--db-user 需要参数"; DB_USER=$2; shift 2 ;;
+            --db-user=*) DB_USER=${1#*=}; shift ;;
+            --db-password) [[ $# -ge 2 ]] || die "--db-password 需要参数"; DB_PASSWORD=$2; shift 2 ;;
+            --db-password=*) DB_PASSWORD=${1#*=}; shift ;;
+            --mysql-root-password) [[ $# -ge 2 ]] || die "--mysql-root-password 需要参数"; DB_ROOT_PASSWORD=$2; shift 2 ;;
+            --mysql-root-password=*) DB_ROOT_PASSWORD=${1#*=}; shift ;;
+            --rabbitmq) RABBITMQ_MODE=yes; shift ;;
+            --no-rabbitmq) RABBITMQ_MODE=no; shift ;;
+            --proxy) [[ $# -ge 2 ]] || die "--proxy 需要参数"; PROXY_MODE=$2; shift 2 ;;
+            --proxy=*) PROXY_MODE=${1#*=}; shift ;;
             backup-settings)
                 COMMAND="backup-settings"
                 shift
@@ -196,6 +232,21 @@ validate_cli() {
     fi
     [[ -z $EMAIL ]] || validate_email "$EMAIL"
     [[ -z $GOBOARD_VERSION ]] || validate_tag "$GOBOARD_VERSION"
+    if [[ -n $JWT_SECRET && ${#JWT_SECRET} -lt 32 ]]; then die "GOBOARD_JWT_SECRET 至少需要 32 字节"; fi
+    if [[ -n $JWT_SECRET && $JWT_SECRET == *[\'\\]* ]]; then die "GOBOARD_JWT_SECRET 不能包含单引号或反斜杠"; fi
+    if [[ -n $AMQP_URL ]]; then
+        [[ $AMQP_URL == amqp://* || $AMQP_URL == amqps://* ]] || die "GOBOARD_AMQP_URL 应以 amqp:// 或 amqps:// 开头"
+        [[ $AMQP_URL != *[\'\\]* ]] || die "GOBOARD_AMQP_URL 不能包含单引号或反斜杠"
+    fi
+    if [[ -n $DB_PORT ]]; then
+        [[ $DB_PORT =~ ^[0-9]{1,5}$ ]] || die "MySQL 端口必须在 1 到 65535 之间"
+        ((10#$DB_PORT >= 1 && 10#$DB_PORT <= 65535)) || die "MySQL 端口必须在 1 到 65535 之间"
+    fi
+    if [[ -n $DB_NAME ]]; then [[ $DB_NAME =~ ^[A-Za-z0-9_-]+$ ]] || die "数据库名格式不正确：$DB_NAME"; fi
+    if [[ -n $DB_USER ]]; then [[ $DB_USER =~ ^[A-Za-z0-9_-]+$ ]] || die "数据库用户格式不正确：$DB_USER"; fi
+    if [[ -n $DB_HOST ]]; then [[ $DB_HOST =~ ^[A-Za-z0-9._:-]+$ ]] || die "MySQL host 格式不正确：$DB_HOST"; fi
+    case $PROXY_MODE in auto|caddy|nginx|none) ;; *) die "--proxy 只支持 auto / caddy / nginx / none";; esac
+    case $RABBITMQ_MODE in auto|yes|no) ;; *) die "RabbitMQ 模式只支持 auto / yes / no";; esac
     case ${COMMAND:-} in
         ""|install|menu|update|rollback|backup|import|restore|status|logs|backup-settings|start|stop|restart|admin-path|help|import-xboard|service) ;;
         *) die "未知命令：$COMMAND" ;;
@@ -839,6 +890,11 @@ panel_port() {
 
 detect_proxy() {
     local nginx="" caddy=""
+    case ${PROXY_MODE:-auto} in
+        none) echo none; return 0 ;;
+        nginx) if command -v nginx >/dev/null 2>&1; then echo nginx; else echo none; fi; return 0 ;;
+        caddy) if command -v caddy >/dev/null 2>&1; then echo caddy; else echo none; fi; return 0 ;;
+    esac
     command -v nginx >/dev/null 2>&1 && nginx=nginx
     command -v caddy >/dev/null 2>&1 && caddy=caddy
     if [[ -n $nginx && -n $caddy ]]; then
@@ -1032,12 +1088,433 @@ configure_web() {
     fi
 }
 
+
+# ---------------------------------------------------------------------------
+# Ubuntu/Debian one-click stack bootstrap
+# ---------------------------------------------------------------------------
+
+apt_install() {
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y --no-install-recommends "$@" || die "apt 安装失败：$*"
+}
+
+require_apt_bootstrap() {
+    [[ $(package_manager) == apt ]] || die "一键自动安装目前仅支持 Ubuntu/Debian (apt)；当前系统不是 apt。"
+}
+
+generate_strong_secret() {
+    printf 'A!%s' "$(openssl rand -hex 24)"
+}
+
+db_host_is_local() {
+    case ${1:-} in
+        ""|127.0.0.1|localhost|::1|"[::1]") return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+validate_db_inputs() {
+    [[ -n ${DB_HOST:-} ]] || DB_HOST=127.0.0.1
+    [[ $DB_HOST =~ ^[A-Za-z0-9._:-]+$ ]] || die "MySQL host 格式不正确：$DB_HOST"
+    [[ ${DB_PORT:-} =~ ^[0-9]{1,5}$ ]] || die "MySQL 端口格式不正确：${DB_PORT:-}"
+    ((10#$DB_PORT >= 1 && 10#$DB_PORT <= 65535)) || die "MySQL 端口必须在 1 到 65535 之间"
+    [[ ${DB_NAME:-} =~ ^[A-Za-z0-9_-]+$ ]] || die "数据库名格式不正确：${DB_NAME:-}"
+    if [[ -n ${DB_USER:-} ]]; then
+        [[ $DB_USER =~ ^[A-Za-z0-9_-]+$ ]] || die "数据库用户格式不正确：$DB_USER"
+    fi
+    if [[ -n ${DB_PASSWORD:-} && $DB_PASSWORD == *[\'\\]* ]]; then
+        die "MySQL 密码不能包含单引号或反斜杠"
+    fi
+}
+
+ensure_base_packages() {
+    ((BASE_PACKAGES_DONE)) && return 0
+    require_apt_bootstrap
+    apt-get update -qq || die "apt-get update 失败；请检查网络和 APT 源"
+    apt_install curl jq gzip tar openssl ca-certificates cron gnupg util-linux
+    systemctl enable --now cron >/dev/null 2>&1 || true
+    BASE_PACKAGES_DONE=1
+}
+
+mysql_repo_setup() {
+    local os_id codename repo_distro key_path
+    [[ -r /etc/os-release ]] || die "无法读取 /etc/os-release"
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    os_id=${ID:-}
+    codename=${VERSION_CODENAME:-${UBUNTU_CODENAME:-${DEBIAN_CODENAME:-}}}
+    case $os_id in
+        ubuntu|debian) repo_distro=$os_id ;;
+        *)
+            if [[ ${ID_LIKE:-} == *debian* && -n ${UBUNTU_CODENAME:-} ]]; then
+                repo_distro=ubuntu
+                codename=$UBUNTU_CODENAME
+            else
+                die "无法识别发行版（$os_id）；自动安装 MySQL 8.0 仅支持 Ubuntu/Debian"
+            fi
+            ;;
+    esac
+    [[ -n $codename ]] || die "无法识别发行版 codename"
+    install -d -m 755 /usr/share/keyrings
+    key_path=/usr/share/keyrings/mysql-2025.gpg
+    rm -f "$key_path"
+    if ! curl -fsSL https://repo.mysql.com/RPM-GPG-KEY-mysql-2025 | gpg --dearmor -o "$key_path" 2>/dev/null; then
+        rm -f "$key_path"
+        if ! curl -fsSL https://repo.mysql.com/RPM-GPG-KEY-mysql-2023 | gpg --dearmor -o "$key_path" 2>/dev/null; then
+            rm -f "$key_path"
+            die "无法获取 MySQL APT 仓库 GPG key"
+        fi
+    fi
+    chmod 644 "$key_path"
+    cat > /etc/apt/sources.list.d/goboard-mysql.list <<EOF
+deb [signed-by=$key_path] https://repo.mysql.com/apt/$repo_distro $codename mysql-8.0
+EOF
+    cat > /etc/apt/preferences.d/goboard-mysql <<'EOF'
+Package: mysql-server mysql-client mysql-common mysql-server-8.0 mysql-client-8.0 mysql-server-core-8.0 mysql-client-core-8.0
+Pin: release o=MySQL
+Pin-Priority: 1001
+EOF
+    apt-get update -qq || die "添加 MySQL 官方 APT 仓库后 apt-get update 失败"
+}
+
+mysql_version_number() {
+    local v=""
+    if command -v mysqld >/dev/null 2>&1; then v=$(mysqld --version 2>/dev/null || true); fi
+    if [[ -z $v ]] && command -v mysql >/dev/null 2>&1; then v=$(mysql --version 2>/dev/null || true); fi
+    printf '%s' "$v" | sed -nE 's/.*Ver ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -n 1
+}
+
+mysql_version_supported_string() {
+    local ver=${1:-}
+    [[ $ver =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+    ver="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+    [[ $(printf '%s\n%s\n' 8.0.19 "$ver" | sort -V | head -n 1) == 8.0.19 ]]
+}
+
+mysql_version_supported() {
+    mysql_version_supported_string "$(mysql_version_number)"
+}
+
+mariadb_detected() {
+    package_installed mariadb-server || package_installed mariadb-client ||
+        command -v mariadbd >/dev/null 2>&1 ||
+        service_exists mariadb ||
+        mysql_is_mariadb
+}
+
+mysql_server_present() {
+    command -v mysqld >/dev/null 2>&1 ||
+        package_installed mysql-server ||
+        package_installed mysql-server-8.0 ||
+        package_installed mysql-community-server
+}
+
+mysql_client_test() {
+    local user=$1 pass=$2 host=$3 port=$4 db=$5
+    [[ -n $user && -n $pass && -n $host && -n $port && -n $db ]] || return 1
+    MYSQL_PWD="$pass" mysql --protocol=TCP --host="$host" --port="$port" \
+        --user="$user" --database="$db" --connect-timeout=5 \
+        -Nse 'SELECT 1' >/dev/null 2>&1
+}
+
+mysql_client_scalar() {
+    local user=$1 pass=$2 host=$3 port=$4 db=$5 sql=$6
+    MYSQL_PWD="$pass" mysql --protocol=TCP --host="$host" --port="$port" \
+        --user="$user" --database="$db" --connect-timeout=5 \
+        -Nse "$sql" 2>/dev/null
+}
+
+mysql_root_exec() {
+    local user=$DB_ROOT_USER pass=$DB_ROOT_PASSWORD pw=""
+    if [[ -z $pass ]] && mysql --protocol=socket -u"$user" -e 'SELECT 1' >/dev/null 2>&1; then
+        mysql --protocol=socket -u"$user" "$@"
+        return
+    fi
+    if [[ -z $pass ]]; then
+        if [[ -r /etc/mysql/debian.cnf ]] &&
+            mysql --defaults-extra-file=/etc/mysql/debian.cnf -e 'SELECT 1' >/dev/null 2>&1; then
+            mysql --defaults-extra-file=/etc/mysql/debian.cnf "$@"
+            return
+        fi
+        if [[ $user == root ]]; then
+            pw=$(grep -h 'temporary password' /var/log/mysql/error.log 2>/dev/null |
+                tail -n 1 | sed -nE 's/.*root@localhost: (.*)$/\1/p' || true)
+            if [[ -n $pw ]] && MYSQL_PWD="$pw" mysql --protocol=socket -u"$user" -e 'SELECT 1' >/dev/null 2>&1; then
+                MYSQL_PWD="$pw" mysql --protocol=socket -u"$user" "$@"
+                return
+            fi
+        fi
+        if tty_available; then
+            read -rsp "MySQL root 密码：" pw </dev/tty || die "已取消"
+            echo
+            if [[ -n $pw ]] && MYSQL_PWD="$pw" mysql --protocol=socket -u"$user" -e 'SELECT 1' >/dev/null 2>&1; then
+                MYSQL_PWD="$pw" mysql --protocol=socket -u"$user" "$@"
+                return
+            fi
+        fi
+        die "无法以 root 访问本机 MySQL；请设置 MYSQL_ROOT_PASSWORD（或确保 root 使用 auth_socket）"
+    fi
+    MYSQL_PWD="$pass" mysql --protocol=socket -u"$user" "$@"
+}
+
+mysql_start_service() {
+    local unit waited
+    unit=$(mysql_unit)
+    [[ -n $unit ]] || die "找不到 MySQL systemd 服务"
+    systemctl enable --now "$unit" >/dev/null 2>&1 || die "MySQL 服务启动失败：$unit"
+    for ((waited = 0; waited < 60; waited++)); do
+        if mysqladmin --protocol=socket ping >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    journalctl -u "$unit" -n 30 --no-pager >&2 || true
+    die "MySQL 60 秒内未就绪"
+}
+
+ensure_mysql_client() {
+    local candidate
+    if command -v mysql >/dev/null 2>&1 && command -v mysqldump >/dev/null 2>&1 &&
+        ! mysql --version 2>/dev/null | grep -qi mariadb; then
+        return 0
+    fi
+    require_apt_bootstrap
+    package_refresh
+    candidate=$(package_candidate mysql-client 2>/dev/null || true)
+    [[ $candidate == "(none)" ]] && candidate=""
+    if [[ -z $candidate || $(version_core "$candidate") != "8.0" ]]; then
+        mysql_repo_setup
+        package_refresh
+    fi
+    apt_install mysql-client
+}
+
+mysql_install_server() {
+    local candidate
+    require_apt_bootstrap
+    package_refresh
+    candidate=$(package_candidate mysql-server 2>/dev/null || true)
+    [[ $candidate == "(none)" ]] && candidate=""
+    if [[ -z $candidate || $(version_core "$candidate") != "8.0" ]]; then
+        echo "系统仓库没有 MySQL 8.0，配置 MySQL 官方 APT 仓库..." >&2
+        mysql_repo_setup
+        package_refresh
+    fi
+    apt_install mysql-server mysql-client
+    mysql_start_service
+}
+
+mysql_provision_local() {
+    local desired chosen provided_password password count sql
+    desired=${DB_USER:-goboard}
+    chosen=$desired
+    provided_password=$DB_PASSWORD
+    password=""
+    if [[ -n $provided_password ]]; then
+        password=$provided_password
+    else
+        count=$(mysql_root_exec -Nse "SELECT COUNT(*) FROM mysql.user WHERE user='$desired'") ||
+            die "查询 MySQL 用户失败"
+        if [[ $count != "0" ]]; then
+            chosen="${desired}_$(openssl rand -hex 3)"
+            while :; do
+                count=$(mysql_root_exec -Nse "SELECT COUNT(*) FROM mysql.user WHERE user='$chosen'") ||
+                    die "查询 MySQL 用户失败"
+                [[ $count == "0" ]] && break
+                chosen="${desired}_$(openssl rand -hex 3)"
+            done
+        fi
+        password=$(generate_strong_secret)
+    fi
+    MYSQL_PROVISIONED_USER=$chosen
+    MYSQL_PROVISIONED_PASSWORD=$password
+    MYSQL_PROVISIONED_DB=$DB_NAME
+    sql=$(cat <<SQL
+CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS '$chosen'@'127.0.0.1' IDENTIFIED BY '$password';
+CREATE USER IF NOT EXISTS '$chosen'@'localhost' IDENTIFIED BY '$password';
+GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$chosen'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$chosen'@'localhost';
+FLUSH PRIVILEGES;
+SQL
+)
+    mysql_root_exec -e "$sql" || die "创建 Database/User 失败"
+    mysql_client_test "$chosen" "$password" 127.0.0.1 "$DB_PORT" "$DB_NAME" ||
+        die "新 MySQL 用户连接测试失败；如果用户名已存在，它保留了原密码，请改用新的 GOBOARD_DB_USER 或设置 GOBOARD_DB_PASSWORD"
+    DB_USER=$chosen
+    DB_PASSWORD=$password
+}
+
+mysql_external_check() {
+    local ver
+    mysql_client_test "$DB_USER" "$DB_PASSWORD" "$DB_HOST" "$DB_PORT" "$DB_NAME" ||
+        die "无法连接外部 MySQL；请检查 GOBOARD_DB_HOST/PORT/NAME/USER/PASSWORD"
+    ver=$(mysql_client_scalar "$DB_USER" "$DB_PASSWORD" "$DB_HOST" "$DB_PORT" "$DB_NAME" 'SELECT VERSION()') ||
+        die "无法读取外部 MySQL 版本"
+    if [[ $ver == *MariaDB* ]]; then die "外部 MySQL 是 MariaDB（$ver），不支持"; fi
+    mysql_version_supported_string "$ver" || die "外部 MySQL 版本 $ver 低于 8.0.19"
+    echo "外部 MySQL 连接正常：$ver"
+}
+
+ensure_mysql_stack() {
+    if mariadb_detected; then
+        die "检测到 MariaDB。GoBoard-Mod 需要 MySQL 8.0.19+；为保护数据不会自动覆盖/卸载 MariaDB，已停止安装。"
+    fi
+    if db_host_is_local "$DB_HOST"; then
+        if mysql_server_present; then
+            local ver
+            ver=$(mysql_version_number)
+            [[ -n $ver ]] || die "无法检测本机 MySQL 版本"
+            mysql_version_supported || die "本机 MySQL 版本 $ver 低于 8.0.19；不会自动覆盖/升级旧版本"
+            ensure_mysql_client
+            mysql_start_service
+        else
+            mysql_install_server
+        fi
+        mysql_provision_local
+    else
+        ensure_mysql_client
+    fi
+}
+
+ensure_rabbitmq_stack() {
+    local base chosen pass existing
+    if [[ $RABBITMQ_MODE == no ]]; then
+        AMQP_URL=""
+        echo "已按 --no-rabbitmq 跳过 RabbitMQ；流量直接写数据库。" >&2
+        return 0
+    fi
+    if [[ $RABBITMQ_MODE == auto && -n $AMQP_URL ]]; then
+        echo "使用外部/已配置的 GOBOARD_AMQP_URL；跳过本机 RabbitMQ 安装与自动建号。" >&2
+        return 0
+    fi
+    if [[ $RABBITMQ_MODE == yes ]]; then
+        AMQP_URL=""
+    fi
+    require_apt_bootstrap
+    package_refresh
+    apt_install rabbitmq-server
+    systemctl enable --now rabbitmq-server >/dev/null 2>&1 || die "RabbitMQ 服务启动失败"
+    for _ in {1..60}; do
+        if rabbitmqctl await_startup >/dev/null 2>&1; then break; fi
+        sleep 1
+    done
+    rabbitmqctl status >/dev/null 2>&1 || die "RabbitMQ 未就绪"
+    if ! rabbitmqctl -q list_vhosts 2>/dev/null | grep -Fxq "$RABBITMQ_VHOST"; then
+        rabbitmqctl add_vhost "$RABBITMQ_VHOST" || die "创建 RabbitMQ vhost 失败"
+    fi
+    base=${GOBOARD_RABBITMQ_USER:-goboard}
+    chosen=$base
+    existing=$(rabbitmqctl -q list_users 2>/dev/null | awk '{print $1}')
+    if printf '%s\n' "$existing" | grep -Fxq "$chosen"; then
+        chosen="${base}_$(openssl rand -hex 3)"
+        until ! printf '%s\n' "$existing" | grep -Fxq "$chosen"; do
+            chosen="${base}_$(openssl rand -hex 3)"
+        done
+    fi
+    pass=$(generate_strong_secret)
+    rabbitmqctl add_user "$chosen" "$pass" || die "创建 RabbitMQ 用户失败"
+    rabbitmqctl set_permissions -p "$RABBITMQ_VHOST" "$chosen" ".*" ".*" ".*" ||
+        die "设置 RabbitMQ 权限失败"
+    RABBITMQ_USER=$chosen
+    RABBITMQ_PASSWORD=$pass
+    AMQP_URL="amqp://$chosen:$pass@127.0.0.1:5672/$RABBITMQ_VHOST"
+}
+
+ensure_reverse_proxy() {
+    local mode=$PROXY_MODE candidate
+    [[ -n $DOMAIN ]] || return 0
+    [[ $mode == none ]] && return 0
+    if [[ $mode == auto ]]; then
+        if nginx_installed; then mode=nginx
+        elif caddy_installed; then mode=caddy
+        else
+            candidate=$(package_candidate caddy 2>/dev/null || true)
+            [[ $candidate == "(none)" ]] && candidate=""
+            if [[ -n $candidate ]]; then mode=caddy; else mode=nginx; fi
+        fi
+    fi
+    require_apt_bootstrap
+    case $mode in
+        caddy)
+            if ! caddy_installed; then
+                package_refresh
+                apt_install caddy
+            fi
+            systemctl enable --now caddy >/dev/null 2>&1 || die "Caddy 服务启动失败"
+            ;;
+        nginx)
+            if ! nginx_installed; then
+                package_refresh
+                apt_install nginx
+            fi
+            if [[ -n $EMAIL ]] && ! command -v certbot >/dev/null 2>&1; then
+                package_refresh
+                apt_install certbot python3-certbot-nginx
+            fi
+            systemctl enable --now nginx >/dev/null 2>&1 || die "Nginx 服务启动失败"
+            ;;
+        *) die "未知的 proxy 类型：$mode" ;;
+    esac
+}
+
+open_ufw_if_active() {
+    if command -v ufw >/dev/null 2>&1; then
+        local status
+        status=$(ufw status 2>/dev/null || true)
+        if grep -qi '^Status: active' <<<"$status"; then
+            ufw allow 80/tcp >/dev/null 2>&1 || warn "ufw 放行 80/tcp 失败"
+            ufw allow 443/tcp >/dev/null 2>&1 || warn "ufw 放行 443/tcp 失败"
+            echo "UFW 已开启：已放行 80/tcp、443/tcp（保留 SSH 规则不变）。" >&2
+        fi
+    fi
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        firewall-cmd --permanent --add-service=http >/dev/null 2>&1 || true
+        firewall-cmd --permanent --add-service=https >/dev/null 2>&1 || true
+        firewall-cmd --reload >/dev/null 2>&1 || true
+    fi
+}
+
+resolve_db_settings() {
+    if [[ -z $DB_HOST ]]; then
+        if ((DOMAIN_EXPLICIT)) || ! tty_available; then
+            DB_HOST=127.0.0.1
+        else
+            DB_HOST=127.0.0.1
+            ask DB_HOST "MySQL 地址（本机直接回车；外部库填写 IP/域名）" '^[A-Za-z0-9._:-]+$'
+        fi
+    fi
+    if ! db_host_is_local "$DB_HOST"; then
+        if tty_available; then
+            ask DB_PORT "MySQL 端口" '^[0-9]{1,5}$'
+            ask DB_NAME "数据库名" '^[A-Za-z0-9_-]+$'
+            [[ -n $DB_USER ]] || DB_USER=goboard
+            ask DB_USER "MySQL 用户" '^[A-Za-z0-9_-]+$'
+            if [[ -z $DB_PASSWORD ]]; then
+                local db_password=""
+                ask_password
+                DB_PASSWORD=$db_password
+            fi
+        else
+            [[ -n $DB_USER && -n $DB_PASSWORD ]] ||
+                die "外部 MySQL 且没有 TTY：请设置 GOBOARD_DB_USER 和 GOBOARD_DB_PASSWORD"
+        fi
+    fi
+    validate_db_inputs
+}
+
 write_fresh_conf() {
-    local host=$db_host port value
+    local host=$DB_HOST jwtdb
     cp "$tmp/goboard/goboard.env" "$tmp/goboard.env"
-    set_env_value "$tmp/goboard.env" GOBOARD_JWT_SECRET "'$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')'"
+    if [[ -n $JWT_SECRET ]]; then
+        jwtdb=$JWT_SECRET
+    else
+        jwtdb=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+        JWT_SECRET=$jwtdb
+    fi
+    set_env_value "$tmp/goboard.env" GOBOARD_JWT_SECRET "'$jwtdb'"
     [[ $host == *:* ]] && host="[$host]"
-    set_env_value "$tmp/goboard.env" GOBOARD_DSN "'$db_user:$db_password@tcp($host:$db_port)/$db_name'"
+    set_env_value "$tmp/goboard.env" GOBOARD_DSN "'$DB_USER:$DB_PASSWORD@tcp($host:$DB_PORT)/$DB_NAME'"
+    set_env_value "$tmp/goboard.env" GOBOARD_AMQP_URL "'$AMQP_URL'"
     set_env_value "$tmp/goboard.env" GOBOARD_LISTEN "'127.0.0.1:${PORT:-8080}'"
     set_env_value "$tmp/goboard.env" GOBOARD_WEB_DIR "'$BIN_DIR/web'"
     set_env_value "$tmp/goboard.env" GOBOARD_BACKUP_DIR "'$BACKUP_DEFAULT'"
@@ -1049,9 +1526,7 @@ write_fresh_conf() {
 }
 
 fresh_install() {
-    local db_host="${GOBOARD_DB_HOST:-127.0.0.1}" db_port="${GOBOARD_DB_PORT:-3306}" db_name="${GOBOARD_DB_NAME:-goboard}"
-    local db_user="${GOBOARD_DB_USER:-goboard}" db_password="${GOBOARD_DB_PASSWORD:-}" output password admin_email="$EMAIL"
-    local domain port
+    local domain port admin_email output password shown_db_user shown_db_pass shown_db_name proxy_mode panel_url
     [[ ! -e $CONF ]] || die "$CONF 已存在。请使用 update/menu 或先备份配置再重装。"
     [[ ! -e $BIN_DIR/goboard && ! -e $UNIT ]] ||
         die "找不到 $CONF，但 $BIN_DIR 或 $UNIT 已存在。请恢复配置后再升级，或移走旧文件后重新安装。"
@@ -1061,15 +1536,13 @@ fresh_install() {
         if tty_available; then
             ask domain "面板域名（如 panel.example.com）" '^[A-Za-z0-9.-]+$'
         else
-            die "全新安装需要 --domain <host>；没有 TTY 时还必须提供 GOBOARD_DB_HOST/PORT/NAME/USER/PASSWORD 和 --email（或 GOBOARD_ADMIN_EMAIL）"
+            die "全新安装需要 --domain <host>；没有 TTY 时还必须提供 --email（或 GOBOARD_ADMIN_EMAIL）"
         fi
     fi
     validate_domain "$domain"
     DOMAIN=$domain
 
-    if [[ -z $admin_email ]]; then
-        admin_email=${GOBOARD_ADMIN_EMAIL:-}
-    fi
+    admin_email=${EMAIL:-${GOBOARD_ADMIN_EMAIL:-}}
     if [[ -z $admin_email ]]; then
         if tty_available; then
             ask admin_email "管理员邮箱" '^[^[:space:]@]+@[^[:space:]@]+$'
@@ -1080,46 +1553,36 @@ fresh_install() {
     validate_email "$admin_email"
     EMAIL=$admin_email
 
-    port=$PORT
-    if [[ -z $port ]]; then port=8080; fi
+    port=${PORT:-8080}
     PORT=$port
+    resolve_db_settings
 
-    if [[ -z $db_password ]] && ! tty_available; then
-        die "没有 TTY 时必须提供 GOBOARD_DB_PASSWORD"
-    fi
-    if [[ -n $db_password && $db_password == *[\'\\]* ]]; then
-        die "MySQL 密码不能包含单引号或反斜杠（配置文件使用单引号）"
-    fi
+    echo "正在准备基础工具链..." >&2
+    ensure_base_packages
+    open_ufw_if_active
     download_release
-    echo "GoBoard-Mod 需要 MySQL 8.0.19 或更高版本（不支持 MariaDB），请提前创建数据库和用户。" >&2
-    while true; do
-        if tty_available; then
-            ask db_host "MySQL 地址" '^[A-Za-z0-9.:_-]+$'
-            ask db_port "MySQL 端口" '^[0-9]{1,5}$'
-            ask db_name "数据库名" '^[A-Za-z0-9_-]+$'
-            ask db_user "MySQL 用户" "^[^[:space:]:'\\\\]+\$"
-            if [[ -z $db_password ]]; then ask_password; fi
-        else
-            [[ -n $db_host && -n $db_port && -n $db_name && -n $db_user && -n $db_password ]] ||
-                die "没有 TTY：请设置 GOBOARD_DB_HOST/PORT/NAME/USER/PASSWORD"
-        fi
-        echo
-        write_fresh_conf
-        echo "正在创建数据表和管理员..." >&2
-        if output=$(with_conf "$tmp/goboard.env" "$tmp/goboard/goboard" create-admin "$admin_email") &&
-            password=$(grep -oE '[A-Z2-7]{26}' <<<"$output"); then
-            break
-        fi
-        if ! tty_available; then die "数据库初始化失败；请检查 GOBOARD_DB_*"; fi
-        echo "数据库初始化失败，请检查上面的信息后重试。" >&2
-        db_password=""
-    done
+    echo "正在准备运行栈（MySQL / RabbitMQ / 反向代理）..." >&2
 
-    echo
-    echo "管理员邮箱： $admin_email"
-    echo "管理员密码： $password"
-    echo "请立即保存该密码，之后不会再次显示。"
-    echo
+    if db_host_is_local "$DB_HOST"; then
+        ensure_mysql_stack
+    else
+        ensure_mysql_client
+        mysql_external_check
+    fi
+    ensure_rabbitmq_stack
+    ensure_reverse_proxy
+
+    write_fresh_conf
+    echo "正在创建数据表和管理员..." >&2
+    if ! output=$(with_conf "$tmp/goboard.env" "$tmp/goboard/goboard" create-admin "$admin_email" 2>&1); then
+        echo "$output" >&2
+        die "数据库初始化/创建管理员失败"
+    fi
+    if ! password=$(grep -oE '[A-Z2-7]{26}' <<<"$output"); then
+        echo "$output" >&2
+        die "无法从 create-admin 输出中取得管理员密码"
+    fi
+
     install_declared_user
     install -D -o root -g goboard -m 640 "$tmp/goboard.env" "$CONF"
     ensure_conf
@@ -1128,19 +1591,48 @@ fresh_install() {
     if ! start_service; then
         die "GoBoard 启动失败，请查看日志"
     fi
-    configure_web "$domain" "$admin_email" || true
+    proxy_mode=$(detect_proxy)
+    if [[ $PROXY_MODE != none && $proxy_mode != none ]]; then
+        configure_web "$domain" "$admin_email" || true
+    fi
     install_self_script
+
+    shown_db_user=${MYSQL_PROVISIONED_USER:-$DB_USER}
+    shown_db_pass=${MYSQL_PROVISIONED_PASSWORD:-$DB_PASSWORD}
+    shown_db_name=${MYSQL_PROVISIONED_DB:-$DB_NAME}
+    if [[ -n $domain && $PROXY_MODE != none && $proxy_mode != none ]]; then
+        panel_url="https://$domain/"
+    else
+        panel_url="http://$(env_value GOBOARD_LISTEN)/"
+    fi
+    echo
+    echo "================ 请立即保存以下一次性信息 ================"
+    echo "GoBoard-Mod 版本： $new_version"
+    echo "管理员邮箱：     $admin_email"
+    echo "管理员密码：     $password"
+    echo "MySQL：          ${DB_HOST}:${DB_PORT} / 数据库 ${shown_db_name} / 用户 ${shown_db_user} / 密码 ${shown_db_pass}"
+    if [[ -n $AMQP_URL ]]; then
+        if [[ -n $RABBITMQ_USER ]]; then
+            echo "RabbitMQ：       127.0.0.1:5672 / vhost ${RABBITMQ_VHOST} / 用户 ${RABBITMQ_USER} / 密码 ${RABBITMQ_PASSWORD}"
+        else
+            echo "RabbitMQ：       使用已配置/外部 GOBOARD_AMQP_URL"
+        fi
+    else
+        echo "RabbitMQ：       未启用（GOBOARD_AMQP_URL 为空，流量直接写数据库）"
+    fi
+    echo "配置文件：       $CONF"
+    echo "自动备份目录：   $(backup_dir)"
+    echo "----------------------------------------------------------"
     cat <<MSG
 
-GoBoard $new_version 已安装并运行。
-
-面板地址： https://$domain/（若配置了 Nginx/Caddy；否则监听 127.0.0.1:${PORT}）
+面板地址： $panel_url
 后台地址： $(run_goboard admin-path 2>/dev/null || echo "启动后执行 goboard admin-path")
 监听地址： $(env_value GOBOARD_LISTEN)
-配置文件： $CONF
-自动备份： $(backup_dir)（默认每天 03:30，保留 7 份）
+反向代理： ${proxy_mode:-none}
 日志：     journalctl -u goboard -f
 
+MySQL 与 RabbitMQ 的登录信息也已写入 $CONF。
+请确认域名 $domain 的 A/AAAA 记录已指向本机；Caddy/Certbot 需要它才能完成 HTTPS 证书签发。
 后续可直接运行 goboard 打开管理菜单。
 MSG
 }
@@ -1417,7 +1909,11 @@ rabbitmq_update_menu() {
     local current candidate unit
     require_tty
     if ! rabbitmq_installed; then
-        echo "GoBoard-Mod hiện không sử dụng RabbitMQ và máy chủ chưa cài đặt — không cần cài thêm để tiết kiệm tài nguyên VPS"
+        if [[ -n $(env_value GOBOARD_AMQP_URL) ]]; then
+            echo "本机未安装 rabbitmq-server，但 GOBOARD_AMQP_URL 已配置（使用外部 RabbitMQ）。"
+        else
+            echo "GoBoard-Mod 当前代码支持 RabbitMQ 流量队列（GOBOARD_AMQP_URL），但本机尚未安装 rabbitmq-server；当前流量直接写数据库。如需启用，请安装 rabbitmq-server 并使用 --rabbitmq 重跑安装。"
+        fi
         return 0
     fi
     current=$(rabbitmq_current_version)
@@ -2002,17 +2498,32 @@ usage() {
   --repo <owner/repo>    默认 g9m2bf684v-ai/GoBoard-Mod
   --token <pat>          GitHub token；也可用 GITHUB_TOKEN
   --version <tag>        指定 Release tag；默认 latest
+  --db-host <host>       MySQL 地址；空/127.0.0.1/localhost 时自动本机安装并创建 DB/用户
+  --db-port <port>       MySQL 端口，默认 3306
+  --db-name <name>       数据库名，默认 goboard
+  --db-user <user>       MySQL 用户名，默认 goboard（已存在时自动改用 goboard_xxxxxx，保留原账号）
+  --db-password <pass>   使用指定 MySQL 密码；不传则本机自动生成强密码
+  --mysql-root-password <pw>  本机 MySQL root 密码；默认尝试 auth_socket / debian.cnf
+  --rabbitmq             强制安装并配置本机 RabbitMQ（默认行为）
+  --no-rabbitmq          跳过 RabbitMQ；GOBOARD_AMQP_URL 留空，流量直接写数据库
+  --proxy <mode>         auto / caddy / nginx / none；auto 优先已有代理，否则安装 Caddy
   -h, --help             显示帮助
 
 环境变量：
   GOBOARD_REPO / GOBOARD_VERSION / GITHUB_TOKEN
   GOBOARD_DOMAIN / GOBOARD_ADMIN_EMAIL
   GOBOARD_DB_HOST / GOBOARD_DB_PORT / GOBOARD_DB_NAME / GOBOARD_DB_USER / GOBOARD_DB_PASSWORD
+  MYSQL_ROOT_PASSWORD / MYSQL_ROOT_USER
+  GOBOARD_AMQP_URL / GOBOARD_JWT_SECRET / GOBOARD_RABBITMQ_USER
 
 注意：
-  - curl | bash 时不会从 stdin 读取交互输入，所有交互统一读 /dev/tty。
+  - 在 Ubuntu/Debian 空 VPS 上，--domain + --email 会自动安装 MySQL 8.0、创建数据库/用户、安装并配置 RabbitMQ、安装 Caddy（或 Nginx+Certbot）、放行 UFW 80/443（仅当 UFW 已启用）。
+  - MariaDB 会被检测并安全停止；MySQL 8.0.19 以下不会被自动覆盖。外部 MySQL 用 --db-host/--db-* 或 GOBOARD_DB_*。
+  - RabbitMQ 在代码中是可选的流量队列（GOBOARD_AMQP_URL）；默认自动安装，--no-rabbitmq 可关闭。Redis 未在代码中使用，不会安装。
+  - curl | bash 时不会从 stdin 读取交互输入，所有交互统一读 /dev/tty；--domain 自动安装且无 TTY 时使用本机 MySQL 默认值并生成密码。
   - private repo 需要 --token 或 GITHUB_TOKEN；public repo 可直接下载 Release asset。
-  - 传 --token 会出现在进程参数中；生产优先使用 GITHUB_TOKEN 或 API contents 拉取脚本时仅在本机使用。
+  - 传 --token / --db-password / --mysql-root-password 会出现在进程参数中；生产优先用环境变量或交互输入。
+  - 新手 MySQL/RabbitMQ 密码会打印一次并写入 /etc/goboard/goboard.env；请立即保存。
   - 更新/回滚/恢复/导入/系统组件升级会在菜单中要求 [y/N] 确认。
 USAGE
 }
