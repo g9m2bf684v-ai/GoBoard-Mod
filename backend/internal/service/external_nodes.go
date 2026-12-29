@@ -170,7 +170,7 @@ func (s *ExternalNodes) nodeLock(id int64) *sync.Mutex {
 	return v.(*sync.Mutex)
 }
 
-var externalNodeColumns = `id, name, group_ids, plan_ids, config, show, node_group_id, sort, allow_private,
+var externalNodeColumns = `id, name, group_ids, plan_ids, config, visible, node_group_id, sort, allow_private,
 	ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
 	ddns_last_ip, ddns_last_ipv6, ddns_last_sync_at, ddns_last_error,
 	health_enabled, health_mode, health_url, health_interval, health_timeout_ms, health_state, health_alert,
@@ -664,7 +664,7 @@ func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeIn
 	}
 	if id == 0 {
 		res, err := s.store.DB.ExecContext(ctx, `INSERT INTO v2_server_external
-			(name, group_ids, plan_ids, config, show, node_group_id, sort, allow_private,
+			(name, group_ids, plan_ids, config, visible, node_group_id, sort, allow_private,
 			 ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
 			 health_enabled, health_mode, health_url, health_interval, health_timeout_ms)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -677,7 +677,7 @@ func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeIn
 		id, _ = res.LastInsertId()
 	} else {
 		if _, err := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
-			name = ?, group_ids = ?, plan_ids = ?, config = ?, show = ?, node_group_id = ?, sort = ?, allow_private = ?,
+			name = ?, group_ids = ?, plan_ids = ?, config = ?, visible = ?, node_group_id = ?, sort = ?, allow_private = ?,
 			ddns_enabled = ?, ddns_domain = ?, ddns_source_domain = ?, ddns_update_url = ?, cf_api_token = ?, cf_zone_id = ?,
 			ddns_record_type = ?, ddns_interval = ?, health_enabled = ?, health_mode = ?, health_url = ?,
 			health_interval = ?, health_timeout_ms = ? WHERE id = ?`,
@@ -709,7 +709,7 @@ func (s *ExternalNodes) Delete(ctx context.Context, id int64) error {
 
 // SetShow toggles an external node without requiring the admin to resubmit the token.
 func (s *ExternalNodes) SetShow(ctx context.Context, id int64, show bool) error {
-	res, err := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET show = ? WHERE id = ?`, show, id)
+	res, err := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET visible = ? WHERE id = ?`, show, id)
 	if err != nil {
 		return err
 	}

@@ -213,7 +213,7 @@ func TestExternalNodeServersForUser(t *testing.T) {
 }
 
 var externalNodeTestColumns = []string{
-	"id", "name", "group_ids", "plan_ids", "config", "show", "node_group_id", "sort", "allow_private",
+	"id", "name", "group_ids", "plan_ids", "config", "visible", "node_group_id", "sort", "allow_private",
 	"ddns_enabled", "ddns_domain", "ddns_source_domain", "ddns_update_url", "cf_api_token", "cf_zone_id",
 	"ddns_record_type", "ddns_interval", "ddns_last_ip", "ddns_last_ipv6", "ddns_last_sync_at",
 	"ddns_last_error", "health_enabled", "health_mode", "health_url", "health_interval", "health_timeout_ms",
@@ -262,7 +262,7 @@ func TestExternalNodeSaveCreateAndSimpleCRUD(t *testing.T) {
 	if created.ID != 1 || created.Name != "ext" || created.Client.FixedUsername != "u" {
 		t.Fatalf("created = %+v", created)
 	}
-	mock.ExpectExec(`UPDATE v2_server_external SET show = \? WHERE id = \?`).
+	mock.ExpectExec("UPDATE v2_server_external SET visible = \\? WHERE id = \\?").
 		WithArgs(true, int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := s.SetShow(context.Background(), 1, true); err != nil {
 		t.Fatal(err)

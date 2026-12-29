@@ -6,7 +6,7 @@ CREATE TABLE v2_server_external (
     group_ids              JSON         NOT NULL,
     plan_ids               JSON         NOT NULL,
     config                 JSON         NOT NULL,
-    show                   BOOLEAN      NOT NULL DEFAULT TRUE,
+    visible                 BOOLEAN      NOT NULL DEFAULT TRUE,
     sort                   INT          NOT NULL DEFAULT 0,
     allow_private          BOOLEAN      NOT NULL DEFAULT FALSE,
     ddns_enabled           BOOLEAN      NOT NULL DEFAULT FALSE,
@@ -34,7 +34,7 @@ CREATE TABLE v2_server_external (
     health_last_error      VARCHAR(512) NOT NULL DEFAULT '',
     created_at             DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at             DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    KEY idx_external_show_sort (show, sort, id),
+    KEY idx_external_visible_sort (visible, sort, id),
     KEY idx_external_ddns_due (ddns_enabled, ddns_last_sync_at),
     KEY idx_external_health_due (health_enabled, health_last_check_at)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;

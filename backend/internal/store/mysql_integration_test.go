@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"testing"
@@ -12,7 +13,7 @@ import (
 
 // TestMySQLPhase2MigrationsAndCRUD is enabled in CI with GOBOARD_TEST_DSN pointing
 // at a disposable MySQL 8.0.19+ database. It runs every migration (including
-// 00059-00071), then exercises the phase 2A/2B/2C and phase 3 tables.
+// 00059-00074), then exercises the phase 2A/2B/2C, external-node, and phase 3 tables.
 func TestMySQLPhase2MigrationsAndCRUD(t *testing.T) {
 	dsn := os.Getenv("GOBOARD_TEST_DSN")
 	if dsn == "" {
@@ -35,8 +36,8 @@ func TestMySQLPhase2MigrationsAndCRUD(t *testing.T) {
 	if err := s.DB.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil {
 		t.Fatalf("read goose version: %v", err)
 	}
-	if version < 71 {
-		t.Fatalf("migration version = %d, want >= 71", version)
+	if version < 74 {
+		t.Fatalf("migration version = %d, want >= 74", version)
 	}
 
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -176,6 +177,42 @@ func TestMySQLPhase2MigrationsAndCRUD(t *testing.T) {
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM node_machine WHERE id = ?`, machineID); err != nil {
 		t.Fatalf("delete machine: %v", err)
+	}
+
+	// External-node groups and the reserved-word-safe visibility column.
+	groupRes, err := s.DB.ExecContext(ctx, `INSERT INTO v2_external_node_group (name, sort) VALUES (?, 0)`,
+		"it-external-group-"+suffix)
+	if err != nil {
+		t.Fatalf("insert external group: %v", err)
+	}
+	groupID, _ := groupRes.LastInsertId()
+	externalRes, err := s.DB.ExecContext(ctx, `INSERT INTO v2_server_external
+		(name, group_ids, plan_ids, config, node_group_id) VALUES (?, '[]', '[]', '{}', ?)`,
+		"it-external-"+suffix, groupID)
+	if err != nil {
+		t.Fatalf("insert external node: %v", err)
+	}
+	externalID, _ := externalRes.LastInsertId()
+	var externalVisible bool
+	var externalGroup sql.NullInt64
+	if err := s.DB.QueryRowContext(ctx, `SELECT visible, node_group_id FROM v2_server_external WHERE id = ?`, externalID).
+		Scan(&externalVisible, &externalGroup); err != nil || !externalVisible || !externalGroup.Valid || externalGroup.Int64 != groupID {
+		t.Fatalf("external node = visible %v group %v err %v", externalVisible, externalGroup, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE v2_server_external SET visible = FALSE WHERE id = ?`, externalID); err != nil {
+		t.Fatalf("update external visibility: %v", err)
+	}
+	if err := s.DB.QueryRowContext(ctx, `SELECT visible FROM v2_server_external WHERE id = ?`, externalID).Scan(&externalVisible); err != nil || externalVisible {
+		t.Fatalf("external node after hide = %v, %v", externalVisible, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM v2_external_node_group WHERE id = ?`, groupID); err != nil {
+		t.Fatalf("delete external group: %v", err)
+	}
+	if err := s.DB.QueryRowContext(ctx, `SELECT node_group_id FROM v2_server_external WHERE id = ?`, externalID).Scan(&externalGroup); err != nil || externalGroup.Valid {
+		t.Fatalf("external node group after group delete = %v, %v", externalGroup, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM v2_server_external WHERE id = ?`, externalID); err != nil {
+		t.Fatalf("delete external node: %v", err)
 	}
 
 	// 00065 added these order columns.
