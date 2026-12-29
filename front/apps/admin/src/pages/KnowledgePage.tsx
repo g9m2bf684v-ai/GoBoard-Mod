@@ -252,7 +252,7 @@ function ArticleDialogs({
 }
 
 function ExistingArticle({ id, ...props }: DialogProps & { id: number }) {
-  const article = useQuery((signal) => knowledgeApi.get(id, signal))
+  const article = useQuery((signal) => knowledgeApi.get(id, signal), String(id))
 
   if (article.data) return <ArticleForm article={article.data} {...props} />
   return (

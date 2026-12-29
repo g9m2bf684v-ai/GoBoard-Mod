@@ -68,9 +68,9 @@ func (t *Template) Check(siteName, url string) error {
 				err = json.Unmarshal(body, &out)
 			case Surge, Surfboard:
 			case Links, Shadowrocket, QuantumultX, Loon, SIP008:
-				panic("该格式没有模板：" + string(t.format))
+				return httpx.ErrNotFound
 			default:
-				panic("未知订阅格式：" + string(t.format))
+				return httpx.Invalidf("未知订阅格式：%s", t.format)
 			}
 			if err != nil {
 				return httpx.Invalid("使用该模板生成的订阅格式不正确")

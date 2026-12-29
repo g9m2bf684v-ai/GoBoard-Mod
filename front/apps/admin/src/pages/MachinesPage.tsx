@@ -1,7 +1,7 @@
 import { Button } from "@goboard/shared/components/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@goboard/shared/components/card"
 import { ConfirmDialog, FormModal, Modal, ModalBody } from "@goboard/shared/components/dialog"
-import { InputField, SelectField, SwitchField } from "@goboard/shared/components/fields"
+import { CheckboxField, InputField, SelectField, SwitchField } from "@goboard/shared/components/fields"
 import { PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { Badge } from "@goboard/shared/components/status-badge"
@@ -42,7 +42,7 @@ export function MachinesPage() {
           {
             value: "machines",
             icon: HardDrive,
-            label: t("Machine"),
+            label: t("节点机"),
             content: () => (
               <MachineList
                 machines={machines}
@@ -384,21 +384,22 @@ function MachineForm({
         name="remark"
         defaultValue={machine?.remark}
       />
-      <fieldset className="grid gap-2 sm:col-span-2">
-        <legend className="text-sm font-medium">{t("分配的 v2node 节点")}</legend>
+      <section
+        aria-label={t("分配的 v2node 节点")}
+        className="grid gap-2 sm:col-span-2"
+      >
+        <h3 className="w-full min-w-fit text-sm font-medium whitespace-nowrap">
+          {t("分配的 v2node 节点")}
+        </h3>
         <div className="grid max-h-64 gap-2 overflow-auto rounded-lg border p-2 sm:grid-cols-2">
           {nodes.map((node) => (
-            <label key={node.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                name="server_ids"
-                value={node.id}
-                defaultChecked={machine?.server_ids.includes(node.id)}
-              />
-              <span className="wrap-anywhere">
-                {node.name} · {node.protocol} #{node.id}
-              </span>
-            </label>
+            <CheckboxField
+              key={node.id}
+              name="server_ids"
+              value={node.id}
+              defaultChecked={machine?.server_ids.includes(node.id)}
+              label={`${node.name} · ${node.protocol} #${node.id}`}
+            />
           ))}
           {nodes.length === 0 && (
             <p className="text-sm text-muted-foreground sm:col-span-2">
@@ -406,7 +407,7 @@ function MachineForm({
             </p>
           )}
         </div>
-      </fieldset>
+      </section>
     </FormModal>
   )
 }

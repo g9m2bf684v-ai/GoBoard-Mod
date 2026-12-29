@@ -311,3 +311,35 @@ Therefore a change to `install.sh` only reaches the complete one-click/menu path
 is committed, pushed, and published by a new tag/Release (for example `v2.0.1`). Do not
 reuse an already-published tag; bump the version and let `.github/workflows/release.yml`
 build the Release assets before testing on a blank VPS.
+
+## Benchmarking GoBoard vs YouyiBoard on the same VPS
+
+`scripts/benchmark_compare.sh` compares the GoBoard process with a PHP/Laravel
+YouyiBoard stack. It sums RSS from `ps`, samples idle CPU from `/proc`, and runs a
+concurrent subscription request benchmark with `hey` (or a concurrent `curl` loop when
+`hey` is not installed). It prints the percentage saved/improved for RAM, CPU,
+requests/sec and p50/p95/p99 latency.
+
+```bash
+GOBOARD_TOKEN=<subscription-token> \
+YOUYI_TOKEN=<subscription-token> \
+sudo -E bash scripts/benchmark_compare.sh
+```
+
+Tokens are passed through environment variables and are not printed. The script uses
+`/api/v1/client/subscribe?token=...` by default; override `GOBOARD_SUB_URL` or
+`YOUYI_SUB_URL`, and the process patterns (`GOBOARD_PROCESS_PATTERN`,
+`YOUYI_PROCESS_PATTERN`) for non-standard deployments. By default it counts the GoBoard
+binary and PHP-FPM/Nginx/Redis/Artisan workers for YouyiBoard, excluding shared MySQL.
+Use `BENCH_HTTP=0` to measure only RSS and CPU.
+
+GoBoard limits subscriptions to 60 requests/minute per user token and 300/minute per
+source IP. The default `REQUESTS=50` plus one warm-up request stays below the token
+limit; you can raise it only with additional tokens or instances. The script reports
+non-200 responses, so a 429 rate-limit result is visible instead of being counted as
+capacity. For renderer throughput without HTTP or rate-limit noise, run:
+
+```bash
+cd backend
+go test -run '^$' -bench 'BenchmarkRender' -benchmem ./internal/subscribe
+```

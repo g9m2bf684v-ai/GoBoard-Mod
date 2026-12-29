@@ -180,13 +180,14 @@ export function GiftTemplateForm({
       {type === "mystery" && (
         <Group title={t("随机获得其中一项")}>
           {pool.map(({ key, item }, index) => (
-            <fieldset
+            <section
               key={key}
+              aria-label={t("奖励 {{number}}", { number: index + 1 })}
               className="grid min-w-0 gap-4 rounded-lg border p-3 sm:col-span-2 sm:grid-cols-2"
             >
-              <legend className="px-1 text-sm font-medium">
+              <h3 className="w-full min-w-fit px-1 text-sm font-medium whitespace-nowrap sm:col-span-2">
                 {t("奖励 {{number}}", { number: index + 1 })}
-              </legend>
+              </h3>
               <InputField
                 label={t("权重")}
                 name={`pool_${key}_weight`}
@@ -209,7 +210,7 @@ export function GiftTemplateForm({
                   {t("移除奖励 {{number}}", { number: index + 1 })}
                 </Button>
               )}
-            </fieldset>
+            </section>
           ))}
           {pool.length < MAX_POOL && (
             <Button
@@ -373,13 +374,15 @@ export function GiftTemplateForm({
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <fieldset className="grid min-w-0 gap-4 border-t pt-4 sm:col-span-2 sm:grid-cols-2">
-      <legend className="sr-only">{title}</legend>
-      <p aria-hidden className="font-medium sm:col-span-2">
+    <section
+      aria-label={title}
+      className="grid min-w-0 gap-4 border-t pt-4 sm:col-span-2 sm:grid-cols-2"
+    >
+      <h3 className="w-full min-w-fit font-medium whitespace-nowrap sm:col-span-2">
         {title}
-      </p>
+      </h3>
       {children}
-    </fieldset>
+    </section>
   )
 }
 

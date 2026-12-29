@@ -282,8 +282,13 @@ function SubSiteModal({
         name="enabled"
         defaultChecked={site?.enabled ?? true}
       />
-      <fieldset className="grid gap-2 sm:col-span-2">
-        <legend className="mb-1 text-sm font-medium">{t("员工权限")}</legend>
+      <section
+        aria-label={t("员工权限")}
+        className="grid gap-2 sm:col-span-2"
+      >
+        <h3 className="mb-1 w-full min-w-fit text-sm font-medium whitespace-nowrap">
+          {t("员工权限")}
+        </h3>
         <div className="grid gap-1 sm:grid-cols-2">
           {Object.entries(permissionLabels).map(([key, label]) => (
             <CheckboxField
@@ -301,7 +306,7 @@ function SubSiteModal({
             "这些权限保存在子站配置中，供后续员工功能使用；当前员工端仍只展示 inviter_id 范围内的客户与设备。"
           )}
         </p>
-      </fieldset>
+      </section>
       <MultiSelectField
         fieldClassName="sm:col-span-2"
         label={t("可售套餐")}

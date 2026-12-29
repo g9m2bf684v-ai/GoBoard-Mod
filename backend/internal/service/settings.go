@@ -751,7 +751,7 @@ func (s *SafeSettings) CaptchaSiteKey() string {
 	case CaptchaTurnstile:
 		return s.TurnstileSiteKey
 	default:
-		panic("未知人机验证类型：" + string(s.CaptchaType))
+		return ""
 	}
 }
 

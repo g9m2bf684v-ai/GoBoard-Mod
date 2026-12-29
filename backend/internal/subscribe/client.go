@@ -36,7 +36,7 @@ func (f Format) contentType() string {
 	case Links, Shadowrocket, QuantumultX, Loon, Surge, Surfboard:
 		return "text/plain; charset=utf-8"
 	default:
-		panic("未知订阅格式：" + string(f))
+		return "text/plain; charset=utf-8"
 	}
 }
 
@@ -48,7 +48,7 @@ func (f Format) Extension() string {
 	case Links, ClashMeta, Clash, Stash, SingBox, Shadowrocket, QuantumultX, Loon, SIP008:
 		return ""
 	default:
-		panic("未知订阅格式：" + string(f))
+		return ""
 	}
 }
 
@@ -365,6 +365,6 @@ func (c Client) supports(s *db.Server) bool {
 	case SIP008:
 		return !config.Is2022()
 	default:
-		panic("未知订阅格式：" + string(c.Format))
+		return false
 	}
 }

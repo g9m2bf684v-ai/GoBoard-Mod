@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
+
+	"goboard/internal/httpx"
 )
 
 // xboardVariables 把 Xboard 的模板变量换成本程序的写法。
@@ -26,9 +28,9 @@ func (f Format) FromXboard(content string) (string, error) {
 	case Surge, Surfboard:
 		return content, nil
 	case Links, Shadowrocket, QuantumultX, Loon, SIP008:
-		panic("该格式没有模板：" + string(f))
+		return "", httpx.ErrNotFound
 	default:
-		panic("未知订阅格式：" + string(f))
+		return "", httpx.Invalidf("未知订阅格式：%s", f)
 	}
 }
 

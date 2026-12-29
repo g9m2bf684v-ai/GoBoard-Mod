@@ -166,6 +166,7 @@ export function ExternalNodesPage() {
       </QueryView>
       {(dialog?.kind === "create" || dialog?.kind === "edit") && (
         <ExternalNodeModal
+          key={dialog.kind === "edit" ? `edit-${dialog.node.id}` : "create"}
           node={dialog.kind === "edit" ? dialog.node : undefined}
           groups={data?.groups ?? []}
           plans={data?.plans ?? []}
@@ -405,7 +406,7 @@ function ExternalNodesTab({
             cell: (node) => (
               <span className="grid gap-1">
                 <bdi className="font-medium">{node.name}</bdi>
-                <span className="font-mono text-xs text-muted-foreground">
+                <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
                   {node.host}:{node.port}
                 </span>
                 <span className="flex flex-wrap gap-1 text-xs">
@@ -610,7 +611,7 @@ function ExternalMonitorTab({
             long: true,
             cell: (node) => (
               <span className="grid gap-0.5">
-                <span className="font-mono text-xs">
+                <span className="font-mono text-xs wrap-anywhere">
                   {node.host}:{node.port}
                 </span>
                 {node.ddns_enabled &&

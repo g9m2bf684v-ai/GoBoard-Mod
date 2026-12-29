@@ -228,7 +228,7 @@ func (s *Subscriptions) Render(ctx context.Context, user *db.User, client subscr
 	case StatusBanned:
 		return Subscription{}, httpx.ErrNotFound
 	default:
-		panic("未知用户状态：" + string(StatusOf(user, now)))
+		return Subscription{}, fmt.Errorf("未知用户状态：%s", StatusOf(user, now))
 	}
 	body, contentType, err := r.Render()
 	if err != nil {

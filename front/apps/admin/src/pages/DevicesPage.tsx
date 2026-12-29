@@ -1,3 +1,4 @@
+import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog } from "@goboard/shared/components/dialog"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
@@ -107,13 +108,14 @@ export function DevicesPage() {
               ]}
               actions={(row) =>
                 row.status === 1 ? (
-                  <button
-                    type="button"
-                    className="text-sm text-destructive hover:underline"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => setKicking(row)}
                   >
                     {t("踢出")}
-                  </button>
+                  </Button>
                 ) : null
               }
             />

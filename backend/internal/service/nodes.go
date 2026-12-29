@@ -158,7 +158,7 @@ func credentialFormat(server *db.Server) string {
 	case node.Mieru, node.Naive, node.Socks:
 		return "username"
 	default:
-		panic("未知节点协议：" + string(server.Protocol))
+		return "unknown:" + string(server.Protocol)
 	}
 }
 

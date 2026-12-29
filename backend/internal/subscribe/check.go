@@ -183,10 +183,8 @@ func (f Format) groupTypes() []string {
 			"direct", "selector", "urltest", "socks", "http", "shadowsocks", "vmess", "trojan", "naive", "hysteria", "shadowtls",
 			"vless", "tuic", "hysteria2", "anytls", "wireguard", "tor", "ssh",
 		}
-	case Links, Shadowrocket, QuantumultX, Loon, SIP008:
-		panic("该格式没有模板：" + string(f))
 	default:
-		panic("未知订阅格式：" + string(f))
+		return nil
 	}
 }
 
@@ -219,10 +217,8 @@ func (f Format) ruleTypes() []string {
 		return surgeRules
 	case Surfboard:
 		return surfboardRules
-	case SingBox, Links, Shadowrocket, QuantumultX, Loon, SIP008:
-		panic("该格式没有逐行的规则：" + string(f))
 	default:
-		panic("未知订阅格式：" + string(f))
+		return nil
 	}
 }
 

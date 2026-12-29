@@ -153,9 +153,9 @@ export function ServerFormModal({
 }
 
 function ExistingServer({ id, ...props }: ServerFormProps & { id: number }) {
-  const server = useQuery((signal) => serversApi.get(id, signal))
+  const server = useQuery((signal) => serversApi.get(id, signal), String(id))
 
-  if (server.data) return <ServerEditor server={server.data} {...props} />
+  if (server.data) return <ServerEditor key={server.data.id} server={server.data} {...props} />
   return (
     <Modal title={t("编辑节点")} className="max-w-3xl" onClose={props.onClose}>
       <ModalBody>
@@ -1093,14 +1093,12 @@ function RateRangesSection({ form, set }: EditorProps) {
       open={rateRanges.length > 0}
     >
       {rateRanges.map((range, index) => (
-        <fieldset
+        <section
           // 时段没有稳定标识，输入框都是受控的，用序号不会错位
           key={index}
+          aria-label={t("时段 {{number}}", { number: index + 1 })}
           className="grid min-w-0 grid-cols-2 items-end gap-3 rounded-lg border p-3 sm:col-span-2 sm:grid-cols-[1fr_1fr_1fr_auto]"
         >
-          <legend className="sr-only">
-            {t("时段 {{number}}", { number: index + 1 })}
-          </legend>
           <InputField
             label={t("开始时间")}
             type="time"
@@ -1133,7 +1131,7 @@ function RateRangesSection({ form, set }: EditorProps) {
           >
             <Trash2 />
           </Button>
-        </fieldset>
+        </section>
       ))}
       {rateRanges.length < 24 && (
         <Button
@@ -1219,12 +1217,15 @@ function LimitSection({
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <fieldset className="grid min-w-0 gap-4 border-t pt-4 first:border-0 first:pt-0 sm:col-span-2 sm:grid-cols-2">
-      <legend className="float-left text-sm font-semibold sm:col-span-2">
+    <section
+      aria-label={title}
+      className="grid w-full min-w-0 gap-4 border-t pt-4 first:border-0 first:pt-0 sm:col-span-2 sm:grid-cols-2"
+    >
+      <h3 className="w-full min-w-fit whitespace-nowrap text-sm font-semibold sm:col-span-2">
         {title}
-      </legend>
+      </h3>
       {children}
-    </fieldset>
+    </section>
   )
 }
 
@@ -1245,7 +1246,7 @@ function FoldedSection({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-md text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/60 compact:min-h-9 [&::-webkit-details-marker]:hidden">
-        {title}
+        <span className="min-w-fit whitespace-nowrap">{title}</span>
         <ChevronDown
           aria-hidden
           className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"

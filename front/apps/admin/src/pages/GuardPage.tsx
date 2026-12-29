@@ -21,6 +21,7 @@ import { t } from "@goboard/shared/lib/i18n"
 import {
   Cloud,
   Globe2,
+  LoaderCircle,
   LockKeyhole,
   Plus,
   RefreshCw,
@@ -396,6 +397,9 @@ function GuardSaveFooter({
   return (
     <div className="mt-4 flex flex-wrap items-center gap-3 border-t pt-4">
       <Button disabled={pending} onClick={onSave}>
+        {pending && (
+          <LoaderCircle className="size-4 animate-spin" aria-hidden />
+        )}
         {pending ? t("提交中…") : t("保存")}
       </Button>
       <FormError>{error}</FormError>

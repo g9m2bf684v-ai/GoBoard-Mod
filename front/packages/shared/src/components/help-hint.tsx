@@ -18,7 +18,7 @@ export function HelpHint({
             <button
               type="button"
               aria-label={label}
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/60 compact:size-6"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/60 compact:size-6"
             >
               <CircleHelp className="size-4" aria-hidden />
             </button>

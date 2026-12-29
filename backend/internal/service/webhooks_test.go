@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"goboard/internal/publicnet"
 )
 
 func TestWebhookSendSignsPayload(t *testing.T) {
@@ -45,5 +48,29 @@ func TestWebhookSendSignsPayload(t *testing.T) {
 	var payload webhookJobPayload
 	if err := json.Unmarshal(body, &payload); err != nil || payload.Event != webhookEventOrder {
 		t.Fatalf("payload = %s, %v", body, err)
+	}
+}
+
+func TestWebhookRejectsPrivateDestination(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	settings := &SettingsStore{}
+	settings.current.Store(&Settings{Plugins: PluginSettings{
+		WebhookEnabled: true, WebhookURL: srv.URL, WebhookSecret: "0123456789abcdef",
+		WebhookEvents: []string{webhookEventOrder},
+	}})
+	wh := &Webhooks{
+		settings: settings,
+		client: &http.Client{
+			Timeout:   time.Second,
+			Transport: publicnet.NewTransport(),
+		},
+	}
+	if err := wh.send(context.Background(), settings.Get().Plugins, webhookJobPayload{
+		Event: webhookEventOrder, Data: json.RawMessage(`{}`),
+	}); err == nil {
+		t.Fatal("webhook test reached a loopback destination")
 	}
 }

@@ -64,7 +64,11 @@ that:
   documentation and reserved ranges;
 - re-checks the destination on every redirect;
 - disables environment proxies;
-- enforces a 10 MB body limit and a 12 second timeout.
+- reuses the same `publicnet` policy as payments, webhooks, backups, DoH and external node
+  health/DDNS requests;
+- enforces a 5 MB body limit and a 12 second timeout, and caps merged external nodes at
+  500 per subscription (5,000 per source cache). Regular-expression filters use Go's
+  RE2 engine, so they are linear-time and cannot trigger catastrophic backtracking.
 
 The full parsed node list is cached in bounded process memory (64 sources). Prefix,
 exclude-regex and UA filtering are applied on each request, so two users with different

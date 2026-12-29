@@ -38,7 +38,7 @@ export function PageHeader({
     >
       <div className="grid min-w-0 gap-1">
         {!reported && (
-          <h1 className="min-w-0 text-xl font-semibold wrap-anywhere">
+          <h1 className="w-full min-w-0 text-xl font-semibold wrap-anywhere">
             {title}
           </h1>
         )}

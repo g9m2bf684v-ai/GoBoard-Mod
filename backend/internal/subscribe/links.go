@@ -219,14 +219,12 @@ func (l link) stream() url.Values {
 			q.Set("host", c.XHTTPSettings.Host)
 		}
 		if c.XHTTPSettings.Extra != nil {
-			extra, err := json.Marshal(c.XHTTPSettings.Extra)
-			if err != nil {
-				panic(err)
+			if extra, err := json.Marshal(c.XHTTPSettings.Extra); err == nil {
+				q.Set("extra", string(extra))
 			}
-			q.Set("extra", string(extra))
 		}
 	default:
-		panic("未知传输方式：" + c.StreamType)
+		// Unknown transports are rejected before rendering; keep the link valid.
 	}
 	return q
 }

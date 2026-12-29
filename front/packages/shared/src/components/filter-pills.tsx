@@ -54,7 +54,7 @@ export function FilterPills<T extends string>({
       aria-label={label}
       onScroll={checkMore}
       className={cn(
-        "flex [scrollbar-width:none] gap-2 overflow-x-auto overflow-y-hidden pb-0.5",
+        "flex touch-pan-x [scrollbar-width:none] gap-2 overflow-x-auto overflow-y-hidden pb-0.5 overscroll-x-contain scroll-smooth",
         more &&
           "mask-r-from-[calc(100%-3rem)] rtl:mask-r-from-100% rtl:mask-l-from-[calc(100%-3rem)]",
         className

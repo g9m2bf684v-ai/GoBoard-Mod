@@ -54,7 +54,8 @@ func Load() (*Config, error) {
 
 	var err error
 	if c.MySQL, err = ParseDSN(os.Getenv("GOBOARD_DSN")); err != nil {
-		return nil, fmt.Errorf("GOBOARD_DSN 不正确：%w", err)
+		// Parse errors can echo the DSN, including the database password.
+		return nil, errors.New("GOBOARD_DSN 不正确，格式为 user:password@tcp(host:3306)/database")
 	}
 	c.MaxDBConns, err = strconv.Atoi(cmp.Or(os.Getenv("GOBOARD_DB_MAX_CONNS"), "20"))
 	if err != nil || c.MaxDBConns < 2 {

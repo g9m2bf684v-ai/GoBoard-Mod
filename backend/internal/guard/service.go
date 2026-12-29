@@ -19,33 +19,18 @@ import (
 	"syscall"
 	"time"
 
+	"goboard/internal/publicnet"
 	"goboard/internal/store"
 	"goboard/internal/store/db"
 )
 
 const (
 	defaultFetchUA         = "ClashforWindows/0.20.39 clash.meta/v1.18.0"
-	maxFetchBytes          = 10 << 20
+	maxFetchBytes          = 5 << 20
 	maxCacheItems          = 64
 	maxExternalClashNodes  = 500
 	maxExternalClashCached = 5000
 )
-
-var privateNets = func() []netip.Prefix {
-	cidrs := []string{
-		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
-		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15",
-		"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
-		"::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
-	}
-	out := make([]netip.Prefix, 0, len(cidrs))
-	for _, raw := range cidrs {
-		if p, err := netip.ParsePrefix(raw); err == nil {
-			out = append(out, p)
-		}
-	}
-	return out
-}()
 
 // Service owns the in-memory external Clash cache and merges/filters nodes per
 // subscription request. No Redis is used.
@@ -73,12 +58,7 @@ type cacheEntry struct {
 }
 
 func New(s *store.Store) *Service {
-	svc := &Service{
-		store: s, now: time.Now, cache: map[string]cacheEntry{},
-		dohCache: map[string]dohCacheEntry{}, dohFailures: map[string]time.Time{},
-		dohPending: map[string]bool{}, dohSem: make(chan struct{}, dohWarmWorkers),
-	}
-	svc.resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	return newService(s, func(ctx context.Context, host string) ([]netip.Addr, error) {
 		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 		if err != nil {
 			return nil, err
@@ -90,23 +70,25 @@ func New(s *store.Store) *Service {
 			}
 		}
 		return out, nil
+	})
+}
+
+func newService(s *store.Store, resolve func(context.Context, string) ([]netip.Addr, error)) *Service {
+	svc := &Service{
+		store: s, now: time.Now, cache: map[string]cacheEntry{},
+		dohCache: map[string]dohCacheEntry{}, dohFailures: map[string]time.Time{},
+		dohPending: map[string]bool{}, dohSem: make(chan struct{}, dohWarmWorkers),
+		resolve: resolve,
 	}
 	svc.client = safeHTTPClient(svc.resolve)
 	return svc
 }
 
-// Clone of New for package tests.
+// newForTest uses a fixed public resolver so package tests never hit real DNS.
 func newForTest(s *store.Store) *Service {
-	svc := &Service{
-		store: s, now: time.Now, cache: map[string]cacheEntry{},
-		dohCache: map[string]dohCacheEntry{}, dohFailures: map[string]time.Time{},
-		dohPending: map[string]bool{}, dohSem: make(chan struct{}, dohWarmWorkers),
-	}
-	svc.resolve = func(context.Context, string) ([]netip.Addr, error) {
+	return newService(s, func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
-	}
-	svc.client = safeHTTPClient(svc.resolve)
-	return svc
+	})
 }
 
 func safeHTTPClient(resolve func(context.Context, string) ([]netip.Addr, error)) *http.Client {
@@ -128,7 +110,7 @@ func safeHTTPClient(resolve func(context.Context, string) ([]netip.Addr, error))
 			if len(via) >= 5 {
 				return errors.New("重定向次数过多")
 			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+			if (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.User != nil {
 				return errors.New("不支持的重定向协议")
 			}
 			ctx := req.Context()
@@ -146,18 +128,10 @@ func safeHTTPClient(resolve func(context.Context, string) ([]netip.Addr, error))
 	}
 }
 
+// blockedIP delegates to the shared policy used by every outbound subsystem,
+// including IPv4-mapped addresses and NAT64 prefixes.
 func blockedIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsValid() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsPrivate() {
-		return true
-	}
-	for _, p := range privateNets {
-		if p.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return !publicnet.Allowed(ip)
 }
 
 // TestClash fetches a rule's URL and returns the parsed node names. It is used by the
@@ -207,7 +181,11 @@ func (s *Service) fetchClash(ctx context.Context, rule ExternalClashRule) ([]db.
 	nodes, err := s.fetchAndParse(ctx, rawURL, fetchUA)
 	if err != nil {
 		if ok {
-			slog.WarnContext(ctx, "刷新外部 Clash 失败，使用旧缓存", "url", rawURL, "err", err)
+			host := ""
+			if u, parseErr := url.Parse(rawURL); parseErr == nil {
+				host = u.Host
+			}
+			slog.WarnContext(ctx, "刷新外部 Clash 失败，使用旧缓存", "host", host, "err", err)
 			s.warmNodesDoH(entry.nodes, doh)
 			return cloneServers(entry.nodes), nil
 		}
@@ -277,6 +255,11 @@ func (s *Service) fetchAndParse(ctx context.Context, rawURL, fetchUA string) ([]
 	req.Header.Set("Accept", "application/yaml, text/yaml, text/plain, */*")
 	resp, err := s.client.Do(req)
 	if err != nil {
+		// A url.Error embeds the complete URL, including any query token.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && urlErr.Err != nil {
+			err = urlErr.Err
+		}
 		return nil, fmt.Errorf("外部订阅请求失败: %w", err)
 	}
 	defer resp.Body.Close()
@@ -288,7 +271,7 @@ func (s *Service) fetchAndParse(ctx context.Context, rawURL, fetchUA string) ([]
 		return nil, err
 	}
 	if len(body) > maxFetchBytes {
-		return nil, errors.New("外部订阅内容过大，超过 10MB 限制")
+		return nil, errors.New("外部订阅内容过大，超过 5MB 限制")
 	}
 	nodes, err := ParseClash(body)
 	if err != nil {

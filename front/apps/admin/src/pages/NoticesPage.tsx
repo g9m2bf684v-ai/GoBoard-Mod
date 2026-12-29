@@ -161,7 +161,7 @@ function NoticeDialogs({
 }
 
 function ExistingNotice({ id, ...props }: DialogProps & { id: number }) {
-  const notice = useQuery((signal) => noticesApi.get(id, signal))
+  const notice = useQuery((signal) => noticesApi.get(id, signal), String(id))
 
   if (notice.data) return <NoticeForm notice={notice.data} {...props} />
   return (

@@ -188,6 +188,7 @@ function PaymentDialogs({
     case "edit":
       return (
         <PaymentForm
+          key={dialog.payment.id}
           payment={dialog.payment}
           gateways={gateways}
           onDone={onDone}

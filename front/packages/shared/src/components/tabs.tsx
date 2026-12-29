@@ -66,7 +66,7 @@ export function Tabs({
         aria-label={label}
         onScroll={checkMore}
         className={cn(
-          "mb-4 flex [scrollbar-width:none] items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full bg-muted/70 p-1",
+          "mb-4 flex touch-pan-x [scrollbar-width:none] items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full bg-muted/70 p-1 overscroll-x-contain scroll-smooth",
           more &&
             "mask-r-from-[calc(100%-3rem)] rtl:mask-r-from-100% rtl:mask-l-from-[calc(100%-3rem)]"
         )}

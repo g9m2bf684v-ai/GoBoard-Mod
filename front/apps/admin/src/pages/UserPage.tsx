@@ -375,7 +375,7 @@ function Overview({ user }: { user: UserDetail }) {
 
 function TrafficRecords({ id }: { id: number }) {
   const { page, setPage } = useListParams()
-  const traffic = useQuery((signal) => usersApi.traffic(id, signal))
+  const traffic = useQuery((signal) => usersApi.traffic(id, signal), String(id))
   return (
     <QueryView query={traffic}>
       {(days) => {
@@ -597,7 +597,7 @@ function Commissions({ id }: { id: number }) {
 }
 
 function Sessions({ id }: { id: number }) {
-  const sessions = useQuery((signal) => usersApi.sessions(id, signal))
+  const sessions = useQuery((signal) => usersApi.sessions(id, signal), String(id))
   const [revoking, setRevoking] = useState<UserSession | "all">()
   const device = (session: UserSession) =>
     UserAgent.describe(session.user_agent) || t("未知设备")

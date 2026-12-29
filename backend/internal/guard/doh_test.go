@@ -13,6 +13,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"goboard/internal/node"
+	"goboard/internal/publicnet"
 	"goboard/internal/store/db"
 )
 
@@ -147,5 +148,13 @@ func TestNormalizeExternalClashDoHAndDomainRewrite(t *testing.T) {
 	settings.DomainRewriteRules = []DomainRewriteRule{{UA: "Clash", Domain: "node.example.com", IP: "203.0.113.9"}}
 	if err := settings.Normalize(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDoHPrivateEndpointIsBlocked(t *testing.T) {
+	svc := newForTest(nil)
+	svc.client = &http.Client{Timeout: 2 * time.Second, Transport: publicnet.NewTransport()}
+	if _, ok := svc.lookupDoH(context.Background(), "https://127.0.0.1/dns-query", "node.example.com"); ok {
+		t.Fatal("DoH resolver accepted a loopback endpoint")
 	}
 }

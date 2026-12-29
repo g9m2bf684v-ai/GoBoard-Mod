@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"embed"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -36,10 +35,8 @@ func (f Format) Variables() []string {
 		return []string{varNodes, varSiteName, varSubscribeHost}
 	case Surge, Surfboard:
 		return []string{varProxies, varNodes, varSiteName, varSubscribeHost, varSubscribeURL, varSubscribeInfo}
-	case Links, Shadowrocket, QuantumultX, Loon, SIP008:
-		return nil
 	default:
-		panic("未知订阅格式：" + string(f))
+		return nil
 	}
 }
 
@@ -61,13 +58,13 @@ func (f Format) DefaultTemplate() string {
 	case Surfboard:
 		file = "surfboard.conf"
 	case Links, Shadowrocket, QuantumultX, Loon, SIP008:
-		panic("该格式没有模板：" + string(f))
+		return ""
 	default:
-		panic("未知订阅格式：" + string(f))
+		return ""
 	}
 	b, err := templateFiles.ReadFile("templates/" + file)
 	if err != nil {
-		panic(err)
+		return ""
 	}
 	return string(b)
 }
@@ -153,7 +150,7 @@ func (f Format) NewTemplate(content string) (*Template, error) {
 	case Links, Shadowrocket, QuantumultX, Loon, SIP008:
 		return nil, httpx.ErrNotFound
 	default:
-		panic("未知订阅格式：" + string(f))
+		return nil, httpx.Invalidf("未知订阅格式：%s", f)
 	}
 	if err != nil {
 		return nil, err
@@ -186,10 +183,8 @@ func (t *Template) names(siteName string) (site string, reserved []string) {
 	case Surge, Surfboard:
 		site = lineName(site)
 	case SingBox:
-	case Links, Shadowrocket, QuantumultX, Loon, SIP008:
-		panic("该格式没有模板：" + string(t.format))
 	default:
-		panic("未知订阅格式：" + string(t.format))
+		// No template or unknown format: keep the printable site name.
 	}
 	site = cmp.Or(site, "站点")
 	base := site
@@ -415,7 +410,7 @@ func encodeJSON(v any) string {
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		panic(fmt.Sprintf("无法编码为 JSON：%v", err))
+		return "null"
 	}
 	return strings.TrimSuffix(b.String(), "\n")
 }

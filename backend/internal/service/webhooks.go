@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -134,6 +135,12 @@ func (w *Webhooks) send(ctx context.Context, settings PluginSettings, payload we
 	req.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
 	resp, err := w.client.Do(req)
 	if err != nil {
+		// url.Error also contains the administrator-supplied URL, which may carry
+		// a token in its query string.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && urlErr.Err != nil {
+			err = urlErr.Err
+		}
 		return fmt.Errorf("Webhook 推送失败: %w", err)
 	}
 	defer resp.Body.Close()

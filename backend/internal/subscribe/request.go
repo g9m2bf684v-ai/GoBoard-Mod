@@ -3,6 +3,7 @@ package subscribe
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -40,7 +41,17 @@ const (
 )
 
 // Render 返回订阅内容。单个节点出错时略过该节点，不影响其余节点。
+// 渲染层还会兜底 recover，避免异常节点数据或模板让整个订阅请求崩溃。
 func (r *Request) Render() (body []byte, contentType string, err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			body, contentType = nil, "text/plain; charset=utf-8"
+			err = fmt.Errorf("订阅渲染失败: %v", value)
+		}
+	}()
+	if r == nil || r.User == nil {
+		return nil, "text/plain; charset=utf-8", fmt.Errorf("订阅缺少用户")
+	}
 	switch r.Client.Format {
 	case Links:
 		body = r.links()
@@ -59,7 +70,7 @@ func (r *Request) Render() (body []byte, contentType string, err error) {
 	case SIP008:
 		body, err = r.sip008()
 	default:
-		panic("未知订阅格式：" + string(r.Client.Format))
+		return nil, "text/plain; charset=utf-8", fmt.Errorf("未知订阅格式：%s", r.Client.Format)
 	}
 	return body, r.Client.Format.contentType(), err
 }
@@ -139,6 +150,9 @@ func (e endpoint) reality() (key, shortID string, err error) {
 		}
 		publicKeys.Add(c.PrivateKey, key)
 	}
+	if len(c.ShortIDs) == 0 {
+		return "", "", errors.New("Reality 节点缺少 Short ID")
+	}
 	return key, c.ShortIDs[0], nil
 }
 
@@ -147,6 +161,18 @@ type entry[T any] struct {
 	name  string
 	note  bool
 	value T
+}
+
+// renderEntry isolates a renderer panic for one malformed node. The bad node is
+// skipped and the rest of the subscription still renders.
+func renderEntry[T any](render func(endpoint) (T, bool, error), e endpoint) (value T, ok bool, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			ok = false
+			err = fmt.Errorf("节点渲染异常: %v", recovered)
+		}
+	}()
+	return render(e)
 }
 
 // collect 渲染客户端支持的全部节点，提示排在最前。提示沿用第一个节点的参数，误选后仍能上网；没有节点时使用一个连不上的地址。
@@ -162,7 +188,7 @@ func collect[T any](r *Request, clean func(string) string, render func(endpoint)
 	entries := make([]entry[T], 0, len(r.Notes)+len(r.Servers))
 	add := func(e endpoint, name string, note bool) bool {
 		e.name = names.unique(cmp.Or(clean(printable(name)), "节点"))
-		value, ok, err := render(e)
+		value, ok, err := renderEntry(render, e)
 		if err != nil {
 			slog.Error("节点无法写入订阅", "server", e.server.ID, "format", r.Client.Format, "err", err)
 		}
@@ -257,7 +283,7 @@ func protocolLabel(p node.Protocol) string {
 	case node.Socks:
 		return "SOCKS"
 	default:
-		panic("未知节点协议：" + string(p))
+		return string(p)
 	}
 }
 

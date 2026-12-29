@@ -14,7 +14,9 @@ export class ApiError extends Error {
   }
 
   static messageOf(error: unknown): string {
-    return error instanceof ApiError ? error.message : t("操作失败，请稍后重试")
+    return error instanceof ApiError && error.message !== ""
+      ? error.message
+      : t("操作失败，请稍后重试")
   }
 
   static fromBody(status: number, body: unknown): ApiError {

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"fmt"
 	"strings"
 
 	"goboard/internal/httpx"
@@ -77,16 +76,4 @@ func encryptSubscription(body []byte, settings SubscribeSettings, userID, planID
 func pkcs7Pad(b []byte, size int) []byte {
 	n := size - len(b)%size
 	return append(append([]byte{}, b...), bytes.Repeat([]byte{byte(n)}, n)...)
-}
-
-// describeEncryption is used by tests and diagnostics without exposing key bytes.
-func describeEncryption(key string) string {
-	switch len([]byte(key)) {
-	case 16:
-		return "aes-128-cbc"
-	case 32:
-		return "aes-256-cbc"
-	default:
-		return fmt.Sprintf("invalid-%d", len([]byte(key)))
-	}
 }

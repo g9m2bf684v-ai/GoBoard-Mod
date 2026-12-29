@@ -57,7 +57,7 @@ func (c *Captcha) Check(ctx context.Context, token, ip string) error {
 	case CaptchaTurnstile:
 		secret = s.TurnstileSecretKey
 	default:
-		panic("未知人机验证类型：" + string(s.CaptchaType))
+		return httpx.Invalid("未知人机验证类型")
 	}
 	result, err := c.verify(ctx, c.VerifyURLs[s.CaptchaType], url.Values{"secret": {string(secret)}, "response": {token}, "remoteip": {ip}})
 	if err != nil {

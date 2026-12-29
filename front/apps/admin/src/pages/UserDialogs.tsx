@@ -278,7 +278,7 @@ function EditDialog({
   onDone,
   onClose,
 }: DialogProps & { id: number; plans: Plan[] }) {
-  const user = useQuery((signal) => usersApi.get(id, signal))
+  const user = useQuery((signal) => usersApi.get(id, signal), String(id))
   if (user.data) {
     return (
       <EditForm
@@ -533,10 +533,15 @@ function BalanceDialog({
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <fieldset className="grid min-w-0 content-start gap-4 sm:col-span-2 sm:grid-cols-2">
-      <legend className="mb-3 w-full border-b pb-2 font-medium">{title}</legend>
+    <section
+      aria-label={title}
+      className="grid min-w-0 content-start gap-4 sm:col-span-2 sm:grid-cols-2"
+    >
+      <h3 className="mb-3 w-full min-w-fit border-b pb-2 font-medium whitespace-nowrap sm:col-span-2">
+        {title}
+      </h3>
       {children}
-    </fieldset>
+    </section>
   )
 }
 

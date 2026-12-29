@@ -421,7 +421,7 @@ func clashStream(p map[string]any, e endpoint) {
 	case node.StreamXHTTP:
 		p["xhttp-opts"] = clashXHTTP(c.XHTTPSettings)
 	default:
-		panic("未知传输方式：" + c.StreamType)
+		// Unknown transports are rejected before rendering.
 	}
 }
 

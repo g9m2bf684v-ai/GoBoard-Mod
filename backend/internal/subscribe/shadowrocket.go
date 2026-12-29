@@ -107,7 +107,7 @@ func (l rocketLink) setTransport(q url.Values) {
 			q.Set("obfsParam", c.XHTTPSettings.Host)
 		}
 	default:
-		panic("未知传输方式：" + c.StreamType)
+		// Unknown transports are rejected before rendering.
 	}
 }
 

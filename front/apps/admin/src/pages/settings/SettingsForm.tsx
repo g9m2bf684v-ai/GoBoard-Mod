@@ -7,6 +7,7 @@ import { useAction } from "@goboard/shared/hooks/use-action"
 import { useFormLock } from "@goboard/shared/hooks/use-form-lock"
 import { FormValues } from "@goboard/shared/lib/form-values"
 import { t } from "@goboard/shared/lib/i18n"
+import { LoaderCircle } from "lucide-react"
 import {
   Fragment,
   useEffect,
@@ -196,6 +197,9 @@ export function SettingsForm<Group extends SettingsGroup>({
               disabled={pending}
               className="max-sm:w-full"
             >
+              {pending && (
+                <LoaderCircle className="size-4 animate-spin" aria-hidden />
+              )}
               {pending ? t("提交中…") : t("保存")}
             </Button>
             <FormError>{error}</FormError>
@@ -228,7 +232,7 @@ export function Section({
 }) {
   return (
     <section className="grid gap-4 not-first:border-t not-first:pt-6 sm:grid-cols-2">
-      <h2 className="font-medium sm:col-span-2">{title}</h2>
+      <h2 className="w-full min-w-fit font-medium whitespace-nowrap sm:col-span-2">{title}</h2>
       {children}
     </section>
   )

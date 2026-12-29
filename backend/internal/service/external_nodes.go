@@ -29,10 +29,7 @@ import (
 	"goboard/internal/store/db"
 )
 
-const (
-	externalCFTokenMask = "********"
-	externalScanDefault = 60 * time.Second
-)
+const externalCFTokenMask = "********"
 
 // externalNodeConfig is the JSON stored in v2_server_external.config. It is a
 // serialized node/endpoint pair so subscriptions can reuse all existing protocol
@@ -158,16 +155,56 @@ type ExternalNodes struct {
 	settings *SettingsStore
 	now      func() time.Time
 	lastScan atomic.Int64
-	locks    sync.Map // int64 -> *sync.Mutex
+	locks    keyedLocks
+}
+
+// keyedLocks serializes work for one node without keeping a mutex entry for
+// every node that ever existed.
+type keyedLocks struct {
+	mu    sync.Mutex
+	locks map[int64]*refLock
+}
+
+type refLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (k *keyedLocks) forget(id int64) {
+	k.mu.Lock()
+	if lock := k.locks[id]; lock != nil && lock.refs == 0 {
+		delete(k.locks, id)
+	}
+	k.mu.Unlock()
+}
+
+func (k *keyedLocks) acquire(id int64) func() {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = map[int64]*refLock{}
+	}
+	lock := k.locks[id]
+	if lock == nil {
+		lock = &refLock{}
+		k.locks[id] = lock
+	}
+	lock.refs++
+	k.mu.Unlock()
+
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		k.mu.Lock()
+		lock.refs--
+		if lock.refs == 0 {
+			delete(k.locks, id)
+		}
+		k.mu.Unlock()
+	}
 }
 
 func NewExternalNodes(s *store.Store, settings *SettingsStore) *ExternalNodes {
 	return &ExternalNodes{store: s, settings: settings, now: time.Now}
-}
-
-func (s *ExternalNodes) nodeLock(id int64) *sync.Mutex {
-	v, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
-	return v.(*sync.Mutex)
 }
 
 var externalNodeColumns = `id, name, group_ids, plan_ids, config, visible, node_group_id, sort, allow_private,
@@ -703,7 +740,7 @@ func (s *ExternalNodes) Delete(ctx context.Context, id int64) error {
 	if n == 0 {
 		return httpx.ErrNotFound
 	}
-	s.locks.Delete(id)
+	s.locks.forget(id)
 	return nil
 }
 
@@ -859,9 +896,8 @@ func (s *ExternalNodes) RunDue(ctx context.Context) error {
 					slog.ErrorContext(ctx, "外部节点后台任务崩溃", "node", n.ID, "panic", v, "stack", string(debug.Stack()))
 				}
 			}()
-			lock := s.nodeLock(n.ID)
-			lock.Lock()
-			defer lock.Unlock()
+			unlock := s.locks.acquire(n.ID)
+			defer unlock()
 			if ddnsDue {
 				if err := s.syncDDNSLocked(ctx, &n); err != nil {
 					slog.WarnContext(ctx, "外部节点 DDNS 同步失败", "node", n.ID, "err", err)
@@ -880,9 +916,8 @@ func (s *ExternalNodes) RunDue(ctx context.Context) error {
 
 // SyncDDNSNow performs one DDNS update for an external node.
 func (s *ExternalNodes) SyncDDNSNow(ctx context.Context, id int64) error {
-	lock := s.nodeLock(id)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := s.locks.acquire(id)
+	defer unlock()
 	n, err := s.get(ctx, id)
 	if err != nil {
 		return err
@@ -895,9 +930,8 @@ func (s *ExternalNodes) SyncDDNSNow(ctx context.Context, id int64) error {
 
 // CheckHealthNow performs one health check for an external node.
 func (s *ExternalNodes) CheckHealthNow(ctx context.Context, id int64) error {
-	lock := s.nodeLock(id)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := s.locks.acquire(id)
+	defer unlock()
 	n, err := s.get(ctx, id)
 	if err != nil {
 		return err
@@ -1127,13 +1161,22 @@ func (s *ExternalNodes) cloudflareRequest(ctx context.Context, method, path, tok
 	return nil
 }
 
-func externalHTTPClient(ctx context.Context, allowPrivate bool) *http.Client {
-	timeout := 10 * time.Second
-	if deadline, ok := ctx.Deadline(); ok {
-		if remaining := time.Until(deadline); remaining > 0 && remaining < timeout {
-			timeout = remaining
-		}
+// externalHTTPClient reuses two bounded transports. Creating a fresh transport
+// per probe left idle connections and their goroutines behind; per-request
+// deadlines still come from the context and from the 10-second client timeout.
+func externalHTTPClient(_ context.Context, allowPrivate bool) *http.Client {
+	if allowPrivate {
+		return externalPrivateHTTPClient
 	}
+	return externalPublicHTTPClient
+}
+
+var (
+	externalPublicHTTPClient  = newExternalHTTPClient(false)
+	externalPrivateHTTPClient = newExternalHTTPClient(true)
+)
+
+func newExternalHTTPClient(allowPrivate bool) *http.Client {
 	transport := publicnet.NewTransport()
 	if allowPrivate {
 		if base, ok := http.DefaultTransport.(*http.Transport); ok {
@@ -1145,7 +1188,7 @@ func externalHTTPClient(ctx context.Context, allowPrivate bool) *http.Client {
 	// Never use HTTP_PROXY/HTTPS_PROXY for node probes or DDNS calls.
 	transport.Proxy = nil
 	return &http.Client{
-		Timeout:   timeout,
+		Timeout:   10 * time.Second,
 		Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse

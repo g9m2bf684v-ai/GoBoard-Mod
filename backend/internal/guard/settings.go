@@ -111,8 +111,8 @@ func (s *Settings) Normalize() error {
 		}
 		if r.URL != "" {
 			u, err := url.Parse(r.URL)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-				return httpx.Invalid("外部 Clash 地址应为 http 或 https 网址")
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+				return httpx.Invalid("外部 Clash 地址应为不含用户信息的 http 或 https 网址")
 			}
 		}
 		if r.Enabled && r.URL == "" {

@@ -226,13 +226,12 @@ function ConditionsModal({
         </SelectField>
       )}
       {drafts.map((draft, index) => (
-        <fieldset
+        <div
           key={draft.id}
+          role="group"
+          aria-label={t("条件 {{number}}", { number: index + 1 })}
           className="grid min-w-0 grid-cols-2 items-end gap-3 rounded-lg border p-3 sm:col-span-2 sm:grid-cols-[1fr_9rem_1.2fr_auto]"
         >
-          <legend className="sr-only">
-            {t("条件 {{number}}", { number: index + 1 })}
-          </legend>
           <SelectField
             label={t("字段")}
             autoFocus={draft.id >= UserConditions.max}
@@ -284,7 +283,7 @@ function ConditionsModal({
               <Trash2 />
             </Button>
           </div>
-        </fieldset>
+        </div>
       ))}
       {drafts.length < UserConditions.max && (
         <Button

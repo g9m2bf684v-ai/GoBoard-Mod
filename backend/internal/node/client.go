@@ -91,7 +91,8 @@ func (c Client) applicable(p Protocol, config Config) Client {
 			out.Host = c.Host
 		case StreamGRPC:
 		default:
-			panic("未知传输方式：" + config.StreamType)
+			// Validation normally rejects unknown transports before this point.
+			// Leave the remaining fields empty instead of crashing the process.
 		}
 		if config.Decryption != "" {
 			out.Encryption = c.Encryption
@@ -108,7 +109,7 @@ func (c Client) applicable(p Protocol, config Config) Client {
 		out.Multiplexing = c.Multiplexing
 	case Shadowsocks, Socks:
 	default:
-		panic("未知节点协议：" + string(p))
+		// Unknown protocols are rejected by Config.Normalize.
 	}
 	return out
 }

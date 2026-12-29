@@ -49,7 +49,7 @@ func (s UserStatus) label() httpx.Term {
 	case StatusBanned:
 		return httpx.Term("已封禁")
 	default:
-		panic("未知用户状态：" + string(s))
+		return httpx.Term(s)
 	}
 }
 

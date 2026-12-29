@@ -1,6 +1,6 @@
 import { AlertDialog } from "@base-ui/react/alert-dialog"
 import { Dialog } from "@base-ui/react/dialog"
-import { X } from "lucide-react"
+import { LoaderCircle, X } from "lucide-react"
 import {
   useRef,
   useState,
@@ -53,7 +53,7 @@ export function Modal({
               : popup.current
           }
           className={cn(
-            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-4rem)] w-full max-w-lg -translate-1/2 flex-col rounded-xl bg-popover text-popover-foreground shadow-xl ring-1 ring-foreground/10 outline-none sheet:inset-0 sheet:max-h-none sheet:max-w-none sheet:translate-0 sheet:rounded-none sheet:pt-[env(safe-area-inset-top)] sheet:pr-[env(safe-area-inset-right)] sheet:pb-[env(safe-area-inset-bottom)] sheet:pl-[env(safe-area-inset-left)] sheet:ring-0",
+            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-4rem)] w-full max-w-lg -translate-1/2 flex-col rounded-xl bg-popover text-popover-foreground shadow-xl ring-1 ring-foreground/10 outline-none sheet:inset-0 sheet:max-h-none sheet:max-w-none sheet:translate-0 sheet:rounded-none sheet:pt-[env(safe-area-inset-top)] sheet:pr-[env(safe-area-inset-right)] sheet:pl-[env(safe-area-inset-left)] sheet:ring-0",
             className
           )}
         >
@@ -76,11 +76,21 @@ export function Modal({
   )
 }
 
-export function ModalBody({ className, ...props }: ComponentProps<"div">) {
+export function ModalBody({
+  className,
+  footerSpace = false,
+  ...props
+}: ComponentProps<"div"> & {
+  // 表单底部有操作栏时，为移动端键盘和最后一项留出空间
+  footerSpace?: boolean
+}) {
   return (
     <div
       className={cn(
         "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4",
+        footerSpace
+          ? "pb-[calc(88px+env(safe-area-inset-bottom))] sm:pb-4"
+          : "sheet:pb-[max(1rem,env(safe-area-inset-bottom))]",
         className
       )}
       {...props}
@@ -108,6 +118,7 @@ export function FormModal({
   const { pending, error, run } = useAction()
   const form = useRef<HTMLFormElement>(null)
   const original = useRef<string>(undefined)
+  const submitting = useRef(false)
   const [discarding, setDiscarding] = useState(false)
   useFormLock(form, pending)
 
@@ -121,8 +132,12 @@ export function FormModal({
     event.preventDefault()
     // 从另一个表单中打开时，React 会让提交事件冒泡到外层表单
     event.stopPropagation()
+    if (submitting.current) return
+    submitting.current = true
     const values = new FormValues(event.currentTarget)
-    void run(() => onSubmit(values))
+    void run(() => onSubmit(values)).finally(() => {
+      submitting.current = false
+    })
   }
 
   return (
@@ -136,10 +151,13 @@ export function FormModal({
         className="flex min-h-0 flex-1 flex-col"
         onSubmit={handleSubmit}
       >
-        <ModalBody className="grid content-start gap-4 sm:grid-cols-2">
+        <ModalBody
+          footerSpace
+          className="grid content-start gap-4 sm:grid-cols-2"
+        >
           {children}
         </ModalBody>
-        <div className="grid shrink-0 gap-2 border-t p-3">
+        <div className="sticky bottom-0 z-10 grid shrink-0 gap-2 border-t bg-popover px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <FormError>{error}</FormError>
           <div className="flex justify-end gap-2">
             <Button variant="outline" disabled={pending} onClick={handleClose}>
@@ -150,8 +168,12 @@ export function FormModal({
               variant={destructive ? "destructive" : "default"}
               focusableWhenDisabled
               disabled={pending}
+              aria-busy={pending}
               className="sheet:flex-1"
             >
+              {pending && (
+                <LoaderCircle className="size-4 animate-spin" aria-hidden />
+              )}
               {pending ? t("提交中…") : submitLabel}
             </Button>
           </div>
@@ -227,6 +249,9 @@ export function ConfirmDialog({
               disabled={pending}
               onClick={() => void run(onConfirm)}
             >
+              {pending && (
+                <LoaderCircle className="size-4 animate-spin" aria-hidden />
+              )}
               {pending ? t("处理中…") : confirmLabel}
             </Button>
           </div>

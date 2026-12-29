@@ -475,9 +475,10 @@ func singBoxTransport(e endpoint) object {
 	case node.StreamH2:
 		return object{"type": "http", "host": []string{e.host()}, "path": c.Path}
 	case node.StreamXHTTP:
-		panic("sing-box 不支持 XHTTP")
+		// sing-box does not support XHTTP; Client.supports filters it out.
+		return nil
 	default:
-		panic("未知传输方式：" + c.StreamType)
+		return nil
 	}
 }
 
@@ -527,6 +528,6 @@ func simpleObfs(c node.Config) string {
 	case node.ObfsTLS:
 		return "obfs=tls;obfs-host=" + c.Host
 	default:
-		panic("未知混淆方式：" + c.Obfs)
+		return ""
 	}
 }

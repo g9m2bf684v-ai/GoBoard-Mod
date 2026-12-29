@@ -197,6 +197,18 @@
   * {
     @apply border-border outline-ring;
   }
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+  /* clip 不创建滚动容器，避免破坏 sticky 顶栏与列表操作栏 */
+  @supports (overflow: clip) {
+    html,
+    body {
+      overflow-x: clip;
+    }
+  }
   body {
     @apply bg-background text-foreground;
   }

@@ -26,6 +26,7 @@ const (
 	dohFailureTTL  = 30 * time.Second
 	dohMaxResponse = 1 << 20
 	dohMaxCache    = 4096
+	dohMaxPending  = 512
 	dohWarmWorkers = 4
 	dohUserAgent   = "GoBoard-DoH/1.0"
 )
@@ -129,7 +130,7 @@ func (s *Service) warmDoH(endpoint, host string) {
 		s.dohMu.Unlock()
 		return
 	}
-	if s.dohPending[key] {
+	if s.dohPending[key] || len(s.dohPending) >= dohMaxPending {
 		s.dohMu.Unlock()
 		return
 	}

@@ -339,3 +339,19 @@ func TestExternalNodeSaveUpdatePreservesMaskedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExternalHTTPProtectionsBlockLoopbackWithoutTrust(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	s := &ExternalNodes{}
+	n := &ExternalNode{Protocol: node.Naive, HealthMode: "http", HealthURL: server.URL, AllowPrivate: false}
+	if err := s.probeExternalNode(context.Background(), n, time.Second); err == nil {
+		t.Fatal("health probe reached loopback without allow_private")
+	}
+	n.DDNSUpdateURL = server.URL
+	if err := s.updateGenericDDNS(context.Background(), n, "A", "203.0.113.9"); err == nil {
+		t.Fatal("DDNS update reached loopback without allow_private")
+	}
+}

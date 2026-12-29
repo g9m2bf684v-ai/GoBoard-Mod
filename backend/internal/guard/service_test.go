@@ -51,3 +51,50 @@ func TestFetchAndParseClashUsesInjectedClientForTest(t *testing.T) {
 		t.Fatalf("cache = %+v", svc.cache)
 	}
 }
+
+func TestFetchRejectsExternalClashOverFiveMegabytes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(make([]byte, maxFetchBytes+1))
+	}))
+	defer srv.Close()
+	svc := newForTest(nil)
+	svc.client = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
+	}}}
+	if _, err := svc.fetchAndParse(context.Background(), "http://93.184.216.34:8080/sub", defaultFetchUA); err == nil {
+		t.Fatal("oversized external Clash body was accepted")
+	}
+}
+
+func TestFetchRechecksPrivateRedirectTarget(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path == "/sub" {
+			http.Redirect(w, r, "http://private.example/sub-final", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	svc := newService(nil, func(_ context.Context, host string) ([]netip.Addr, error) {
+		if host == "private.example" {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}
+		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+	})
+	redirectCheck := svc.client.CheckRedirect
+	svc.client = &http.Client{
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
+		}},
+		CheckRedirect: redirectCheck,
+	}
+	if _, err := svc.fetchAndParse(context.Background(), "http://redirect.example:8080/sub", defaultFetchUA); err == nil {
+		t.Fatal("redirect to a private address was followed")
+	}
+	if hits != 1 {
+		t.Fatalf("redirect target received %d requests, want 1", hits)
+	}
+}

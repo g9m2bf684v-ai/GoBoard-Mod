@@ -29,7 +29,7 @@ function Field({
   children: ReactNode
 }) {
   return (
-    <div className={cn("grid min-w-0 content-start gap-2", className)}>
+    <div className={cn("grid w-full min-w-0 content-start gap-2", className)}>
       <Label htmlFor={id}>{label}</Label>
       {children}
     </div>
