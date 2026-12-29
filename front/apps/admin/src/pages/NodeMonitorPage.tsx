@@ -2,6 +2,7 @@ import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { Modal, ModalBody } from "@goboard/shared/components/dialog"
 import { SelectField } from "@goboard/shared/components/fields"
+import { HelpHint } from "@goboard/shared/components/help-hint"
 import { ListFilters } from "@goboard/shared/components/list-filters"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
@@ -60,10 +61,17 @@ export function NodeMonitorPage() {
     <>
       <PageHeader
         title={t("节点监控")}
-        description={t(
-          "基于节点拉取配置、上报流量与负载的数据实时查看运行状态；每 {{seconds}} 秒自动刷新。",
-          { seconds: REFRESH_MS / 1000 }
-        )}
+        description={
+          <span className="inline-flex items-start gap-1">
+            {t("实时查看节点在线状态、流量与负载。")}
+            <HelpHint label={t("说明")}>
+              {t(
+                "基于节点拉取配置、上报流量与负载的数据实时查看运行状态；每 {{seconds}} 秒自动刷新。",
+                { seconds: REFRESH_MS / 1000 }
+              )}
+            </HelpHint>
+          </span>
+        }
       />
       <QueryView query={query}>
         {() => (

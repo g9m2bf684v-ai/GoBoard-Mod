@@ -1,4 +1,5 @@
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
+import type { LucideIcon } from "lucide-react"
 import {
   useEffect,
   useLayoutEffect,
@@ -13,6 +14,8 @@ export interface Tab {
   // 写入地址栏的值
   value: string
   label: string
+  // 可选的小图标，用于分段式标签
+  icon?: LucideIcon
   content: () => ReactNode
 }
 
@@ -63,22 +66,29 @@ export function Tabs({
         aria-label={label}
         onScroll={checkMore}
         className={cn(
-          "mb-4 flex [scrollbar-width:none] gap-1 overflow-x-auto overflow-y-hidden border-b",
+          "mb-4 flex [scrollbar-width:none] items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full bg-muted/70 p-1",
           more &&
             "mask-r-from-[calc(100%-3rem)] rtl:mask-r-from-100% rtl:mask-l-from-[calc(100%-3rem)]"
         )}
       >
-        {tabs.map(({ value, label }) => (
+        {tabs.map(({ value, label, icon: Icon }) => (
           <TabsPrimitive.Tab
             key={value}
             value={value}
-            className="min-h-11 shrink-0 cursor-pointer border-b-2 border-transparent px-3 text-sm whitespace-nowrap text-muted-foreground -outline-offset-2 hover:text-foreground aria-selected:border-primary aria-selected:font-medium aria-selected:text-foreground compact:min-h-9"
+            className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm whitespace-nowrap text-muted-foreground -outline-offset-2 transition-colors hover:bg-background/60 hover:text-foreground aria-selected:bg-primary/10 aria-selected:font-medium aria-selected:text-primary compact:min-h-8 compact:px-3"
           >
+            {Icon && (
+              <Icon aria-hidden className="size-4 shrink-0" />
+            )}
             {label}
           </TabsPrimitive.Tab>
         ))}
       </TabsPrimitive.List>
-      <TabsPrimitive.Panel value={current.value} className="outline-none">
+      <TabsPrimitive.Panel
+        value={current.value}
+        data-slot="tab-panel"
+        className="min-w-0 outline-none"
+      >
         {current.content()}
       </TabsPrimitive.Panel>
     </TabsPrimitive.Root>

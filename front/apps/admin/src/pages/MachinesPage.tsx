@@ -11,7 +11,7 @@ import { Toast } from "@goboard/shared/components/toast"
 import { useQuery, type Query } from "@goboard/shared/hooks/use-query"
 import { ApiError } from "@goboard/shared/lib/api-client"
 import { t } from "@goboard/shared/lib/i18n"
-import { ArrowDown, ArrowUp, Copy, Plus, RefreshCw, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Copy, HardDrive, Plus, RefreshCw, Server, Trash2 } from "lucide-react"
 import { useState } from "react"
 
 import { serversApi, type ServerSummary } from "../api/servers"
@@ -32,12 +32,16 @@ export function MachinesPage() {
   const installScriptURL = settings.data?.server.node_install_script_url ?? ""
   return (
     <>
-      <PageHeader title={t("节点机")} />
+      <PageHeader
+        title={t("节点机")}
+        description={t("管理节点机、注册状态和 v2node 节点。")}
+      />
       <Tabs
         label={t("节点机")}
         tabs={[
           {
             value: "machines",
+            icon: HardDrive,
             label: t("Machine"),
             content: () => (
               <MachineList
@@ -53,6 +57,7 @@ export function MachinesPage() {
           },
           {
             value: "nodes",
+            icon: Server,
             label: t("v2node 节点"),
             content: () => (
               <NodeList nodes={nodes} servers={servers.data ?? []} reload={nodes.reload} />

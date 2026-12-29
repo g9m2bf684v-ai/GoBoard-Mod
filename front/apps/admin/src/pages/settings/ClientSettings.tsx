@@ -6,6 +6,7 @@ import {
   SwitchField,
   TextareaField,
 } from "@goboard/shared/components/fields"
+import { HelpHint } from "@goboard/shared/components/help-hint"
 import { t } from "@goboard/shared/lib/i18n"
 import {
   clientPlatforms,
@@ -34,11 +35,16 @@ export function ClientSettings(props: GroupProps<"client">) {
               label={t("只允许使用客户端")}
               {...fields.checked("client_only_mode")}
             />
-            <p className="text-sm text-muted-foreground sm:col-span-2">
-              {t(
-                "开启后用户端首页隐藏订阅地址、复制、二维码与一键导入，只显示下方官方客户端下载；订阅接口仍可供 App 使用。"
-              )}
-            </p>
+            <div className="flex items-start gap-1 sm:col-span-2">
+              <p className="min-w-0 text-sm text-muted-foreground">
+                {t("开启后用户端只显示官方客户端下载。")}
+              </p>
+              <HelpHint label={t("说明")}>
+                {t(
+                  "用户端首页会隐藏订阅地址、复制、二维码与一键导入，只保留下方官方客户端下载；订阅接口仍可供 App 使用。"
+                )}
+              </HelpHint>
+            </div>
           </Section>
           <Section title={t("官方客户端下载")}>
             <ClientDownloadsEditor initial={props.settings.downloads} />
@@ -51,11 +57,16 @@ export function ClientSettings(props: GroupProps<"client">) {
               placeholder={"Clash Verge=clash-verge\nShadowrocket=Shadowrocket"}
               rows={5}
             />
-            <p className="text-sm text-muted-foreground sm:col-span-2">
-              {t(
-                "下单请求的 UA 包含关键词时（不区分大小写），订单来源记为 client:名称，管理员通知中显示为 Client (名称)。"
-              )}
-            </p>
+            <div className="flex items-start gap-1 sm:col-span-2">
+              <p className="min-w-0 text-sm text-muted-foreground">
+                {t("按 UA 关键词识别下单来源。")}
+              </p>
+              <HelpHint label={t("说明")}>
+                {t(
+                  "下单请求的 UA 包含关键词时（不区分大小写），订单来源记为 client:名称，管理员通知中显示为 Client (名称)。"
+                )}
+              </HelpHint>
+            </div>
           </Section>
         </>
       )}

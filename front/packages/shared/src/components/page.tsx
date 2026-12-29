@@ -1,6 +1,12 @@
-import type { ReactNode } from "react"
+import { createContext, useContext, useLayoutEffect, type ReactNode } from "react"
+import { cn } from "cn"
 
 import { DateTime } from "../lib/date-time"
+
+// 页面可以把自己的标题交给布局层的顶栏显示，避免移动端标题重复占位。
+export const PageTitleContext = createContext<{
+  setTitle: (title: string) => void
+} | null>(null)
 
 export function PageHeader({
   title,
@@ -11,17 +17,42 @@ export function PageHeader({
   description?: ReactNode
   children?: ReactNode
 }) {
+  const pageTitle = useContext(PageTitleContext)
+  const reported = pageTitle !== null
+
+  useLayoutEffect(() => {
+    if (!pageTitle) return
+    pageTitle.setTitle(title)
+    return () => pageTitle.setTitle("")
+  }, [pageTitle, title])
+
+  if (reported && !description && !children) return null
+
   return (
-    <div className="mb-4 flex min-h-11 flex-wrap items-center justify-between gap-3">
+    <div
+      className={cn(
+        "mb-4 flex min-h-11 flex-wrap items-center justify-between gap-3",
+        reported && "max-sm:min-h-0",
+        reported && !description && "justify-end"
+      )}
+    >
       <div className="grid min-w-0 gap-1">
-        <h1 className="min-w-0 text-xl font-semibold wrap-anywhere">{title}</h1>
+        {!reported && (
+          <h1 className="min-w-0 text-xl font-semibold wrap-anywhere">
+            {title}
+          </h1>
+        )}
         {description && (
           <p className="max-w-3xl text-sm wrap-anywhere text-muted-foreground">
             {description}
           </p>
         )}
       </div>
-      {children}
+      {children && (
+        <div className="ms-auto flex shrink-0 flex-wrap items-center gap-2">
+          {children}
+        </div>
+      )}
     </div>
   )
 }

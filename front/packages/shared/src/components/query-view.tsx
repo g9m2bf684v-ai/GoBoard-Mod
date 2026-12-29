@@ -11,9 +11,12 @@ export const DataCurrent = createContext(true)
 export function QueryView<T>({
   query,
   children,
+  loading,
 }: {
   query: Query<T>
   children: (data: T) => ReactNode
+  // 可选的加载骨架；不传时使用通用加载提示
+  loading?: ReactNode
 }) {
   if (query.error !== undefined && !query.pending) {
     return (
@@ -27,7 +30,7 @@ export function QueryView<T>({
       </div>
     )
   }
-  if (query.data === undefined) return <Loading />
+  if (query.data === undefined) return loading ?? <Loading />
   return (
     <div
       aria-busy={query.pending}

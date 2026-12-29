@@ -188,7 +188,7 @@ export function SettingsForm<Group extends SettingsGroup>({
           onChange={handleChange}
         >
           <Fragment key={version}>{children(fields, draft, isDirty)}</Fragment>
-          <div className="flex flex-wrap items-center gap-3 sheet:sticky sheet:bottom-0 sheet:z-1 sheet:-mx-(--card-spacing) sheet:-mb-(--card-spacing) sheet:border-t sheet:bg-card sheet:p-(--card-spacing) sheet:pb-[max(var(--card-spacing),env(safe-area-inset-bottom))]">
+          <div className="flex flex-wrap items-center gap-3 border-t pt-4">
             <Button
               ref={submit}
               type="submit"

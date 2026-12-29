@@ -1,6 +1,12 @@
+import { Badge } from "@goboard/shared/components/status-badge"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
-import { ConfirmDialog, FormModal, Modal, ModalBody } from "@goboard/shared/components/dialog"
+import {
+  ConfirmDialog,
+  FormModal,
+  Modal,
+  ModalBody,
+} from "@goboard/shared/components/dialog"
 import {
   CheckboxField,
   InputField,
@@ -10,17 +16,36 @@ import {
   SwitchField,
   TextareaField,
 } from "@goboard/shared/components/fields"
+import { FilterPills, type FilterPillItem } from "@goboard/shared/components/filter-pills"
+import { HelpHint } from "@goboard/shared/components/help-hint"
+import { Input } from "@goboard/shared/components/input"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
-import { Badge } from "@goboard/shared/components/status-badge"
+import { ListSkeleton } from "@goboard/shared/components/skeleton"
 import { Tabs } from "@goboard/shared/components/tabs"
 import { Toast } from "@goboard/shared/components/toast"
 import { useAction } from "@goboard/shared/hooks/use-action"
-import { useAutoRefresh, useQuery } from "@goboard/shared/hooks/use-query"
+import { useAutoRefresh, useQuery, type Query } from "@goboard/shared/hooks/use-query"
 import { t } from "@goboard/shared/lib/i18n"
+import { Selections, type Selection } from "@goboard/shared/lib/list-state"
 import { protocolNames } from "@goboard/shared/lib/protocol"
-import { Trash2 } from "lucide-react"
-import { useState } from "react"
+import {
+  Activity,
+  CircleCheck,
+  FolderCog,
+  HeartPulse,
+  Link2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings as SettingsIcon,
+  Trash2,
+  TriangleAlert,
+  Upload,
+  Waypoints,
+} from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 
 import {
   externalNodeGroupsApi,
@@ -33,8 +58,13 @@ import {
 } from "../api/external-nodes"
 import { groupsApi, type Group } from "../api/groups"
 import { plansApi, type Plan } from "../api/plans"
-import { settingsApi } from "../api/settings"
-import { NumberField, Section, SettingsForm } from "./settings/SettingsForm"
+import {
+  settingsApi,
+  type ExternalSettings,
+  type ServerInfo,
+  type Settings,
+} from "../api/settings"
+import { NumberField, Section } from "./settings/SettingsForm"
 
 const refreshInterval = 30_000
 const ungrouped = "ungrouped"
@@ -43,12 +73,16 @@ type ExternalDialog =
   | { kind: "create" }
   | { kind: "edit" | "delete"; node: ExternalNode }
 
+type ExternalImportSource = "clash" | "links"
+
 type ExternalData = {
   nodes: ExternalNode[]
   groups: Group[]
   plans: Plan[]
   nodeGroups: ExternalNodeGroup[]
 }
+
+type MonitorFilter = "all" | "online" | "alert"
 
 export function ExternalNodesPage() {
   const query = useQuery(async (signal) => {
@@ -63,7 +97,7 @@ export function ExternalNodesPage() {
   useAutoRefresh(query, false, refreshInterval)
   const settings = useQuery((signal) => settingsApi.get(signal), "")
   const [dialog, setDialog] = useState<ExternalDialog>()
-  const [importOpen, setImportOpen] = useState(false)
+  const [importSource, setImportSource] = useState<ExternalImportSource>()
   const [groupsOpen, setGroupsOpen] = useState(false)
   const { pending, error, run } = useAction()
 
@@ -79,47 +113,43 @@ export function ExternalNodesPage() {
     <>
       <PageHeader
         title={t("外部节点")}
-        description={t(
-          "v2_server_external：外部订阅节点、分组、DDNS 同步与轻量健康检查。外部节点出错不会影响内部节点。"
-        )}
-      >
-        <Button variant="outline" onClick={() => setGroupsOpen(true)}>
-          {t("分组管理")}
-        </Button>
-        <Button variant="outline" onClick={() => setImportOpen(true)}>
-          {t("批量导入")}
-        </Button>
-        <Button onClick={() => setDialog({ kind: "create" })}>
-          {t("新建外部节点")}
-        </Button>
-      </PageHeader>
+        description={t("管理外部节点、分组、DDNS 和健康检查。")}
+      />
       {error && (
-        <p role="alert" className="mb-4 text-sm text-destructive">
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
           {error}
         </p>
       )}
-      <QueryView query={query}>
+      <QueryView query={query} loading={<ListSkeleton />}>
         {(loaded) => (
           <Tabs
-            label={t("外部节点视图")}
+            label={t("外部节点")}
             tabs={[
               {
                 value: "nodes",
                 label: t("外部节点"),
+                icon: Waypoints,
                 content: () => (
                   <ExternalNodesTab
                     data={loaded}
                     pending={pending}
                     run={run}
                     onReload={reload}
+                    onAdd={() => setDialog({ kind: "create" })}
                     onEdit={(node) => setDialog({ kind: "edit", node })}
                     onDelete={(node) => setDialog({ kind: "delete", node })}
+                    onImport={(source) => setImportSource(source)}
+                    onManageGroups={() => setGroupsOpen(true)}
                   />
                 ),
               },
               {
                 value: "monitor",
-                label: "DDNS & Health Monitor",
+                label: t("DDNS 健康监控"),
+                icon: Activity,
                 content: () => (
                   <ExternalMonitorTab
                     data={loaded}
@@ -156,17 +186,18 @@ export function ExternalNodesPage() {
           }}
         />
       )}
-      {importOpen && (
+      {importSource && (
         <ExternalImportModal
+          source={importSource}
           groups={data?.groups ?? []}
           plans={data?.plans ?? []}
           nodeGroups={data?.nodeGroups ?? []}
           onClose={() => {
-            setImportOpen(false)
+            setImportSource(undefined)
             query.reload()
           }}
           onDone={() => {
-            setImportOpen(false)
+            setImportSource(undefined)
             query.reload()
           }}
         />
@@ -190,97 +221,220 @@ function ExternalNodesTab({
   pending,
   run,
   onReload,
+  onAdd,
   onEdit,
   onDelete,
+  onImport,
+  onManageGroups,
 }: {
   data: ExternalData
   pending: boolean
-  run: (fn: () => Promise<void>) => Promise<unknown> | void
+  run: (fn: () => Promise<void>) => Promise<void>
   onReload: () => void
+  onAdd: () => void
   onEdit: (node: ExternalNode) => void
   onDelete: (node: ExternalNode) => void
+  onImport: (source: ExternalImportSource) => void
+  onManageGroups: () => void
 }) {
   const [search, setSearch] = useState("")
   const [groupFilter, setGroupFilter] = useState("")
+  const [selection, setSelection] = useState<Selection>(Selections.none)
+  const [deleting, setDeleting] = useState<number[]>()
+
+  useEffect(() => {
+    setSelection(Selections.none)
+  }, [groupFilter, search])
+
+  const nodeGroupName = (id: number | null) =>
+    data.nodeGroups.find((group) => group.id === id)?.name
+
+  const groupCounts = useMemo(() => {
+    const counts = new Map<number, number>()
+    let none = 0
+    for (const node of data.nodes) {
+      if (node.node_group_id === null) none++
+      else counts.set(node.node_group_id, (counts.get(node.node_group_id) ?? 0) + 1)
+    }
+    return { counts, none }
+  }, [data.nodes])
+
+  const groupItems: FilterPillItem<string>[] = [
+    { value: "", label: t("全部"), count: data.nodes.length },
+    {
+      value: ungrouped,
+      label: t("未分组"),
+      count: groupCounts.none,
+    },
+    ...data.nodeGroups.map((group) => ({
+      value: String(group.id),
+      label: group.name,
+      count: groupCounts.counts.get(group.id) ?? 0,
+    })),
+  ]
+
   const needle = search.trim().toLowerCase()
   const nodes = data.nodes.filter((node) => {
-    if (groupFilter === ungrouped && node.node_group_id != null) return false
-    if (groupFilter && groupFilter !== ungrouped && node.node_group_id !== Number(groupFilter)) return false
+    if (groupFilter === ungrouped && node.node_group_id !== null) return false
+    if (
+      groupFilter &&
+      groupFilter !== ungrouped &&
+      node.node_group_id !== Number(groupFilter)
+    ) {
+      return false
+    }
     return (
       needle === "" ||
       node.name.toLowerCase().includes(needle) ||
       `${node.host}:${node.port}`.toLowerCase().includes(needle)
     )
   })
-  const groupName = (id: number | null) =>
-    data.nodeGroups.find((group) => group.id === id)?.name ?? t("未分组")
+
+  const selectedIDs = selection.all
+    ? nodes.map((node) => node.id)
+    : Array.from(selection.ids)
+
+  function toggleShow(node: ExternalNode, show: boolean) {
+    void run(async () => {
+      await externalNodesApi.setShow(node.id, show)
+      onReload()
+    })
+  }
+
+  async function deleteSelected() {
+    if (!deleting) return
+    await Promise.all(deleting.map((id) => externalNodesApi.delete(id)))
+    setSelection(Selections.none)
+    setDeleting(undefined)
+    onReload()
+  }
 
   return (
     <>
-      <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <InputField
-          label={t("搜索名称或 host:port")}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="node.example.com:443"
-        />
-        <SelectField
-          label={t("节点分组")}
-          value={groupFilter}
-          onChange={(event) => setGroupFilter(event.target.value)}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={t("刷新")}
+          title={t("刷新")}
+          onClick={onReload}
         >
-          <option value="">{t("全部分组")}</option>
-          <option value={ungrouped}>{t("未分组")}</option>
-          {data.nodeGroups.map((group) => (
-            <option key={group.id} value={group.id}>
-              {group.name}
-            </option>
-          ))}
-        </SelectField>
+          <RefreshCw />
+        </Button>
+        <Button variant="outline" onClick={() => onImport("clash")}>
+          <Upload />
+          {t("批量导入 Clash")}
+        </Button>
+        <Button variant="outline" onClick={() => onImport("links")}>
+          <Link2 />
+          {t("解析链接")}
+        </Button>
       </div>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Button variant="outline" onClick={onManageGroups}>
+          <FolderCog />
+          {t("管理分组")}
+        </Button>
+        <div className="order-3 w-full min-w-0 sm:order-none sm:flex-1">
+          <FilterPills
+            label={t("节点分组")}
+            value={groupFilter}
+            onChange={setGroupFilter}
+            items={groupItems}
+          />
+        </div>
+        <Button onClick={onAdd}>
+          <Plus />
+          {t("添加")}
+        </Button>
+        <div className="order-4 w-full sm:order-none sm:w-64">
+          <SearchInput value={search} onChange={setSearch} />
+        </div>
+      </div>
+
       <DataList
         label={t("外部节点")}
         rows={nodes}
         rowKey={(node) => node.id}
         empty={t("暂无匹配的外部节点")}
+        selection={{
+          value: selection,
+          onChange: setSelection,
+          total: nodes.length,
+          actions: (
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={selectedIDs.length === 0}
+              onClick={() => setDeleting(selectedIDs)}
+            >
+              <Trash2 />
+              {t("删除")}
+            </Button>
+          ),
+        }}
         columns={[
           {
-            header: t("状态"),
+            header: t("节点 ID"),
             cell: (node) => (
-              <Badge tone={node.show ? "good" : "neutral"}>
-                {node.show ? t("已启用") : t("已隐藏")}
-              </Badge>
-            ),
-          },
-          {
-            header: t("名称"),
-            long: true,
-            cell: (node) => (
-              <span className="grid gap-0.5">
-                <bdi className="font-medium">{node.name}</bdi>
-                <span className="text-xs text-muted-foreground">
-                  {node.protocol} · {node.host}:{node.port}
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <span className="font-mono text-xs text-muted-foreground">
+                  #{node.id}
                 </span>
+                <Badge tone="primary">{protocolLabel(node.protocol)}</Badge>
               </span>
             ),
           },
           {
-            header: t("分组"),
-            cell: (node) => groupName(node.node_group_id),
+            header: t("显示"),
+            cell: (node) => (
+              <SwitchField
+                label=""
+                checked={node.show}
+                disabled={pending}
+                aria-label={node.show ? t("隐藏") : t("显示")}
+                title={node.show ? t("隐藏") : t("显示")}
+                onChange={(event) => toggleShow(node, event.target.checked)}
+              />
+            ),
           },
           {
-            header: t("用户范围"),
+            header: t("节点"),
             long: true,
-            cell: (node) => {
-              const gs = data.groups
-                .filter(({ id }) => node.group_ids.includes(id))
-                .map(({ name }) => name)
-              const ps = data.plans
-                .filter(({ id }) => node.plan_ids.includes(id))
-                .map(({ name }) => name)
-              const labels = [...gs, ...ps]
-              return labels.length > 0 ? labels.join("、") : t("未分配（不会下发）")
-            },
+            cell: (node) => (
+              <span className="grid gap-1">
+                <bdi className="font-medium">{node.name}</bdi>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {node.host}:{node.port}
+                </span>
+                <span className="flex flex-wrap gap-1 text-xs">
+                  {node.node_group_id !== null && (
+                    <Badge tone="neutral">
+                      {nodeGroupName(node.node_group_id) ?? t("未分组")}
+                    </Badge>
+                  )}
+                  {data.groups
+                    .filter(({ id }) => node.group_ids.includes(id))
+                    .map(({ id, name }) => (
+                      <Badge key={`group-${id}`} tone="neutral">
+                        {name}
+                      </Badge>
+                    ))}
+                  {data.plans
+                    .filter(({ id }) => node.plan_ids.includes(id))
+                    .map(({ id, name }) => (
+                      <Badge key={`plan-${id}`} tone="primary">
+                        {name}
+                      </Badge>
+                    ))}
+                  {node.group_ids.length === 0 &&
+                    node.plan_ids.length === 0 && (
+                      <Badge tone="warning">{t("未分配")}</Badge>
+                    )}
+                </span>
+              </span>
+            ),
           },
         ]}
         actions={(node) => (
@@ -288,25 +442,36 @@ function ExternalNodesTab({
             <Button
               variant="ghost"
               size="sm"
-              disabled={pending}
-              onClick={() =>
-                void run(async () => {
-                  await externalNodesApi.setShow(node.id, !node.show)
-                  onReload()
-                })
-              }
+              aria-label={t("编辑")}
+              title={t("编辑")}
+              onClick={() => onEdit(node)}
             >
-              {node.show ? t("隐藏") : t("显示")}
+              <Pencil />
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => onEdit(node)}>
-              {t("编辑")}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => onDelete(node)}>
-              {t("删除")}
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={t("删除")}
+              title={t("删除")}
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={() => onDelete(node)}
+            >
+              <Trash2 />
             </Button>
           </span>
         )}
       />
+      {deleting && (
+        <ConfirmDialog
+          title={t("删除选中的外部节点？")}
+          description={t("将删除 {{count}} 个节点，无法恢复。", {
+            count: deleting.length,
+          })}
+          confirmLabel={t("删除")}
+          onClose={() => setDeleting(undefined)}
+          onConfirm={deleteSelected}
+        />
+      )}
     </>
   )
 }
@@ -319,137 +484,170 @@ function ExternalMonitorTab({
   onReload,
 }: {
   data: ExternalData
-  settings: ReturnType<typeof useQuery<import("../api/settings").Settings & import("../api/settings").ServerInfo>>
+  settings: Query<Settings & ServerInfo>
   pending: boolean
-  run: (fn: () => Promise<void>) => Promise<unknown> | void
+  run: (fn: () => Promise<void>) => Promise<void>
   onReload: () => void
 }) {
+  const [filter, setFilter] = useState<MonitorFilter>("all")
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [runningID, setRunningID] = useState<string>()
+
+  const filterItems: FilterPillItem<MonitorFilter>[] = [
+    { value: "all", label: t("全部"), count: data.nodes.length },
+    {
+      value: "online",
+      label: t("在线"),
+      count: data.nodes.filter(isOnline).length,
+      icon: CircleCheck,
+    },
+    {
+      value: "alert",
+      label: t("异常报警"),
+      count: data.nodes.filter(isAlert).length,
+      icon: TriangleAlert,
+    },
+  ]
+
+  const nodes =
+    filter === "all"
+      ? data.nodes
+      : data.nodes.filter((node) => (filter === "online" ? isOnline(node) : isAlert(node)))
+
+  function runAction(
+    node: ExternalNode,
+    kind: "ddns" | "health",
+    action: () => Promise<unknown>,
+    message: string
+  ) {
+    const key = `${kind}:${node.id}`
+    setRunningID(key)
+    void run(async () => {
+      await action()
+      Toast.success(message)
+      onReload()
+    }).finally(() => setRunningID(undefined))
+  }
+
   return (
     <>
-      <div className="mb-6 max-w-3xl">
-        <QueryView query={settings}>
-          {(loaded) => (
-            <SettingsForm
-              group="external"
-              settings={loaded.external}
-              onSaved={() => settings.reload()}
-            >
-              {(fields) => (
-                <Section title={t("后台任务")}>
-                  <SwitchField
-                    label={t("启用外部节点后台任务")}
-                    {...fields.checked("enabled")}
-                  />
-                  <NumberField
-                    label={t("扫描周期（秒）")}
-                    min={60}
-                    max={86400}
-                    {...fields.value("scan_interval_seconds")}
-                  />
-                  <NumberField
-                    label={t("默认健康检查周期（秒）")}
-                    min={15}
-                    max={3600}
-                    {...fields.value("health_interval_seconds")}
-                  />
-                  <NumberField
-                    label={t("操作超时（毫秒）")}
-                    min={500}
-                    max={30000}
-                    {...fields.value("timeout_millis")}
-                  />
-                  <NumberField
-                    label={t("并发数")}
-                    min={1}
-                    max={16}
-                    {...fields.value("max_concurrency")}
-                  />
-                  <p className="text-sm text-muted-foreground sm:col-span-2">
-                    {t(
-                      "仅对启用 DDNS 或健康检查的节点执行；单节点异常只记录在该节点上，不阻塞订阅和内部节点。"
-                    )}
-                  </p>
-                </Section>
+      <div className="mb-4 grid gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex min-w-0 items-start gap-1">
+            <p className="min-w-0 text-sm text-muted-foreground">
+              {t("按节点周期同步 DDNS 并执行轻量健康检查。")}
+            </p>
+            <HelpHint label={t("说明")}>
+              {t(
+                "仅对启用 DDNS 或健康检查的节点执行；单节点异常只记录在该节点上，不阻塞订阅和内部节点。"
               )}
-            </SettingsForm>
-          )}
-        </QueryView>
+            </HelpHint>
+          </div>
+          <div className="flex shrink-0 gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t("刷新")}
+              title={t("刷新")}
+              onClick={onReload}
+            >
+              <RefreshCw />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t("后台任务设置")}
+              title={t("后台任务设置")}
+              disabled={!settings.data}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <SettingsIcon />
+            </Button>
+          </div>
+        </div>
+        <FilterPills
+          label={t("状态筛选")}
+          value={filter}
+          onChange={setFilter}
+          items={filterItems}
+        />
       </div>
+
       <DataList
-        label={t("DDNS & Health Monitor")}
-        rows={data.nodes}
+        label={t("DDNS 健康监控")}
+        rows={nodes}
         rowKey={(node) => node.id}
-        empty={t("暂无外部节点")}
+        empty={t("暂无匹配的外部节点")}
         columns={[
           {
-            header: t("名称"),
+            header: t("节点名称"),
+            long: true,
+            cell: (node) => (
+              <span className="grid gap-1">
+                <bdi className="font-medium">{node.name}</bdi>
+                {node.ddns_enabled && node.ddns_domain && (
+                  <span className="text-xs text-muted-foreground">
+                    {node.ddns_domain}
+                  </span>
+                )}
+                <span className="flex flex-wrap gap-1">
+                  {node.health_enabled && (
+                    <Badge tone="neutral">
+                      {node.health_mode === "http" ? "URL" : "TCP"}
+                    </Badge>
+                  )}
+                  {node.ddns_enabled && (
+                    <Badge tone="neutral">
+                      {recordTypeLabel(node.ddns_record_type)}
+                    </Badge>
+                  )}
+                </span>
+              </span>
+            ),
+          },
+          {
+            header: t("IP:端口"),
             long: true,
             cell: (node) => (
               <span className="grid gap-0.5">
-                <bdi className="font-medium">{node.name}</bdi>
-                <span className="text-xs text-muted-foreground">
+                <span className="font-mono text-xs">
                   {node.host}:{node.port}
                 </span>
+                {node.ddns_enabled &&
+                  (node.ddns_last_ip || node.ddns_last_ipv6) && (
+                    <span className="break-all text-xs text-muted-foreground">
+                      {[node.ddns_last_ip, node.ddns_last_ipv6]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
               </span>
             ),
           },
           {
-            header: t("健康检查"),
+            header: t("状态"),
             long: true,
-            cell: (node) => (
-              <span className="flex flex-wrap items-center gap-1 text-xs">
-                {node.health_enabled ? (
-                  <>
-                    <Badge
-                      tone={
-                        node.health_alert
-                          ? "danger"
-                          : node.health_state === "online"
-                            ? "good"
-                            : "warning"
-                      }
-                    >
-                      {node.health_state || t("未检查")}
-                    </Badge>
-                    {node.health_last_latency_ms > 0 && (
-                      <span>{node.health_last_latency_ms} ms</span>
-                    )}
-                    {node.health_last_check_at && (
+            cell: (node) => {
+              const status = monitorStatus(node, runningID === `health:${node.id}`)
+              return (
+                <span className="grid gap-1">
+                  <Badge tone={status.tone}>{status.label}</Badge>
+                  {node.health_last_check_at && (
+                    <span className="text-xs text-muted-foreground">
+                      {node.health_last_latency_ms > 0
+                        ? `${node.health_last_latency_ms} ms · `
+                        : ""}
                       <DateTimeText iso={node.health_last_check_at} />
-                    )}
-                  </>
-                ) : (
-                  "—"
-                )}
-              </span>
-            ),
-          },
-          {
-            header: t("DDNS"),
-            long: true,
-            cell: (node) =>
-              node.ddns_enabled ? (
-                <span className="grid gap-0.5 text-xs">
-                  <bdi>{node.ddns_domain}</bdi>
-                  <span>
-                    {node.ddns_last_ip || node.ddns_last_ipv6 || "—"}
-                  </span>
-                  {node.ddns_last_sync_at && (
-                    <DateTimeText iso={node.ddns_last_sync_at} />
+                    </span>
+                  )}
+                  {node.health_last_error && (
+                    <span className="break-words text-xs text-destructive">
+                      {node.health_last_error}
+                    </span>
                   )}
                 </span>
-              ) : (
-                "—"
-              ),
-          },
-          {
-            header: t("最近错误"),
-            long: true,
-            cell: (node) => (
-              <span className="wrap-anywhere text-xs text-destructive">
-                {node.ddns_last_error || node.health_last_error || "—"}
-              </span>
-            ),
+              )
+            },
           },
         ]}
         actions={(node) => (
@@ -458,35 +656,193 @@ function ExternalMonitorTab({
               variant="ghost"
               size="sm"
               disabled={pending || !node.ddns_enabled}
+              aria-label={t("同步 DDNS")}
+              title={t("同步 DDNS")}
               onClick={() =>
-                void run(async () => {
-                  await externalNodesApi.sync(node.id)
-                  Toast.success(t("DDNS 已同步"))
-                  onReload()
-                })
+                runAction(
+                  node,
+                  "ddns",
+                  () => externalNodesApi.sync(node.id),
+                  t("DDNS 已同步")
+                )
               }
             >
+              <RefreshCw />
               {t("同步 DDNS")}
             </Button>
             <Button
               variant="ghost"
               size="sm"
               disabled={pending || !node.health_enabled}
+              aria-label={t("健康检查")}
+              title={t("健康检查")}
               onClick={() =>
-                void run(async () => {
-                  await externalNodesApi.health(node.id)
-                  Toast.success(t("健康检查完成"))
-                  onReload()
-                })
+                runAction(
+                  node,
+                  "health",
+                  () => externalNodesApi.health(node.id),
+                  t("健康检查完成")
+                )
               }
             >
+              <HeartPulse />
               {t("健康检查")}
             </Button>
           </span>
         )}
       />
+      {settingsOpen && settings.data && (
+        <ExternalSettingsModal
+          settings={settings.data.external}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={settings.reload}
+        />
+      )}
     </>
   )
+}
+
+function ExternalSettingsModal({
+  settings,
+  onClose,
+  onSaved,
+}: {
+  settings: ExternalSettings
+  onClose: () => void
+  onSaved: () => void
+}) {
+  return (
+    <FormModal
+      title={t("后台任务设置")}
+      className="sm:max-w-lg"
+      onClose={onClose}
+      onSubmit={async (values) => {
+        await settingsApi.save("external", {
+          enabled: values.checked("enabled"),
+          scan_interval_seconds: values.number("scan_interval_seconds"),
+          health_interval_seconds: values.number("health_interval_seconds"),
+          timeout_millis: values.number("timeout_millis"),
+          max_concurrency: values.number("max_concurrency"),
+        })
+        Toast.success(t("已保存"))
+        onSaved()
+        onClose()
+      }}
+    >
+      <SwitchField
+        fieldClassName="sm:col-span-2"
+        label={t("启用外部节点后台任务")}
+        name="enabled"
+        defaultChecked={settings.enabled}
+      />
+      <NumberField
+        label={t("扫描周期（秒）")}
+        name="scan_interval_seconds"
+        min={60}
+        max={86400}
+        defaultValue={settings.scan_interval_seconds}
+      />
+      <NumberField
+        label={t("默认健康检查周期（秒）")}
+        name="health_interval_seconds"
+        min={15}
+        max={3600}
+        defaultValue={settings.health_interval_seconds}
+      />
+      <NumberField
+        label={t("操作超时（毫秒）")}
+        name="timeout_millis"
+        min={500}
+        max={30000}
+        defaultValue={settings.timeout_millis}
+      />
+      <NumberField
+        label={t("并发数")}
+        name="max_concurrency"
+        min={1}
+        max={16}
+        defaultValue={settings.max_concurrency}
+      />
+      <p className="text-xs text-muted-foreground sm:col-span-2">
+        {t("按节点周期异步执行，单节点异常不会阻塞订阅和内部节点。")}
+      </p>
+    </FormModal>
+  )
+}
+
+function SearchInput({
+  value,
+  onChange,
+}: {
+  value: string
+  onChange: (value: string) => void
+}) {
+  const label = t("搜索节点名称 / 地址")
+  return (
+    <div className="relative min-w-0">
+      <Search
+        aria-hidden
+        className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+      />
+      <Input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={label}
+        aria-label={label}
+        type="search"
+        className="ps-9"
+        autoCapitalize="none"
+      />
+    </div>
+  )
+}
+
+function protocolLabel(protocol: string) {
+  return protocolNames[protocol as keyof typeof protocolNames] ?? protocol.toUpperCase()
+}
+
+function recordTypeLabel(type: string) {
+  switch (type) {
+    case "v4":
+      return "IPv4"
+    case "v6":
+      return "IPv6"
+    case "both":
+      return "IPv4 + IPv6"
+    default:
+      return type.toUpperCase()
+  }
+}
+
+function isOnline(node: ExternalNode) {
+  return (
+    node.health_enabled &&
+    !node.health_alert &&
+    node.health_state === "online"
+  )
+}
+
+function isAlert(node: ExternalNode) {
+  return (
+    node.health_enabled &&
+    (node.health_alert ||
+      node.health_state === "alert" ||
+      node.health_state === "retrying")
+  )
+}
+
+function monitorStatus(node: ExternalNode, checking: boolean) {
+  if (checking) return { tone: "warning" as const, label: t("检查中") }
+  if (!node.health_enabled)
+    return { tone: "neutral" as const, label: t("未启用") }
+  if (!node.health_last_check_at || node.health_state === "")
+    return { tone: "warning" as const, label: t("检查中") }
+  if (isAlert(node)) return { tone: "danger" as const, label: t("异常") }
+  if (isOnline(node)) return { tone: "good" as const, label: t("在线") }
+  return {
+    tone: "neutral" as const,
+    label: node.health_state || t("未检查"),
+  }
 }
 
 function parseObject(text: string, label: string): Record<string, unknown> {
@@ -513,6 +869,10 @@ function ExternalNodeModal({
   onClose: () => void
   onDone: () => void
 }) {
+  const credentialsHelp = t(
+    "外部节点使用固定凭据：VMess/VLess/TUIC 用 fixed_uuid，Trojan/Shadowsocks/Hysteria/AnyTLS/SSR 用 fixed_password，Naive/Mieru/Socks 用 fixed_username + fixed_password，Reality 用 reality_public_key + reality_short_id。"
+  )
+
   return (
     <FormModal
       title={node ? t("编辑外部节点") : t("新建外部节点")}
@@ -605,12 +965,12 @@ function ExternalNodeModal({
           </option>
         ))}
       </SelectField>
-      <SwitchField label={t("对用户显示")} name="show" defaultChecked={node?.show ?? true} />
-      <NumberField
-        label={t("排序")}
-        name="sort"
-        defaultValue={node?.sort ?? 0}
+      <SwitchField
+        label={t("对用户显示")}
+        name="show"
+        defaultChecked={node?.show ?? true}
       />
+      <NumberField label={t("排序")} name="sort" defaultValue={node?.sort ?? 0} />
       <SwitchField
         fieldClassName="sm:col-span-2"
         label={t("允许内网地址（仅限可信节点/测试）")}
@@ -634,7 +994,7 @@ function ExternalNodeModal({
       </p>
       <TextareaField
         fieldClassName="sm:col-span-2"
-        label={t("节点配置（node.Config JSON）")}
+        label={t("节点配置（JSON）")}
         name="config_json"
         className="font-mono"
         rows={8}
@@ -643,18 +1003,19 @@ function ExternalNodeModal({
       />
       <TextareaField
         fieldClassName="sm:col-span-2"
-        label={t("客户端配置（node.Client JSON）")}
+        label={t("客户端配置（JSON）")}
         name="client_json"
         className="font-mono"
         rows={6}
         defaultValue={JSON.stringify(node?.client ?? {}, null, 2)}
         placeholder='{"sni":"example.com","fixed_uuid":"...","fixed_password":"...","reality_public_key":"..."}'
       />
-      <p className="text-sm text-muted-foreground sm:col-span-2">
-        {t(
-          "外部节点使用固定凭据：VMess/VLess/TUIC 用 fixed_uuid，Trojan/Shadowsocks/Hysteria/AnyTLS/SSR 用 fixed_password，Naive/Mieru/Socks 用 fixed_username + fixed_password，Reality 用 reality_public_key + reality_short_id。"
-        )}
-      </p>
+      <div className="flex items-start gap-1 sm:col-span-2">
+        <HelpHint label={t("说明")}>{credentialsHelp}</HelpHint>
+        <p className="min-w-0 text-sm text-muted-foreground">
+          {t("外部节点使用固定凭据，详细字段说明见问号。")}
+        </p>
+      </div>
 
       <Section title={t("DDNS")}>
         <SwitchField
@@ -755,12 +1116,14 @@ function ExternalNodeModal({
 }
 
 function ExternalImportModal({
+  source,
   groups,
   plans,
   nodeGroups,
   onClose,
   onDone,
 }: {
+  source: ExternalImportSource
   groups: Group[]
   plans: Plan[]
   nodeGroups: ExternalNodeGroup[]
@@ -768,15 +1131,16 @@ function ExternalImportModal({
   onDone: () => void
 }) {
   const [result, setResult] = useState<ExternalImportResult>()
+  const isClash = source === "clash"
   return (
     <FormModal
-      title={t("批量导入外部节点")}
-      submitLabel={t("导入")}
+      title={isClash ? t("批量导入 Clash") : t("解析节点链接")}
+      submitLabel={isClash ? t("导入") : t("解析并导入")}
       className="sm:max-w-2xl"
       onClose={onClose}
       onSubmit={async (values) => {
         const response = await externalNodesImportApi.import({
-          source: values.text("source") as "clash" | "links",
+          source,
           content: values.raw("content"),
           group_ids: values.list("group_ids").map(Number),
           plan_ids: values.list("plan_ids").map(Number),
@@ -802,10 +1166,7 @@ function ExternalImportModal({
         }
       }}
     >
-      <SelectField label={t("导入格式")} name="source" defaultValue="clash">
-        <option value="clash">{t("Clash YAML（Batch Import Clash）")}</option>
-        <option value="links">{t("节点链接（每行一个）")}</option>
-      </SelectField>
+      <input type="hidden" name="source" value={source} />
       <SelectField label={t("节点分组")} name="node_group_id" defaultValue="">
         <option value="">{t("未分组")}</option>
         {nodeGroups.map((group) => (
@@ -816,12 +1177,16 @@ function ExternalImportModal({
       </SelectField>
       <TextareaField
         fieldClassName="sm:col-span-2"
-        label={t("导入内容")}
+        label={isClash ? t("Clash YAML") : t("节点链接（每行一个）")}
         name="content"
         className="font-mono"
-        rows={12}
+        rows={isClash ? 12 : 7}
         required
-        placeholder={"proxies:\n  - name: ...\n    type: ...\n\n或:\nvless://...\nvmess://..."}
+        placeholder={
+          isClash
+            ? "proxies:\n  - name: ...\n    type: ..."
+            : "vless://...\nvmess://...\ntrojan://..."
+        }
       />
       <MultiSelectField
         label={t("权限组")}
@@ -833,11 +1198,7 @@ function ExternalImportModal({
         name="plan_ids"
         options={plans.map(({ id, name }) => ({ value: id, label: name }))}
       />
-      <SwitchField
-        label={t("对用户显示")}
-        name="show"
-        defaultChecked
-      />
+      <SwitchField label={t("对用户显示")} name="show" defaultChecked />
       <SwitchField
         label={t("启用健康检查")}
         name="health_enabled"
@@ -985,7 +1346,9 @@ function ExternalGroupsModal({
           onClose={() => setDeleting(undefined)}
           onConfirm={async () => {
             await externalNodeGroupsApi.delete(deleting.id)
-            setItems((current) => current.filter((item) => item.id !== deleting.id))
+            setItems((current) =>
+              current.filter((item) => item.id !== deleting.id)
+            )
             setDeleting(undefined)
             Toast.success(t("已删除分组"))
             onChanged()

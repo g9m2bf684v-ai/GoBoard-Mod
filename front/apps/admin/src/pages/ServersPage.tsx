@@ -187,7 +187,10 @@ export function ServersPage() {
 
   return (
     <>
-      <PageHeader title={t("节点管理")}>
+      <PageHeader
+        title={t("节点管理")}
+        description={t("管理内部节点、权限组和流量配置。")}
+      >
         <Button
           disabled={!query.data}
           onClick={() => setDialog({ kind: "create" })}

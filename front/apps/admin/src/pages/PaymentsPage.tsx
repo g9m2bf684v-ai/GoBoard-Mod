@@ -8,6 +8,7 @@ import { Tabs } from "@goboard/shared/components/tabs"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { I18n, t } from "@goboard/shared/lib/i18n"
 import { Money } from "@goboard/shared/lib/money"
+import { CreditCard, TriangleAlert } from "lucide-react"
 import { useState } from "react"
 
 import { paymentsApi, type Gateway, type Payment } from "../api/payments"
@@ -21,17 +22,22 @@ type PaymentDialog =
 export function PaymentsPage() {
   return (
     <>
-      <PageHeader title={t("支付配置")} />
+      <PageHeader
+        title={t("支付配置")}
+        description={t("管理支付方式和异常记录。")}
+      />
       <Tabs
         label={t("支付方式")}
         tabs={[
           {
             value: "methods",
+            icon: CreditCard,
             label: t("支付方式"),
             content: () => <PaymentList />,
           },
           {
             value: "issues",
+            icon: TriangleAlert,
             label: t("异常记录"),
             content: () => <PaymentIssues />,
           },

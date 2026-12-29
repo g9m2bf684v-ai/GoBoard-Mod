@@ -1,10 +1,8 @@
 import {
   InputField,
-  MaskedSecretField,
   SelectField,
   SwitchField,
 } from "@goboard/shared/components/fields"
-import { TagsField } from "@goboard/shared/components/tags-field"
 import { t } from "@goboard/shared/lib/i18n"
 
 import { resetMethods } from "../../reset-methods"
@@ -14,12 +12,6 @@ export function SubscribeSettings(props: GroupProps<"subscribe">) {
   return (
     <SettingsForm
       {...props}
-      readers={{
-        encryption_plan_ids: (values) =>
-          values.list("encryption_plan_ids").map(Number).filter((id) => id > 0),
-        encryption_user_agents: (values) =>
-          values.list("encryption_user_agents").filter(Boolean),
-      }}
       confirm={({ path }) =>
         path === props.settings.path
           ? undefined
@@ -97,51 +89,7 @@ export function SubscribeSettings(props: GroupProps<"subscribe">) {
               {...fields.checked("default_remind_traffic")}
             />
           </Section>
-          <Section title={t("订阅内容加密")}>
-            <SwitchField
-              fieldClassName="sm:col-span-2"
-              label={t("启用 AES-CBC 加密订阅响应")}
-              {...fields.checked("encryption_enabled")}
-            />
-            <p className="text-sm text-muted-foreground sm:col-span-2">
-              {t(
-                "启用后最终订阅响应体按 AES-128-CBC（16 字节密钥）或 AES-256-CBC（32 字节密钥）加密并输出 base64。客户端可用 X-IV 请求头覆盖固定 IV。"
-              )}
-            </p>
-            <MaskedSecretField
-              label={t("加密密钥")}
-              placeholder={t("16 或 32 字节")}
-              {...fields.value("encryption_key")}
-              autoComplete="off"
-            />
-            <InputField
-              label={t("固定 IV（16 字节）")}
-              {...fields.value("encryption_iv")}
-              maxLength={64}
-              autoComplete="off"
-            />
-            <input type="hidden" name="encryption_plan_ids" value="" />
-            <input type="hidden" name="encryption_user_agents" value="" />
-            <TagsField
-              fieldClassName="sm:col-span-2"
-              label={t("仅加密这些套餐（留空表示全部）")}
-              name="encryption_plan_ids"
-              defaultValues={props.settings.encryption_plan_ids.map(String)}
-              placeholder={t("输入套餐 ID 后回车")}
-            />
-            <TagsField
-              fieldClassName="sm:col-span-2"
-              label={t("仅加密这些 UA（留空表示全部）")}
-              name="encryption_user_agents"
-              defaultValues={props.settings.encryption_user_agents}
-              placeholder={t("输入 UA 关键词后回车，不区分大小写")}
-            />
-            <p className="text-sm text-muted-foreground sm:col-span-2">
-              {t(
-                "套餐与 UA 同时填写时两者都需匹配；只填一项时按该项匹配；都留空则对所有订阅生效。UA 匹配不区分大小写。"
-              )}
-            </p>
-          </Section>
+
         </>
       )}
     </SettingsForm>

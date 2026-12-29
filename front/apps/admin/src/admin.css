@@ -1,0 +1,58 @@
+/*
+ * Admin-only surface tuning. The shared design system stays unchanged for the
+ * user/staff apps; the admin gets a deeper dark canvas, slightly higher card
+ * separation and a blue/indigo accent by default.
+ */
+html.admin {
+  color-scheme: light;
+  --background: #f4f6fb;
+  --card: #ffffff;
+  --border: oklch(0.9 0.012 260);
+  --input: oklch(0.68 0.012 260);
+  --muted: oklch(0.965 0.008 260);
+  --accent: oklch(0.962 0.008 260);
+  --sidebar: #ffffff;
+  --sidebar-border: oklch(0.9 0.012 260);
+}
+
+html.admin.dark {
+  color-scheme: dark;
+  --background: #080b12;
+  --foreground: oklch(0.97 0.01 260);
+  --card: #10141d;
+  --card-foreground: oklch(0.97 0.01 260);
+  --popover: #151a26;
+  --popover-foreground: oklch(0.97 0.01 260);
+  --secondary: #1a2030;
+  --secondary-foreground: oklch(0.97 0.01 260);
+  --muted: #161b27;
+  --muted-foreground: oklch(0.72 0.02 260);
+  --accent: #1b2232;
+  --accent-foreground: oklch(0.97 0.01 260);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 36%);
+  --sidebar: #0b0f17;
+  --sidebar-foreground: oklch(0.97 0.01 260);
+  --sidebar-border: oklch(1 0 0 / 10%);
+}
+
+@keyframes admin-surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+html.admin [data-slot="tab-panel"] {
+  animation: admin-surface-in 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.admin [data-slot="tab-panel"] {
+    animation: none;
+  }
+}

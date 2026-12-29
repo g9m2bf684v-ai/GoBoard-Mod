@@ -3,6 +3,7 @@ import {
   MaskedSecretField,
   SwitchField,
 } from "@goboard/shared/components/fields"
+import { HelpHint } from "@goboard/shared/components/help-hint"
 import { t } from "@goboard/shared/lib/i18n"
 
 import {
@@ -54,11 +55,16 @@ export function ServerSettings(props: GroupProps<"server">) {
             type="url"
             placeholder="https://"
           />
-          <p className="text-sm text-muted-foreground sm:col-span-2">
-            {t(
-              "节点机注册码弹窗会用此地址生成一键安装命令；可替换为 GitHub Raw、R2 或自建镜像。留空或旧地址会回退到默认值。"
-            )}
-          </p>
+          <div className="flex items-start gap-1 sm:col-span-2">
+            <p className="min-w-0 text-sm text-muted-foreground">
+              {t("用于生成节点机一键安装命令。")}
+            </p>
+            <HelpHint label={t("说明")}>
+              {t(
+                "节点机注册码弹窗会用此地址生成一键安装命令；可替换为 GitHub Raw、R2 或自建镜像。留空或旧地址会回退到默认值。"
+              )}
+            </HelpHint>
+          </div>
         </Section>
         <Section title={t("节点鉴权")}>
           <SwitchField
@@ -67,18 +73,23 @@ export function ServerSettings(props: GroupProps<"server">) {
             {...fields.checked("allow_query_token")}
           />
           <p className="text-sm text-muted-foreground sm:col-span-2">
-            {t("关闭后，v2node 只接受 X-Token 或 Authorization 请求头。")}
+            {t("关闭后只接受 X-Token 或 Authorization 请求头。")}
           </p>
           <SwitchField
             fieldClassName="sm:col-span-2"
             label={t("允许 v2node 旧节点使用共享对接密钥")}
             {...fields.checked("allow_legacy_shared_token")}
           />
-          <p className="text-sm text-muted-foreground sm:col-span-2">
-            {t(
-              "用于从旧共享 token 逐步迁移到 per-node token 或节点机凭据；关闭后旧共享 key 不能访问 v2node 接口。soga 节点接口仍使用对接密钥。"
-            )}
-          </p>
+          <div className="flex items-start gap-1 sm:col-span-2">
+            <p className="min-w-0 text-sm text-muted-foreground">
+              {t("用于从共享 key 逐步迁移到 per-node token。")}
+            </p>
+            <HelpHint label={t("说明")}>
+              {t(
+                "关闭后旧共享 key 不能访问 v2node 接口；soga 节点接口仍使用对接密钥。"
+              )}
+            </HelpHint>
+          </div>
         </Section>
         <Section title={t("设备限制")}>
           <SwitchField

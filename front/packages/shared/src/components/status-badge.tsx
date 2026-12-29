@@ -7,9 +7,9 @@ export type Tone = "primary" | "good" | "warning" | "danger" | "neutral"
 
 const tones: Record<Tone, string> = {
   primary: "bg-primary/10 text-primary",
-  good: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300",
-  warning: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300",
-  danger: "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-300",
+  good: "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-300",
+  warning: "bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-300",
+  danger: "bg-red-100 text-red-900 dark:bg-red-500/15 dark:text-red-300",
   neutral: "bg-muted text-foreground",
 }
 

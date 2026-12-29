@@ -1,4 +1,5 @@
 import "@goboard/shared/globals.css"
+import "./admin.css"
 
 import { I18n, type Messages } from "@goboard/shared/lib/i18n"
 import { StrictMode } from "react"
@@ -10,11 +11,13 @@ import { AddressGuard } from "./AddressGuard"
 import { App } from "./App"
 import { basePath } from "./base-path"
 
+document.documentElement.classList.add("admin")
+
 const locales = import.meta.glob<Messages>("./locales/*.json", {
   import: "default",
 })
 
-await I18n.start(["zh-CN", "en-US", "ru-RU"], (language) =>
+await I18n.start(["zh-CN", "en-US", "vi-VN", "ru-RU"], (language) =>
   locales[`./locales/${language}.json`]!()
 )
 

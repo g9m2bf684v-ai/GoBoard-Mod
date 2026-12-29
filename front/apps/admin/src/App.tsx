@@ -126,7 +126,7 @@ export function App() {
   }, [i18n.language, site])
 
   return (
-    <ThemeProvider color="#4F46E5" storageKey="goboard.admin.theme">
+    <ThemeProvider color="#6366f1" storageKey="goboard.admin.theme">
       <SiteSettingsContext value={{ site, reload }}>
         <Suspense fallback={<Loading />}>
           <Routes>

@@ -1,17 +1,33 @@
 import { Button } from "@goboard/shared/components/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@goboard/shared/components/card"
-import { FormError, InputField, SwitchField } from "@goboard/shared/components/fields"
+import {
+  CheckboxField,
+  FormError,
+  InputField,
+  SwitchField,
+} from "@goboard/shared/components/fields"
+import { HelpHint } from "@goboard/shared/components/help-hint"
 import { PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { Select } from "@goboard/shared/components/select"
+import { ListSkeleton } from "@goboard/shared/components/skeleton"
+import { Tabs } from "@goboard/shared/components/tabs"
 import { TagsField } from "@goboard/shared/components/tags-field"
 import { Toast } from "@goboard/shared/components/toast"
 import { useAction } from "@goboard/shared/hooks/use-action"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { ApiError } from "@goboard/shared/lib/api-client"
 import { t } from "@goboard/shared/lib/i18n"
-import { Plus, Trash2 } from "lucide-react"
-import { useState } from "react"
+import {
+  Cloud,
+  Globe2,
+  LockKeyhole,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react"
+import { useState, type ReactNode } from "react"
 
 import { externalNodesApi } from "../api/external-nodes"
 import { guardApi } from "../api/guard"
@@ -23,9 +39,10 @@ import {
   type DomainRewriteRule,
   type ExternalClashRule,
   type GuardSettings,
-  type NodeRef,
   type NodeWhitelistRule,
+  type Settings,
 } from "../api/settings"
+import { SubscriptionEncryptionSettings } from "./settings/SubscriptionEncryptionSettings"
 
 export function GuardPage() {
   const query = useQuery((signal) => settingsApi.get(signal), "")
@@ -34,11 +51,11 @@ export function GuardPage() {
       <PageHeader
         title={t("订阅规则")}
         description={t(
-          "合并外部 Clash 订阅节点，并对合并后的全部内部/外部节点执行 UA 白名单规则。"
+          "集中管理订阅节点过滤、域名重写、外部 Clash 来源和响应加密。"
         )}
       />
-      <QueryView query={query}>
-        {(settings) => <GuardEditor settings={settings.guard} />}
+      <QueryView query={query} loading={<ListSkeleton />}>
+        {(settings) => <GuardEditor settings={settings} />}
       </QueryView>
     </>
   )
@@ -92,12 +109,17 @@ function newDomainRule(): DomainRewriteRule {
 
 type GuardNodeOption = { key: string; type: string; id: number; label: string }
 
-function GuardEditor({ settings }: { settings: GuardSettings }) {
-  const [enabled, setEnabled] = useState(settings.external_clash_enabled)
-  const initial = cloneRules(settings)
+function GuardEditor({ settings }: { settings: Settings }) {
+  const [externalEnabled, setExternalEnabled] = useState(
+    settings.guard.external_clash_enabled
+  )
+  const initial = cloneRules(settings.guard)
   const [external, setExternal] = useState<ExternalClashRule[]>(initial.external)
   const [nodeRules, setNodeRules] = useState<NodeWhitelistRule[]>(initial.node)
-  const [domainRules, setDomainRules] = useState<DomainRewriteRule[]>(initial.domain)
+  const [domainRules, setDomainRules] = useState<DomainRewriteRule[]>(
+    initial.domain
+  )
+  const [subscribe, setSubscribe] = useState(settings.subscribe)
   const { pending, error, run } = useAction()
   const servers = useQuery((signal) => serversApi.list(signal), "")
   const externalNodes = useQuery((signal) => externalNodesApi.list(signal), "")
@@ -134,130 +156,250 @@ function GuardEditor({ settings }: { settings: GuardSettings }) {
     })),
   ]
 
+  function saveGuard() {
+    void run(async () => {
+      const saved = await settingsApi.save("guard", {
+        external_clash_enabled: externalEnabled,
+        external_clash_rules: external,
+        node_whitelist_rules: nodeRules,
+        domain_rewrite_rules: domainRules,
+      })
+      setExternalEnabled(saved.external_clash_enabled)
+      const next = cloneRules(saved)
+      setExternal(next.external)
+      setNodeRules(next.node)
+      setDomainRules(next.domain)
+      Toast.success(t("已保存订阅防护设置"))
+    })
+  }
+
   return (
-    <>
-      <Card className="mb-4">
-        <CardContent className="flex flex-wrap items-center justify-between gap-3">
-          <SwitchField
-            label={t("启用外部 Clash 节点合并")}
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-          />
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              onClick={() =>
-                void guardApi
-                  .refreshExternalClash()
-                  .then(() => Toast.success(t("已清空外部节点缓存")))
-                  .catch((error) => Toast.error(ApiError.messageOf(error)))
-              }
-            >
-              {t("刷新缓存")}
-            </Button>
-            <Button
-              disabled={pending}
-              onClick={() =>
-                void run(async () => {
-                  const saved = await settingsApi.save("guard", {
-                    external_clash_enabled: enabled,
-                    external_clash_rules: external,
-                    node_whitelist_rules: nodeRules,
-                    domain_rewrite_rules: domainRules,
-                  })
-                  setEnabled(saved.external_clash_enabled)
-                  const next = cloneRules(saved)
-                  setExternal(next.external)
-                  setNodeRules(next.node)
-                  setDomainRules(next.domain)
-                  Toast.success(t("已保存订阅防护设置"))
-                })
-              }
-            >
-              {t("保存")}
-            </Button>
-          </div>
-        </CardContent>
-        <FormError>{error && ApiError.messageOf(error)}</FormError>
-      </Card>
+    <Tabs
+      label={t("订阅规则")}
+      tabs={[
+        {
+          value: "node",
+          label: t("节点 UA 白名单"),
+          icon: ShieldCheck,
+          content: () => (
+            <>
+              <TabDescription
+                help={t(
+                  "规则在外部节点合并后统一执行。启用“全部节点”会约束所有内部节点与外部节点；关闭时只约束下方勾选的节点。保存时会自动移除已删除节点。"
+                )}
+              >
+                {t("规则在外部 Clash 与外部节点合并后，按 UA 过滤节点。")}
+              </TabDescription>
+              <div className="grid gap-4">
+                {nodeRules.map((rule, index) => (
+                  <NodeRuleCard
+                    key={`node-${index}`}
+                    rule={rule}
+                    nodes={nodeOptions}
+                    onChange={(patch) => updateNodeRule(index, patch)}
+                    onRemove={() =>
+                      setNodeRules((rules) =>
+                        rules.filter((_, i) => i !== index)
+                      )
+                    }
+                  />
+                ))}
+                <div>
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      setNodeRules((rules) => [...rules, newNodeRule()])
+                    }
+                  >
+                    <Plus />
+                    {t("添加节点 UA 规则")}
+                  </Button>
+                </div>
+              </div>
+              <GuardSaveFooter
+                pending={pending}
+                error={error}
+                onSave={saveGuard}
+              />
+            </>
+          ),
+        },
+        {
+          value: "domain",
+          label: t("域名重写"),
+          icon: Globe2,
+          content: () => (
+            <>
+              <TabDescription
+                help={t(
+                  "原域名会保留在 SNI、WebSocket Host 和 XHTTP Host 中，替换后 TLS 校验仍可正常完成。"
+                )}
+              >
+                {t("按 UA 把连接域名替换为目标地址。")}
+              </TabDescription>
+              <div className="grid gap-4">
+                {domainRules.map((rule, index) => (
+                  <DomainRewriteCard
+                    key={`domain-${index}`}
+                    rule={rule}
+                    onChange={(patch) => updateDomainRule(index, patch)}
+                    onRemove={() =>
+                      setDomainRules((rules) =>
+                        rules.filter((_, i) => i !== index)
+                      )
+                    }
+                  />
+                ))}
+                <div>
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      setDomainRules((rules) => [...rules, newDomainRule()])
+                    }
+                  >
+                    <Plus />
+                    {t("添加域名重写规则")}
+                  </Button>
+                </div>
+              </div>
+              <GuardSaveFooter
+                pending={pending}
+                error={error}
+                onSave={saveGuard}
+              />
+            </>
+          ),
+        },
+        {
+          value: "clash",
+          label: t("外部 Clash"),
+          icon: Cloud,
+          content: () => (
+            <>
+              <TabDescription
+                help={t(
+                  "缓存保存完整节点；前缀、过滤正则和 UA 过滤在返回时执行。引用不存在的 UA 规则时会拒绝该来源。"
+                )}
+              >
+                {t("拉取外部 Clash 订阅并合并到匹配用户的订阅。")}
+              </TabDescription>
+              <Card className="mb-4">
+                <CardContent className="flex flex-wrap items-center justify-between gap-3">
+                  <SwitchField
+                    label={t("启用外部 Clash 节点合并")}
+                    checked={externalEnabled}
+                    onChange={(event) =>
+                      setExternalEnabled(event.target.checked)
+                    }
+                  />
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      void guardApi
+                        .refreshExternalClash()
+                        .then(() => Toast.success(t("已清空外部节点缓存")))
+                        .catch((error) =>
+                          Toast.error(ApiError.messageOf(error))
+                        )
+                    }
+                  >
+                    <RefreshCw />
+                    {t("刷新缓存")}
+                  </Button>
+                </CardContent>
+              </Card>
+              <div className="grid gap-4">
+                {external.map((rule, index) => (
+                  <ExternalRuleCard
+                    key={`external-${index}`}
+                    rule={rule}
+                    plans={plans.data ?? []}
+                    groups={groups.data ?? []}
+                    onChange={(patch) => updateExternal(index, patch)}
+                    onRemove={() =>
+                      setExternal((rules) =>
+                        rules.filter((_, i) => i !== index)
+                      )
+                    }
+                  />
+                ))}
+                <div>
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      setExternal((rules) => [...rules, newRule()])
+                    }
+                  >
+                    <Plus />
+                    {t("添加外部 Clash 来源")}
+                  </Button>
+                </div>
+              </div>
+              <GuardSaveFooter
+                pending={pending}
+                error={error}
+                onSave={saveGuard}
+              />
+            </>
+          ),
+        },
+        {
+          value: "encryption",
+          label: t("订阅加密"),
+          icon: LockKeyhole,
+          content: () => (
+            <>
+              <TabDescription
+                help={t(
+                  "最终响应体按 AES-128-CBC（16 字节密钥）或 AES-256-CBC（32 字节密钥）加密并输出 base64；客户端可用 X-IV 请求头覆盖固定 IV。套餐与 UA 同时填写时两者都需匹配；只填一项时按该项匹配；都留空则对所有订阅生效。"
+                )}
+              >
+                {t("对最终订阅响应体启用 AES-CBC 加密。")}
+              </TabDescription>
+              <SubscriptionEncryptionSettings
+                group="subscribe"
+                settings={subscribe}
+                onSaved={(_, saved) => setSubscribe(saved)}
+              />
+            </>
+          ),
+        },
+      ]}
+    />
+  )
+}
 
-      <h2 className="mb-2 text-base font-semibold">{t("外部 Clash 订阅节点合并")}</h2>
-      <p className="mb-4 text-sm text-muted-foreground">
-        {t(
-          "从外部 Clash 订阅拉取节点并合并到匹配用户的订阅。缓存保存完整节点，按用户 UA 的白名单过滤只在返回时进行。"
-        )}
-      </p>
-      <div className="grid gap-4">
-        {external.map((rule, index) => (
-          <ExternalRuleCard
-            key={`external-${index}`}
-            rule={rule}
-            plans={plans.data ?? []}
-            groups={groups.data ?? []}
-            onChange={(patch) => updateExternal(index, patch)}
-            onRemove={() => setExternal((rules) => rules.filter((_, i) => i !== index))}
-          />
-        ))}
-        <div>
-          <Button variant="outline" onClick={() => setExternal((rules) => [...rules, newRule()])}>
-            <Plus className="size-4" />
-            {t("添加外部 Clash 来源")}
-          </Button>
-        </div>
-      </div>
+function TabDescription({
+  children,
+  help,
+}: {
+  children: ReactNode
+  help: ReactNode
+}) {
+  return (
+    <div className="mb-4 flex items-start gap-1">
+      <p className="min-w-0 text-sm text-muted-foreground">{children}</p>
+      <HelpHint label={t("说明")}>{help}</HelpHint>
+    </div>
+  )
+}
 
-      <h2 className="mt-8 mb-2 text-base font-semibold">{t("订阅域名重写")}</h2>
-      <p className="mb-4 text-sm text-muted-foreground">
-        {t(
-          "当订阅请求的 UA 包含关键词时，把内部节点的连接域名替换为目标地址；原域名会保留在 SNI 与 WebSocket Host，避免 TLS 校验失败。"
-        )}
-      </p>
-      <div className="grid gap-4">
-        {domainRules.map((rule, index) => (
-          <DomainRewriteCard
-            key={`domain-${index}`}
-            rule={rule}
-            onChange={(patch) => updateDomainRule(index, patch)}
-            onRemove={() =>
-              setDomainRules((rules) => rules.filter((_, i) => i !== index))
-            }
-          />
-        ))}
-        <div>
-          <Button
-            variant="outline"
-            onClick={() => setDomainRules((rules) => [...rules, newDomainRule()])}
-          >
-            <Plus className="size-4" />
-            {t("添加域名重写规则")}
-          </Button>
-        </div>
-      </div>
-
-      <h2 className="mt-8 mb-2 text-base font-semibold">{t("订阅节点 UA 白名单")}</h2>
-      <p className="mb-4 text-sm text-muted-foreground">
-        {t(
-          "规则在外部节点合并后统一执行。启用“全部节点”会约束所有内部节点与外部节点；关闭时只约束下方勾选的节点。保存时会自动移除已删除节点。"
-        )}
-      </p>
-      <div className="grid gap-4">
-        {nodeRules.map((rule, index) => (
-          <NodeRuleCard
-            key={`node-${index}`}
-            rule={rule}
-            nodes={nodeOptions}
-            onChange={(patch) => updateNodeRule(index, patch)}
-            onRemove={() => setNodeRules((rules) => rules.filter((_, i) => i !== index))}
-          />
-        ))}
-        <div>
-          <Button variant="outline" onClick={() => setNodeRules((rules) => [...rules, newNodeRule()])}>
-            <Plus className="size-4" />
-            {t("添加节点 UA 规则")}
-          </Button>
-        </div>
-      </div>
-    </>
+function GuardSaveFooter({
+  pending,
+  error,
+  onSave,
+}: {
+  pending: boolean
+  error?: string
+  onSave: () => void
+}) {
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3 border-t pt-4">
+      <Button disabled={pending} onClick={onSave}>
+        {pending ? t("提交中…") : t("保存")}
+      </Button>
+      <FormError>{error}</FormError>
+    </div>
   )
 }
 
@@ -511,31 +653,33 @@ function NodeRuleCard({
         {!rule.all_nodes && (
           <div className="grid gap-2 sm:col-span-2">
             <span className="text-sm font-medium">{t("指定节点（内部 + 外部）")}</span>
-            <select
-              multiple
-              size={Math.min(Math.max(nodes.length, 2), 12)}
-              className="w-full rounded-lg border bg-background p-2 text-sm"
-              value={nodes
-                .map((node) => node.key)
-                .filter((key) => selected.has(key))}
-              onChange={(event) => {
-                const refs: NodeRef[] = Array.from(event.target.selectedOptions)
-                  .map((option) => {
-                    const [protocol, id] = option.value.split(":")
-                    return { type: protocol, id: Number(id) }
-                  })
-                  .filter((node) => node.type && node.id)
-                onChange({ nodes: refs })
-              }}
-            >
+            <div className="grid max-h-72 gap-0.5 overflow-y-auto rounded-lg border p-1">
+              {nodes.length === 0 && (
+                <p className="p-2 text-sm text-muted-foreground">
+                  {t("暂无可用节点")}
+                </p>
+              )}
               {nodes.map((node) => (
-                <option key={node.key} value={node.key}>
-                  {node.label}
-                </option>
+                <CheckboxField
+                  key={node.key}
+                  label={node.label}
+                  checked={selected.has(node.key)}
+                  onChange={(event) =>
+                    onChange({
+                      nodes: nodes
+                        .filter((item) =>
+                          item.key === node.key
+                            ? event.target.checked
+                            : selected.has(item.key)
+                        )
+                        .map((item) => ({ type: item.type, id: item.id })),
+                    })
+                  }
+                />
               ))}
-            </select>
+            </div>
             <p className="text-xs text-muted-foreground">
-              {t("按住 Ctrl / Command 多选；保存时会自动移除已删除的节点。")}
+              {t("保存时会自动移除已删除的节点。")}
             </p>
           </div>
         )}

@@ -3,6 +3,19 @@ import { QueryView } from "@goboard/shared/components/query-view"
 import { Tabs } from "@goboard/shared/components/tabs"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { t } from "@goboard/shared/lib/i18n"
+import {
+  DatabaseBackup,
+  Globe2,
+  HandCoins,
+  Mail,
+  MonitorSmartphone,
+  Palette,
+  Send,
+  Server,
+  ShieldCheck,
+  Smartphone,
+  TicketPercent,
+} from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { plansApi, type Plan } from "../../api/plans"
@@ -39,7 +52,10 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title={t("系统配置")} />
+      <PageHeader
+        title={t("系统配置")}
+        description={t("配置站点、节点、邮件、客户端等系统设置。")}
+      />
       <QueryView query={query}>
         {({ settings, plans }) => (
           <SettingsTabs loaded={settings} plans={plans} />
@@ -86,51 +102,61 @@ function SettingsTabs({
       tabs={[
         {
           value: "site",
+          icon: Globe2,
           label: t("站点"),
           content: () => <SiteSettings {...tab("site")} plans={plans} />,
         },
         {
           value: "safe",
+          icon: ShieldCheck,
           label: t("安全"),
           content: () => <SafeSettings {...tab("safe")} hosted={hosted} />,
         },
         {
           value: "subscribe",
+          icon: TicketPercent,
           label: t("订阅"),
           content: () => <SubscribeSettings {...tab("subscribe")} />,
         },
         {
           value: "invite",
+          icon: HandCoins,
           label: t("邀请佣金"),
           content: () => <InviteSettings {...tab("invite")} />,
         },
         {
           value: "server",
+          icon: Server,
           label: t("节点"),
           content: () => <ServerSettings {...tab("server")} />,
         },
         {
           value: "email",
+          icon: Mail,
           label: t("邮件"),
           content: () => <EmailSettings {...tab("email")} clock={clock} />,
         },
         {
           value: "telegram",
+          icon: Send,
           label: "Telegram",
           content: () => <TelegramSettings {...tab("telegram")} />,
         },
         {
           value: "app",
+          icon: Smartphone,
           label: "APP",
           content: () => <AppSettings {...tab("app")} />,
         },
         {
           value: "client",
+          icon: MonitorSmartphone,
           label: t("客户端"),
           content: () => <ClientSettings {...tab("client")} />,
         },
         {
           value: "appearance",
+          icon: Palette,
           label: t("外观"),
           content: () => (
             <AppearanceSettings
@@ -143,6 +169,7 @@ function SettingsTabs({
         },
         {
           value: "backup",
+          icon: DatabaseBackup,
           label: t("备份"),
           content: () => (
             <BackupSettings
