@@ -322,7 +322,9 @@ func TestExternalNodeSaveUpdatePreservesMaskedToken(t *testing.T) {
 	mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
 		WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}).AddRow("secret"))
-	mock.ExpectExec(`(?s)UPDATE v2_server_external SET`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`(?s)UPDATE v2_server_external SET`).
+		WithArgs(externalNodeWriteArgs(22)...).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
 		WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).

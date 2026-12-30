@@ -1513,7 +1513,7 @@ write_fresh_conf() {
     fi
     set_env_value "$tmp/goboard.env" GOBOARD_JWT_SECRET "'$jwtdb'"
     [[ $host == *:* ]] && host="[$host]"
-    set_env_value "$tmp/goboard.env" GOBOARD_DSN "'$DB_USER:$DB_PASSWORD@tcp($host:$DB_PORT)/$DB_NAME'"
+    set_env_value "$tmp/goboard.env" GOBOARD_DSN "'$DB_USER:$DB_PASSWORD@tcp($host:$DB_PORT)/$DB_NAME?charset=utf8mb4&parseTime=true'"
     set_env_value "$tmp/goboard.env" GOBOARD_AMQP_URL "'$AMQP_URL'"
     set_env_value "$tmp/goboard.env" GOBOARD_LISTEN "'127.0.0.1:${PORT:-8080}'"
     set_env_value "$tmp/goboard.env" GOBOARD_WEB_DIR "'$BIN_DIR/web'"

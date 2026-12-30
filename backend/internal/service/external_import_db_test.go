@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,23 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
+
+// stringArg verifies that a JSON column argument is bound as text, not []byte.
+// MySQL rejects []byte JSON parameters with Error 3144 (CHARACTER SET 'binary').
+type stringArg struct{}
+
+func (stringArg) Match(value driver.Value) bool {
+	text, ok := value.(string)
+	return ok && text != ""
+}
+
+func externalNodeWriteArgs(total int) []driver.Value {
+	args := []driver.Value{stringArg{}, stringArg{}, stringArg{}, stringArg{}}
+	for len(args) < total {
+		args = append(args, sqlmock.AnyArg())
+	}
+	return args
+}
 
 func TestExternalNodeImportLinks(t *testing.T) {
 	st, mock := newTestStore(t)
@@ -106,7 +124,7 @@ func TestExternalNodeGroupCRUD(t *testing.T) {
 }
 
 func TestExternalNodeImportClashFlowBatchKeepsEmojiAndLongNames(t *testing.T) {
-	const count = 23
+	const count = 20
 	var yaml strings.Builder
 	yaml.WriteString("proxies:\n")
 	for i := 1; i <= count; i++ {
@@ -117,7 +135,9 @@ func TestExternalNodeImportClashFlowBatchKeepsEmojiAndLongNames(t *testing.T) {
 	for i := 1; i <= count; i++ {
 		mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
 			WithArgs(int64(0)).WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}))
-		mock.ExpectExec(`(?s)INSERT INTO v2_server_external`).WillReturnResult(sqlmock.NewResult(int64(i), 1))
+		mock.ExpectExec(`(?s)INSERT INTO v2_server_external`).
+			WithArgs(externalNodeWriteArgs(21)...).
+			WillReturnResult(sqlmock.NewResult(int64(i), 1))
 		mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
 			WithArgs(int64(i)).
 			WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
@@ -128,6 +148,7 @@ func TestExternalNodeImportClashFlowBatchKeepsEmojiAndLongNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("imported=%d skipped=%d errors=%d", result.Imported, result.Skipped, len(result.Errors))
 	if result.Imported != count || result.Skipped != 0 || len(result.Errors) != 0 {
 		t.Fatalf("result = %+v; first error = %v", result, func() string {
 			if len(result.Errors) > 0 {

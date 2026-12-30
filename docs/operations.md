@@ -225,7 +225,7 @@ starts and updates.
 The MySQL/RabbitMQ environment variables written by the installer are exactly:
 
 ```text
-GOBOARD_DSN='<user>:<password>@tcp(<host>:<port>)/<database>'
+GOBOARD_DSN='<user>:<password>@tcp(<host>:<port>)/<database>?charset=utf8mb4&parseTime=true'
 GOBOARD_AMQP_URL='amqp://<user>:<password>@127.0.0.1:5672/<vhost>'
 ```
 

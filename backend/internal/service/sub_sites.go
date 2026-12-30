@@ -285,10 +285,11 @@ func (s *SubSites) Save(ctx context.Context, id int64, in SubSiteInput) (*SubSit
 	if err != nil {
 		return nil, err
 	}
+	// staff_site.permissions is JSON; MySQL rejects []byte arguments as binary.
 	if id == 0 {
 		_, err = s.store.DB.ExecContext(ctx, `INSERT INTO staff_site
 			(staff_id, domain, staff_path, enabled, commission_percent, permissions) VALUES (?, ?, ?, ?, ?, ?)`,
-			staffID, in.Domain, in.StaffPath, in.Enabled, in.CommissionPercent, permissions)
+			staffID, in.Domain, in.StaffPath, in.Enabled, in.CommissionPercent, string(permissions))
 	} else {
 		var exists int64
 		if err := s.store.DB.QueryRowContext(ctx, `SELECT id FROM staff_site WHERE id = ?`, id).Scan(&exists); err != nil {
@@ -300,7 +301,7 @@ func (s *SubSites) Save(ctx context.Context, id int64, in SubSiteInput) (*SubSit
 		_, err = s.store.DB.ExecContext(ctx, `UPDATE staff_site
 			SET staff_id = ?, domain = ?, staff_path = ?, enabled = ?, commission_percent = ?, permissions = ?
 			WHERE id = ?`,
-			staffID, in.Domain, in.StaffPath, in.Enabled, in.CommissionPercent, permissions, id)
+			staffID, in.Domain, in.StaffPath, in.Enabled, in.CommissionPercent, string(permissions), id)
 	}
 	if store.IsDuplicate(err) {
 		return nil, httpx.Conflict("该员工、域名或后台路径已被其他子站使用")

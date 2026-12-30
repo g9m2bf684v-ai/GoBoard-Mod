@@ -653,6 +653,12 @@ func (s *ExternalNodes) Save(ctx context.Context, id int64, in ExternalNodeInput
 	if err != nil {
 		return nil, err
 	}
+	if in.GroupIDs == nil {
+		in.GroupIDs = []int64{}
+	}
+	if in.PlanIDs == nil {
+		in.PlanIDs = []int64{}
+	}
 	groups, err := json.Marshal(in.GroupIDs)
 	if err != nil {
 		return nil, err
@@ -666,12 +672,13 @@ func (s *ExternalNodes) Save(ctx context.Context, id int64, in ExternalNodeInput
 		return nil, err
 	}
 	// Raw SQL avoids adding a sqlc model for a table whose protocol payload is
-	// deliberately stored as a JSON document.
-	return s.saveTx(ctx, id, &in, groups, plans, configJSON)
+	// deliberately stored as a JSON document. MySQL JSON columns reject []byte
+	// parameters (Error 3144: CHARACTER SET 'binary'), so bind text strings.
+	return s.saveTx(ctx, id, &in, string(groups), string(plans), string(configJSON))
 }
 
 // saveTx is a small helper kept separate to make the transaction boundaries explicit.
-func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeInput, groups, plans, configJSON []byte) (*ExternalNode, error) {
+func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeInput, groups, plans, configJSON string) (*ExternalNode, error) {
 	var existingToken string
 	err := s.store.DB.QueryRowContext(ctx, `SELECT cf_api_token FROM v2_server_external WHERE id = ?`, id).Scan(&existingToken)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

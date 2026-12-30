@@ -2,6 +2,7 @@ package node
 
 import (
 	"crypto/sha256"
+	"database/sql/driver"
 	"encoding/base64"
 	"testing"
 )
@@ -23,5 +24,21 @@ func TestSS2022PasswordDerivations(t *testing.T) {
 	}
 	if got := cfg.UserPassword(uuid); cfg.UserPassword("") == got {
 		t.Fatal("different users must derive different passwords")
+	}
+}
+
+func TestJSONValuersReturnText(t *testing.T) {
+	for name, value := range map[string]driver.Valuer{
+		"config":      Config{},
+		"client":      Client{},
+		"rate-ranges": RateRanges{},
+	} {
+		got, err := value.Value()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, ok := got.(string); !ok {
+			t.Fatalf("%s JSON value = %T, want string", name, got)
+		}
 	}
 }

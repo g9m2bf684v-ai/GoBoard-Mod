@@ -156,6 +156,15 @@ func ParseDSN(dsn string) (*mysql.Config, error) {
 	cfg.Loc = time.UTC
 	// 影响行数按匹配到的行计算，提交相同内容的修改不会被误判为记录不存在
 	cfg.ClientFoundRows = true
+	// 所有表都使用 utf8mb4；显式设置连接字符集，避免 emoji/JSON 文本以
+	// latin1 或 utf8mb3 发送。保留调用方给出的 utf8mb4 collation。
+	collation := cfg.Collation
+	if !strings.HasPrefix(strings.ToLower(collation), "utf8mb4_") {
+		collation = "utf8mb4_general_ci"
+	}
+	if err := cfg.Apply(mysql.Charset("utf8mb4", collation)); err != nil {
+		return nil, err
+	}
 	// 在客户端拼接参数，省去每条语句的预处理往返
 	cfg.InterpolateParams = true
 	cfg.MultiStatements = false
