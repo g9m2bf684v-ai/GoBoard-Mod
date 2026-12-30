@@ -525,7 +525,7 @@ func normalizeExternalConfig(protocol node.Protocol, host string, port int32, cf
 }
 
 func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *ExternalNodeInput) (externalNodeConfig, error) {
-	if name, err := normalizeName(in.Name); err != nil {
+	if name, err := normalizeExternalName(in.Name); err != nil {
 		return externalNodeConfig{}, err
 	} else {
 		in.Name = name

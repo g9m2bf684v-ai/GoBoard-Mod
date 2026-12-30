@@ -210,6 +210,17 @@ func normalizeName(s string) (string, error) {
 	return s, nil
 }
 
+// normalizeExternalName matches the v2_server_external.name column. External
+// Clash subscriptions commonly use longer, decorated node names than internal
+// server nodes, so the 64-character internal limit does not apply here.
+func normalizeExternalName(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if n := utf8.RuneCountInString(s); n < 1 || n > 255 || !utf8.ValidString(s) || strings.ContainsFunc(s, node.Unprintable) {
+		return "", httpx.Invalid("名称长度应为 1 到 255 个字符")
+	}
+	return s, nil
+}
+
 // newConfigToken 的格式与 FillConfigTokens 相同。
 func newConfigToken() string {
 	b := make([]byte, 32)

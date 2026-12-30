@@ -55,7 +55,7 @@ func parseProxy(m map[string]any) (db.Server, bool) {
 		sni = host
 	}
 	client := node.Client{SNI: sni, AllowInsecure: asBool(m["skip-cert-verify"])}
-	if alpn := asStrings(m["alpn"]); len(alpn) > 0 {
+	if alpn := asALPN(m["alpn"]); len(alpn) > 0 {
 		client.ALPN = alpn
 	}
 	if fp := strings.TrimSpace(asString(m["client-fingerprint"])); fp != "" {
@@ -211,7 +211,7 @@ func parseProxy(m map[string]any) (db.Server, bool) {
 		}
 		s.Config.ZeroRTTHandshake = asBool(m["reduce-rtt"]) || asBool(m["zero_rtt_handshake"])
 		s.Config.DisableSNI = asBool(m["disable-sni"]) || asBool(m["disable_sni"])
-		if alpn := asStrings(m["alpn"]); len(alpn) > 0 {
+		if alpn := asALPN(m["alpn"]); len(alpn) > 0 {
 			client.ALPN = alpn
 		}
 		s.Protocol = node.TUIC
@@ -438,6 +438,13 @@ func asInt(v any) int {
 	default:
 		return 0
 	}
+}
+
+func asALPN(v any) []string {
+	if s, ok := v.(string); ok {
+		return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+	}
+	return asStrings(v)
 }
 
 func asStrings(v any) []string {

@@ -355,3 +355,15 @@ func TestExternalHTTPProtectionsBlockLoopbackWithoutTrust(t *testing.T) {
 		t.Fatal("DDNS update reached loopback without allow_private")
 	}
 }
+
+func TestExternalNodeNameLimitMatchesColumn(t *testing.T) {
+	if _, err := normalizeExternalName(strings.Repeat("🇭🇰", 40)); err != nil {
+		t.Fatalf("70-rune external name rejected: %v", err)
+	}
+	if _, err := normalizeExternalName(strings.Repeat("x", 255)); err != nil {
+		t.Fatalf("255-rune external name rejected: %v", err)
+	}
+	if _, err := normalizeExternalName(strings.Repeat("x", 256)); err == nil {
+		t.Fatal("256-rune external name accepted")
+	}
+}

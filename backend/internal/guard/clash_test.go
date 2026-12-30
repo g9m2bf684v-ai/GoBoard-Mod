@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"goboard/internal/node"
 	"goboard/internal/store/db"
 )
 
@@ -200,5 +201,42 @@ func TestGuardMergeUsesFullCacheAndFiltersByUA(t *testing.T) {
 	entry := svc.cache[key]
 	if len(entry.nodes) != 1 || entry.nodes[0].Name != "node" {
 		t.Fatalf("cache mutated = %+v", entry.nodes)
+	}
+}
+
+func TestParseClashFlowStyleEmojiReality(t *testing.T) {
+	const content = `proxies:
+  - { name: '🇭🇰 HongKong 01', type: vless, server: xxx.sbs, port: 16601, uuid: 22718e80-9af1-4041-bba2-b441b5e6adba, udp: true, flow: xtls-rprx-vision, tls: true, skip-cert-verify: false, client-fingerprint: chrome, servername: cdn-dynmedia-1.microsoft.com, reality-opts: { public-key: CZ6z3kTBbzB2-u1DyAQNXqLgXxgJPflECa395fsnyzE, short-id: 0123abcd } }
+`
+	nodes, err := ParseClash([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 {
+		t.Fatalf("nodes = %d", len(nodes))
+	}
+	n := nodes[0]
+	if n.Name != "🇭🇰 HongKong 01" || n.Protocol != node.VLess || n.Host != "xxx.sbs" || n.Port != 16601 {
+		t.Fatalf("node identity = %+v", n)
+	}
+	if n.Client.FixedUUID != "22718e80-9af1-4041-bba2-b441b5e6adba" || n.Config.Flow != node.FlowVision ||
+		n.Config.TLSType != node.TLSReality || n.Client.RealityPublicKey != "CZ6z3kTBbzB2-u1DyAQNXqLgXxgJPflECa395fsnyzE" ||
+		n.Client.RealityShortID != "0123abcd" || n.Client.SNI != "cdn-dynmedia-1.microsoft.com" {
+		t.Fatalf("node = %+v", n)
+	}
+	if len(n.Config.ServerNames) != 1 || n.Config.ServerNames[0] != "cdn-dynmedia-1.microsoft.com" {
+		t.Fatalf("server names = %v", n.Config.ServerNames)
+	}
+}
+
+func TestParseClashALPNString(t *testing.T) {
+	nodes, err := ParseClash([]byte(`proxies:
+  - { name: alpn, type: vless, server: a.example.com, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, servername: a.example.com, alpn: "h2,http/1.1" }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nodes[0].Client.ALPN; len(got) != 2 || got[0] != "h2" || got[1] != "http/1.1" {
+		t.Fatalf("ALPN = %v", got)
 	}
 }

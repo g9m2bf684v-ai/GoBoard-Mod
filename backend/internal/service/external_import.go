@@ -61,6 +61,9 @@ func (s *ExternalNodes) Import(ctx context.Context, source, content string, opts
 	result := ExternalImportResult{Errors: failures}
 	for i := range inputs {
 		input := inputs[i]
+		// Provider-supplied labels are cosmetic. Keep the import usable instead
+		// of rejecting the whole batch for a name longer than the DB column.
+		input.Name = truncateRunes(strings.TrimSpace(input.Name), 255)
 		input.GroupIDs = append([]int64{}, opts.GroupIDs...)
 		input.PlanIDs = append([]int64{}, opts.PlanIDs...)
 		input.NodeGroupID = opts.NodeGroupID

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +99,42 @@ func TestExternalNodeGroupCRUD(t *testing.T) {
 	}
 	if err := s.DeleteGroup(context.Background(), 1); err != nil {
 		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalNodeImportClashFlowBatchKeepsEmojiAndLongNames(t *testing.T) {
+	const count = 23
+	var yaml strings.Builder
+	yaml.WriteString("proxies:\n")
+	for i := 1; i <= count; i++ {
+		name := fmt.Sprintf("🇭🇰 HongKong %02d %s", i, strings.Repeat("•", 55))
+		fmt.Fprintf(&yaml, "  - { name: '%s', type: vless, server: n%02d.example.com, port: %d, uuid: 22718e80-9af1-4041-bba2-b441b5e6adba, udp: true, flow: xtls-rprx-vision, tls: true, skip-cert-verify: false, client-fingerprint: chrome, servername: cdn-dynmedia-1.microsoft.com, reality-opts: { public-key: CZ6z3kTBbzB2-u1DyAQNXqLgXxgJPflECa395fsnyzE, short-id: 0123abcd } }\n", name, i, 16600+i)
+	}
+	st, mock := newTestStore(t)
+	for i := 1; i <= count; i++ {
+		mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
+			WithArgs(int64(0)).WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}))
+		mock.ExpectExec(`(?s)INSERT INTO v2_server_external`).WillReturnResult(sqlmock.NewResult(int64(i), 1))
+		mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
+			WithArgs(int64(i)).
+			WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
+				AddRow(externalNodeTestRow(t, int64(i), fmt.Sprintf("imported-%02d", i), nil, nil, true, false, fmt.Sprintf("n%02d.example.com", i))...))
+	}
+	s := NewExternalNodes(st, &SettingsStore{})
+	result, err := s.Import(context.Background(), "clash", yaml.String(), ExternalImportOptions{Show: true, HealthEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Imported != count || result.Skipped != 0 || len(result.Errors) != 0 {
+		t.Fatalf("result = %+v; first error = %v", result, func() string {
+			if len(result.Errors) > 0 {
+				return result.Errors[0]
+			}
+			return ""
+		}())
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

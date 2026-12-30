@@ -189,12 +189,12 @@
   "可用次数不能少于已用的 %d 次": "Số lần dùng tối đa không thể ít hơn %d lần đã dùng",
   "名称": "Tên",
   "名称已被使用": "Tên này đã được sử dụng",
+  "名称长度应为 1 到 255 个字符": "Tên phải dài từ 1 đến 255 ký tự",
   "名称长度应为 1 到 64 个字符": "Tên phải dài từ 1 đến 64 ký tự",
   "后台域名不能与用户端网址的域名相同": "Tên miền quản trị không được trùng với tên miền của URL trang người dùng",
   "后台域名应为域名或 IP，不包含 https:// 和端口": "Tên miền quản trị phải là tên miền hoặc IP, không gồm https:// và cổng",
   "后台路径不能与现有页面重复": "Đường dẫn quản trị không được trùng với trang hiện có",
   "后台路径应为 8 到 64 位字母、数字、下划线或连字符": "Đường dẫn quản trị phải gồm 8 đến 64 chữ cái, chữ số, dấu gạch dưới hoặc gạch nối",
-  "对接密钥应为 16 到 64 位字母、数字、下划线或连字符": "Khóa kết nối phải gồm 16 đến 64 chữ cái, chữ số, dấu gạch dưới hoặc dấu gạch nối",
   "商品名称": "Tên sản phẩm",
   "商店 ID": "ID cửa hàng",
   "商店 ID 不正确": "ID cửa hàng không hợp lệ",
@@ -239,6 +239,7 @@
   "密码错误次数限制": "Giới hạn số lần sai mật khẩu",
   "密码错误限制时长": "Thời gian hạn chế khi sai mật khẩu",
   "密码长度应为 8 到 72 字节": "Mật khẩu phải dài từ 8 đến 72 byte",
+  "对接密钥应为 16 到 64 位字母、数字、下划线或连字符": "Khóa kết nối phải gồm 16 đến 64 chữ cái, chữ số, dấu gạch dưới hoặc dấu gạch nối",
   "尝试过于频繁，请 %d 分钟后再试": "Bạn thử quá nhiều lần. Vui lòng thử lại sau %d phút",
   "尝试过于频繁，请 1 分钟后再试": "Bạn thử quá nhiều lần. Vui lòng thử lại sau 1 phút",
   "尝试过于频繁，请稍后再试": "Bạn thử quá nhiều lần. Vui lòng thử lại sau",
@@ -483,6 +484,7 @@
   "讨论群链接": "Liên kết nhóm thảo luận",
   "设备数应在 1 到 10000 之间": "Số thiết bị phải từ 1 đến 10000",
   "设置已在别处修改，请刷新页面后重试": "Cài đặt đã được thay đổi ở nơi khác. Hãy tải lại trang rồi thử lại",
+  "访问受限": "Truy cập tạm thời bị hạn chế",
   "访问密钥": "Khóa truy cập bí mật",
   "访问密钥 ID": "ID khóa truy cập",
   "试用分钟数": "Số phút dùng thử",
@@ -612,6 +614,5 @@
   "随机礼品卡不能包含套餐": "Thẻ quà tặng ngẫu nhiên không thể có gói",
   "需要有使用中的套餐才能兑换这张礼品卡": "Bạn cần có gói đang dùng để đổi thẻ quà tặng này",
   "验证码不正确或已失效": "Mã không đúng hoặc đã hết hạn",
-  "验证码用途不正确": "Mục đích của mã không hợp lệ",
-  "访问受限": "Truy cập tạm thời bị hạn chế"
+  "验证码用途不正确": "Mục đích của mã không hợp lệ"
 }
