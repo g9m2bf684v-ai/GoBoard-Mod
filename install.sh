@@ -254,9 +254,37 @@ validate_cli() {
     case $PROXY_MODE in auto|caddy|nginx|none) ;; *) die "--proxy 只支持 auto / caddy / nginx / none";; esac
     case $RABBITMQ_MODE in auto|yes|no) ;; *) die "RabbitMQ 模式只支持 auto / yes / no";; esac
     case ${COMMAND:-} in
-        ""|install|menu|update|rollback|backup|import|restore|status|logs|backup-settings|start|stop|restart|admin-path|help|import-xboard|service) ;;
+        ""|install|menu|update|rollback|backup|import|restore|status|logs|lock-status|backup-settings|start|stop|restart|admin-path|help|import-xboard|service) ;;
         *) die "未知命令：$COMMAND" ;;
     esac
+}
+
+lock_holder_pids() {
+    if command -v fuser >/dev/null 2>&1; then
+        fuser "$LOCK_FILE" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true
+    fi
+}
+
+lock_status() {
+    local pids
+    if [[ ! -e $LOCK_FILE ]]; then
+        echo "锁文件不存在：$LOCK_FILE（当前没有 install.sh / goboard 在运行）"
+        return 0
+    fi
+    pids=$(lock_holder_pids)
+    if [[ -n $pids ]]; then
+        echo "锁正在被占用：$LOCK_FILE"
+        echo "占用进程 PID: $pids"
+        if command -v ps >/dev/null 2>&1; then
+            # shellcheck disable=SC2086
+            ps -o pid,ppid,etime,cmd -p $pids 2>/dev/null || true
+        fi
+        echo "如确认是其他会话或残留进程，请先关闭该会话，或执行：kill $pids"
+    else
+        echo "锁文件存在，但 fuser 未检测到占用（可能 fuser 未安装，或锁已释放）。"
+        echo "相关进程："
+        ps -ef 2>/dev/null | grep -E '(/usr/local/bin/goboard|install\.sh|journalctl -u goboard)' | grep -v grep || true
+    fi
 }
 
 acquire_lock() {
@@ -264,7 +292,14 @@ acquire_lock() {
     require_cmd flock
     mkdir -p "$(dirname "$LOCK_FILE")"
     exec 9>"$LOCK_FILE"
-    flock -n 9 || die "另一个 install.sh / goboard 正在运行（锁：$LOCK_FILE），请等待它结束"
+    if ! flock -n 9; then
+        local pids
+        pids=$(lock_holder_pids)
+        if [[ -n $pids ]]; then
+            die "另一个 install.sh / goboard 正在运行（锁：$LOCK_FILE；占用 PID: $pids）。请先关闭其他 goboard 会话，或执行：sudo goboard lock-status"
+        fi
+        die "另一个 install.sh / goboard 正在运行（锁：$LOCK_FILE）。请先关闭其他 goboard 会话，或执行：sudo goboard lock-status"
+    fi
 }
 
 arch_name() {
@@ -592,19 +627,19 @@ restart_service() {
 
 service_logs() {
     if [[ ${1:-} == follow ]]; then
-        journalctl -u "$SERVICE" -n 100 --no-pager -f
+        journalctl -u "$SERVICE" -n 100 --no-pager -f 9>&-
     else
-        journalctl -u "$SERVICE" -n 100 --no-pager
+        journalctl -u "$SERVICE" -n 100 --no-pager 9>&-
     fi
 }
 
 run_goboard() {
-    runuser -u goboard -- "$BIN_DIR/goboard" "$@"
+    runuser -u goboard -- "$BIN_DIR/goboard" "$@" 9>&-
 }
 
 run_goboard_tty() {
     require_tty
-    runuser -u goboard -- "$BIN_DIR/goboard" "$@" </dev/tty
+    runuser -u goboard -- "$BIN_DIR/goboard" "$@" </dev/tty 9>&-
 }
 
 backup_dir() {
@@ -2883,6 +2918,7 @@ usage() {
   backup-settings [参数] 透传给 GoBoard-Mod 的 backup-settings（如 --show/--time/--keep/S3）
   status                 状态
   logs [follow]          日志
+  lock-status            查看安装菜单锁当前被哪个进程占用
   start|stop|restart     systemd 服务控制
   admin-path             查看后台路径
   service                打开服务菜单（需要 TTY）
@@ -2939,7 +2975,7 @@ main() {
         ""|install|menu|update|rollback|backup|import|restore|import-xboard|backup-settings|start|stop|restart|service)
             acquire_lock
             ;;
-        status|logs|admin-path) ;;
+        status|logs|admin-path|lock-status) ;;
         *) die "未知命令：${COMMAND:-}" ;;
     esac
     case ${COMMAND:-} in
@@ -3015,6 +3051,9 @@ main() {
             ;;
         admin-path)
             run_goboard admin-path
+            ;;
+        lock-status)
+            lock_status
             ;;
         service)
             if tty_available; then service_menu; else show_status; fi
