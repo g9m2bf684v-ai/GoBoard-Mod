@@ -51,12 +51,18 @@ release_json=""
 TOKEN_CONFIG=""
 RECOVERY_HINT=""
 ROUTINES_WRAPPER=""
+PROXY_CORE_TMP=""
+PROXY_CORE_TARGET_TMP=""
+PROXY_CORE_SYSTEMD_ENV=""
+PROXY_CORE_SYSTEMD_ENV_LOADED=0
 
 cleanup() {
     [[ -n ${tmp:-} && -d $tmp ]] && rm -rf "$tmp"
     [[ -n ${release_json:-} && -f $release_json ]] && rm -f "$release_json"
     [[ -n ${TOKEN_CONFIG:-} && -f $TOKEN_CONFIG ]] && rm -f "$TOKEN_CONFIG"
     [[ -n ${ROUTINES_WRAPPER:-} && -f $ROUTINES_WRAPPER ]] && rm -f "$ROUTINES_WRAPPER" || true
+    if [[ -n ${PROXY_CORE_TMP:-} && -d $PROXY_CORE_TMP ]]; then rm -rf "$PROXY_CORE_TMP"; fi
+    if [[ -n ${PROXY_CORE_TARGET_TMP:-} && -f $PROXY_CORE_TARGET_TMP ]]; then rm -f "$PROXY_CORE_TARGET_TMP"; fi
     return 0
 }
 trap cleanup EXIT
@@ -1828,6 +1834,189 @@ version_core() {
     fi
 }
 
+# 代理核心（mihomo / sing-box）状态探测与版本显示。
+# 只读取 systemd 配置、环境文件和标准路径，不执行用户传入的任意 URL 或命令。
+proxy_core_systemd_environment() {
+    if ((PROXY_CORE_SYSTEMD_ENV_LOADED == 0)); then
+        if command -v systemctl >/dev/null 2>&1; then
+            PROXY_CORE_SYSTEMD_ENV=$(systemctl show -p Environment --value "$SERVICE" 2>/dev/null || true)
+        fi
+        PROXY_CORE_SYSTEMD_ENV_LOADED=1
+    fi
+    printf '%s' "$PROXY_CORE_SYSTEMD_ENV"
+}
+
+proxy_core_env_value() {
+    local var=$1 value=""
+    if command -v systemctl >/dev/null 2>&1; then
+        value=$(proxy_core_systemd_environment | tr ' ' '\n' | sed -n "s/^${var}=//p" | head -n 1 || true)
+        value=${value#\"}; value=${value%\"}; value=${value#\'}; value=${value%\'}
+    fi
+    if [[ -z $value && -f $CONF ]]; then
+        value=$(env_value "$var" 2>/dev/null || true)
+    fi
+    if [[ -z $value && -f $UNIT ]]; then
+        value=$(sed -n "s/^[[:space:]]*Environment=.*${var}=\([^[:space:]\"]*\).*$/\1/p" "$UNIT" | head -n 1 || true)
+    fi
+    printf '%s' "$value"
+}
+
+proxy_core_env_for_kind() {
+    local kind=$1 item value base
+    local -a vars
+    case $kind in
+        mihomo) vars=(GOBOARD_MIHOMO_BIN GVB_MIHOMO_BIN GVB_CLASH_META_BIN) ;;
+        sing-box) vars=(GOBOARD_SINGBOX_BIN GVB_SINGBOX_BIN) ;;
+        *) return 1 ;;
+    esac
+    for item in "${vars[@]}"; do
+        value=$(proxy_core_env_value "$item")
+        if [[ -n $value ]]; then
+            printf '%s' "$value"
+            return 0
+        fi
+    done
+    for item in GOBOARD_PROXY_CORE GVB_PROXY_CORE; do
+        value=$(proxy_core_env_value "$item")
+        [[ -n $value ]] || continue
+        base=$(basename "$value" | tr '[:upper:]' '[:lower:]')
+        case $kind in
+            mihomo)
+                if [[ $base == *mihomo* || $base == *clash* ]]; then printf '%s' "$value"; return 0; fi
+                ;;
+            sing-box)
+                if [[ $base == *sing-box* || $base == *singbox* ]]; then printf '%s' "$value"; return 0; fi
+                ;;
+        esac
+    done
+    return 1
+}
+
+proxy_core_executable() {
+    [[ -n ${1:-} && -f $1 && -x $1 ]]
+}
+
+proxy_core_find_bin() {
+    local kind=$1 path
+    path=$(proxy_core_env_for_kind "$kind" || true)
+    if proxy_core_executable "$path"; then
+        printf '%s' "$path"
+        return 0
+    fi
+    if path=$(command -v "$kind" 2>/dev/null) && proxy_core_executable "$path"; then
+        printf '%s' "$path"
+        return 0
+    fi
+    case $kind in
+        mihomo)
+            for path in /usr/local/bin/mihomo /usr/bin/mihomo /opt/mihomo/mihomo /opt/clash-meta/mihomo; do
+                if proxy_core_executable "$path"; then printf '%s' "$path"; return 0; fi
+            done
+            ;;
+        sing-box)
+            for path in /usr/local/bin/sing-box /usr/bin/sing-box /opt/sing-box/sing-box; do
+                if proxy_core_executable "$path"; then printf '%s' "$path"; return 0; fi
+            done
+            ;;
+    esac
+    return 1
+}
+
+proxy_core_run() {
+    local path=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 5 "$path" "$@"
+    else
+        "$path" "$@"
+    fi
+}
+
+proxy_core_check_binary() {
+    local kind=$1 path=$2
+    case $kind in
+        mihomo) proxy_core_run "$path" -v >/dev/null 2>&1 ;;
+        sing-box) proxy_core_run "$path" version >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+proxy_core_version() {
+    local kind=$1 path=$2 out="" version
+    [[ -n $path ]] || return 0
+    case $kind in
+        mihomo) out=$(proxy_core_run "$path" -v 2>&1 || true) ;;
+        sing-box) out=$(proxy_core_run "$path" version 2>&1 || true) ;;
+        *) return 0 ;;
+    esac
+    version=$(printf '%s\n' "$out" | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+    if [[ -n $version && $version != v* ]]; then version="v$version"; fi
+    printf '%s' "$version"
+}
+
+proxy_core_version_label() {
+    local kind=$1 path version
+    path=$(proxy_core_find_bin "$kind" || true)
+    if [[ -z $path ]]; then
+        printf '%s' "未安装"
+        return 0
+    fi
+    version=$(proxy_core_version "$kind" "$path" || true)
+    printf '%s' "${version:-已安装}"
+}
+
+proxy_core_brief() {
+    printf 'mihomo(%s) / sing-box(%s)' \
+        "$(proxy_core_version_label mihomo)" \
+        "$(proxy_core_version_label sing-box)"
+}
+
+proxy_core_header() {
+    printf 'ProxyCore: %s\n' "$(proxy_core_brief)"
+}
+
+proxy_core_status() {
+    local kind var path version envval item
+    echo "=== 代理核心状态 ==="
+    for kind in mihomo sing-box; do
+        case $kind in
+            mihomo) var=GOBOARD_MIHOMO_BIN ;;
+            sing-box) var=GOBOARD_SINGBOX_BIN ;;
+        esac
+        path=$(proxy_core_find_bin "$kind" || true)
+        if [[ -n $path ]]; then
+            version=$(proxy_core_version "$kind" "$path" || true)
+            echo "$kind: 已安装 ${version:-（版本未知）}"
+            echo "  路径: $path"
+        else
+            echo "$kind: 未安装"
+        fi
+        envval=$(proxy_core_env_value "$var")
+        if [[ -n $envval ]]; then
+            if proxy_core_executable "$envval"; then
+                echo "  $var=$envval（可执行）"
+            else
+                echo "  $var=$envval（不可执行或不存在）"
+            fi
+        else
+            echo "  $var=未设置"
+        fi
+    done
+    for item in GVB_MIHOMO_BIN GVB_CLASH_META_BIN GVB_SINGBOX_BIN GOBOARD_PROXY_CORE GVB_PROXY_CORE; do
+        envval=$(proxy_core_env_value "$item")
+        if [[ -n $envval ]]; then
+            if proxy_core_executable "$envval"; then
+                echo "  其他变量: $item=$envval（可执行）"
+            else
+                echo "  其他变量: $item=$envval（不可执行或不存在）"
+            fi
+        fi
+    done
+    echo
+    echo "后端优先顺序: mihomo -> sing-box；路径来源: 环境变量、PATH、/usr/local/bin、/usr/bin、/opt。"
+    echo "标准安装路径: /usr/local/bin/mihomo、/usr/local/bin/sing-box"
+}
+
 latest_goboard_optional() {
     local file tag=""
     file=$(mktemp)
@@ -1856,6 +2045,8 @@ print_version_stack() {
     printf '%-18s %-34s %-34s\n' "RabbitMQ" "$(rabbitmq_current_version)" "${rabbit_cand:--}"
     printf '%-18s %-34s %-34s\n' "Nginx" "$(nginx_current_version)" "${nginx_cand:--}"
     printf '%-18s %-34s %-34s\n' "Caddy" "$(caddy_current_version)" "${caddy_cand:--}"
+    printf '%-18s %-34s %-34s\n' "mihomo" "$(proxy_core_version_label mihomo)" "-"
+    printf '%-18s %-34s %-34s\n' "sing-box" "$(proxy_core_version_label sing-box)" "-"
     printf '%-18s %-34s %-34s\n' "Certbot" "$(certbot_current_version)" "-"
     if acme_installed; then printf '%-18s %-34s %-34s\n' "acme.sh" "已安装" "-"; else printf '%-18s %-34s %-34s\n' "acme.sh" "未安装" "-"; fi
 }
@@ -2092,6 +2283,206 @@ update_installer_script() {
     fi
 }
 
+proxy_core_api_get() {
+    local repo=$1 out=$2 code rc
+    require_cmd curl
+    set +e
+    code=$(curl -sS -L --retry 2 --connect-timeout 15 --max-time 30 \
+        -H 'Accept: application/vnd.github+json' \
+        -H 'X-GitHub-Api-Version: 2022-11-28' \
+        -H 'User-Agent: GoBoard-Mod-Installer' \
+        -w '%{http_code}' -o "$out" \
+        "https://api.github.com/repos/${repo}/releases/latest")
+    rc=$?
+    set -e
+    if ((rc != 0)); then
+        die "无法连接 GitHub API（curl 退出码 $rc），请检查网络/DNS/代理"
+    fi
+    if [[ $code != 200 ]]; then
+        case $code in
+            403) die "GitHub API 返回 HTTP 403（可能触发限流），请稍后再试" ;;
+            *) die "GitHub API 请求失败（HTTP $code）：$repo" ;;
+        esac
+    fi
+}
+
+proxy_core_download() {
+    local url=$1 out=$2
+    case $url in
+        https://github.com/MetaCubeX/mihomo/releases/download/*|https://github.com/SagerNet/sing-box/releases/download/*) ;;
+        *) die "拒绝非官方下载地址：$url" ;;
+    esac
+    require_cmd curl
+    curl -fL --retry 3 --connect-timeout 20 --max-time 300 --max-filesize 104857600 \
+        --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        -o "$out" "$url" || die "下载代理核心失败：$url"
+}
+
+proxy_core_install() {
+    local kind=$1 repo tag version asset url archive newbin target target_tmp effective envvar arch size
+    case $kind in
+        mihomo) repo="MetaCubeX/mihomo"; envvar="GOBOARD_MIHOMO_BIN" ;;
+        sing-box) repo="SagerNet/sing-box"; envvar="GOBOARD_SINGBOX_BIN" ;;
+        *) die "未知代理核心：$kind" ;;
+    esac
+    require_root
+    require_cmd curl
+    require_cmd gzip
+    if [[ $kind == sing-box ]]; then require_cmd tar; fi
+    arch=$(arch_name)
+    if [[ -n ${PROXY_CORE_TMP:-} && -d $PROXY_CORE_TMP ]]; then rm -rf "$PROXY_CORE_TMP"; fi
+    PROXY_CORE_TMP=$(mktemp -d /usr/local/.goboard-proxycore.XXXXXX)
+    chmod 700 "$PROXY_CORE_TMP"
+    proxy_core_api_get "$repo" "$PROXY_CORE_TMP/release.json"
+    tag=$(json_tag_name "$PROXY_CORE_TMP/release.json")
+    [[ $tag =~ ^v[0-9][0-9A-Za-z._-]*$ ]] || die "GitHub Release tag 格式异常：${tag:-空}"
+    version=${tag#v}
+    if [[ $kind == mihomo ]]; then
+        asset="mihomo-linux-${arch}-${tag}.gz"
+    else
+        asset="sing-box-${version}-linux-${arch}.tar.gz"
+    fi
+    [[ $asset =~ ^[A-Za-z0-9._-]+$ ]] || die "Release 资产名异常：$asset"
+    if [[ -z $(json_asset_url "$PROXY_CORE_TMP/release.json" "$asset") ]]; then
+        die "Release $tag 中没有 $asset；该版本可能尚未提供 linux-$arch 构建"
+    fi
+    case $kind in
+        mihomo) url="https://github.com/MetaCubeX/mihomo/releases/download/${tag}/${asset}" ;;
+        sing-box) url="https://github.com/SagerNet/sing-box/releases/download/${tag}/${asset}" ;;
+    esac
+    echo "最新稳定版: $kind $tag (linux-$arch)"
+    local current_path current_version
+    current_path=$(proxy_core_find_bin "$kind" || true)
+    if [[ -n $current_path ]]; then
+        current_version=$(proxy_core_version "$kind" "$current_path" || true)
+        echo "当前已安装: ${current_version:-版本未知} ($current_path)"
+    else
+        echo "当前未安装 $kind"
+    fi
+    if ! confirm "确认下载并安装 $kind $tag？"; then
+        rm -rf "$PROXY_CORE_TMP"
+        PROXY_CORE_TMP=""
+        return 0
+    fi
+    echo "正在下载 $asset..."
+    archive="$PROXY_CORE_TMP/$asset"
+    proxy_core_download "$url" "$archive"
+    if [[ $kind == mihomo ]]; then
+        newbin="$PROXY_CORE_TMP/mihomo.new"
+        gzip -dc "$archive" > "$newbin" || die "解压 mihomo 失败"
+    else
+        local list="$PROXY_CORE_TMP/sing-box.list"
+        if ! tar -tzf "$archive" > "$list" 2>/dev/null; then
+            die "无法读取 sing-box 压缩包"
+        fi
+        if grep -Eq '(^/|(^|/)\.\.(/|$))' "$list"; then
+            die "sing-box 压缩包包含不安全路径，已拒绝解压"
+        fi
+        if tar -tvzf "$archive" 2>/dev/null | grep -Eq '^[lh]'; then
+            die "sing-box 压缩包包含符号链接，已拒绝解压"
+        fi
+        tar -xzf "$archive" -C "$PROXY_CORE_TMP" --no-same-owner --no-same-permissions || die "解压 sing-box 失败"
+        newbin=$(find "$PROXY_CORE_TMP" -type f -name sing-box -print -quit)
+        [[ -n $newbin ]] || die "sing-box 压缩包中没有找到 sing-box 二进制"
+    fi
+    [[ -s $newbin ]] || die "解压后的 $kind 二进制为空"
+    size=$(stat -c '%s' "$newbin" 2>/dev/null || echo 0)
+    if ((size > 209715200)); then die "解压后的 $kind 二进制异常过大（$size 字节）"; fi
+    chmod 755 "$newbin"
+    if ! proxy_core_check_binary "$kind" "$newbin"; then
+        die "新下载的 $kind 无法运行（-v/version 检查失败），已保留旧版本"
+    fi
+    local installed_version
+    installed_version=$(proxy_core_version "$kind" "$newbin" || true)
+    install -d -m 755 /usr/local/bin
+    target="/usr/local/bin/$kind"
+    target_tmp=$(mktemp "/usr/local/bin/.${kind}.XXXXXX")
+    PROXY_CORE_TARGET_TMP=$target_tmp
+    install -m 755 "$newbin" "$target_tmp"
+    mv -f "$target_tmp" "$target"
+    PROXY_CORE_TARGET_TMP=""
+    rm -rf "$PROXY_CORE_TMP"
+    PROXY_CORE_TMP=""
+    echo "已安装 $kind ${installed_version:-$tag} -> $target"
+    effective=$(proxy_core_find_bin "$kind" || true)
+    if [[ -n $effective && $effective != "$target" ]]; then
+        echo "注意：当前后端会优先使用 $effective。"
+        echo "      请检查 systemd 中 $envvar 或 PATH 配置；修改后需重启 goboard。"
+    else
+        echo "测试代理 / URL 测速可直接使用，无需重启 GoBoard。"
+    fi
+}
+
+proxy_core_remove() {
+    local kind=$1 target envvar effective
+    case $kind in
+        mihomo) envvar=GOBOARD_MIHOMO_BIN ;;
+        sing-box) envvar=GOBOARD_SINGBOX_BIN ;;
+        *) die "未知代理核心：$kind" ;;
+    esac
+    target="/usr/local/bin/$kind"
+    if [[ ! -e $target ]]; then
+        echo "$kind 未安装在标准路径 $target"
+        return 0
+    fi
+    confirm "确认删除 $kind 的可执行文件 $target？" || return 0
+    rm -f "$target" || die "删除失败：$target"
+    echo "已删除 $target"
+    effective=$(proxy_core_find_bin "$kind" || true)
+    if [[ -n $effective ]]; then
+        echo "提示：仍检测到另一个 $kind：$effective（可能来自环境变量或 PATH）。"
+    fi
+    echo "如 systemd 环境变量 $envvar 仍指向已删除路径，请同步清理后重启 goboard。"
+}
+
+proxy_core_uninstall_menu() {
+    local choice
+    require_tty
+    while true; do
+        echo
+        echo "=== 卸载代理核心（仅删除 /usr/local/bin 下的标准安装）==="
+        cat <<'MENU'
+  1) 卸载 mihomo
+  2) 卸载 sing-box
+  0) 返回
+MENU
+        read -rp "请选择: " choice </dev/tty || return 0
+        case $choice in
+            1) proxy_core_remove mihomo ;;
+            2) proxy_core_remove sing-box ;;
+            0) return 0 ;;
+            *) echo "无效选择。" ;;
+        esac
+    done
+}
+
+proxy_core_menu() {
+    local choice back_label="返回主菜单"
+    if [[ ${1:-} == system ]]; then back_label="返回上级菜单"; fi
+    require_tty
+    while true; do
+        echo
+        echo "=== 代理核心（mihomo / sing-box）==="
+        proxy_core_header
+        cat <<MENU
+  1) 安装 / 更新 mihomo
+  2) 安装 / 更新 sing-box
+  3) 查看当前状态与路径
+  4) 卸载 mihomo / sing-box
+  0) $back_label
+MENU
+        read -rp "请选择: " choice </dev/tty || return 0
+        case $choice in
+            1) proxy_core_install mihomo ;;
+            2) proxy_core_install sing-box ;;
+            3) proxy_core_status ;;
+            4) proxy_core_uninstall_menu ;;
+            0) return 0 ;;
+            *) echo "无效选择。" ;;
+        esac
+    done
+}
+
 auto_backup_menu() {
     local choice time keep endpoint region bucket prefix access secret
     require_tty
@@ -2320,6 +2711,7 @@ menu_banner() {
     printf '版本: %s | systemd(%s): %s\n' "$version" "$SERVICE" "$svc"
     printf '域名: %s | MySQL: %s\n' "${domain:-未设置}" "$mysql"
     printf 'Nginx: %s | Caddy: %s | RabbitMQ: %s\n' "$nginx" "$caddy" "$rabbit"
+    proxy_core_header
 }
 
 show_status() {
@@ -2352,6 +2744,7 @@ MySQL 版本:     $(mysql_current_version)
 Nginx:          $(nginx_current_version)
 Caddy:          $(caddy_current_version)
 RabbitMQ:       $(rabbitmq_current_version)
+ProxyCore:      $(proxy_core_brief)
 
 提示：需要查看 DB 密码/JWT secret 时请主动打开 $CONF；菜单不会自动打印。
 INFO
@@ -2402,6 +2795,7 @@ system_menu() {
   7) 安全更新（security updates，不 reboot）
   8) 更新 /usr/local/bin/goboard（从仓库 main 下载并 bash -n）
   9) 重新配置域名/反代/SSL
+ 10) 安装/更新代理核心（mihomo / sing-box）
   0) 返回
 MENU
         read -rp "请选择: " choice </dev/tty || return 0
@@ -2426,6 +2820,7 @@ MENU
                 if [[ -n $email ]]; then validate_email "$email"; fi
                 configure_web "$domain" "$email" || true
                 ;;
+            10) proxy_core_menu system ;;
             0) return 0 ;;
             *) echo "无效选择。" ;;
         esac
@@ -2451,7 +2846,8 @@ menu() {
   7) 更新其他系统组件（Nginx/Caddy/SSL/OS/脚本/All-in-one）
   8) 服务管理（启动/停止/重启/状态/日志/版本）
   9) 连接信息与路径
- 10) 退出
+ 10) 安装/更新代理核心（mihomo / sing-box）
+ 11) 退出
 MENU
         read -rp "请选择: " choice </dev/tty || return 0
         case $choice in
@@ -2464,7 +2860,8 @@ MENU
             7) system_menu ;;
             8) service_menu ;;
             9) connection_info ;;
-            10) return 0 ;;
+            10) proxy_core_menu ;;
+            11) return 0 ;;
             *) echo "无效选择。" ;;
         esac
     done
