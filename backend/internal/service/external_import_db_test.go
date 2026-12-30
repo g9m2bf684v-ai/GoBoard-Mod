@@ -136,7 +136,7 @@ func TestExternalNodeImportClashFlowBatchKeepsEmojiAndLongNames(t *testing.T) {
 		mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
 			WithArgs(int64(0)).WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}))
 		mock.ExpectExec(`(?s)INSERT INTO v2_server_external`).
-			WithArgs(externalNodeWriteArgs(21)...).
+			WithArgs(externalNodeWriteArgs(24)...).
 			WillReturnResult(sqlmock.NewResult(int64(i), 1))
 		mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
 			WithArgs(int64(i)).

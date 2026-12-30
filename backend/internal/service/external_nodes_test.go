@@ -214,7 +214,8 @@ func TestExternalNodeServersForUser(t *testing.T) {
 
 var externalNodeTestColumns = []string{
 	"id", "name", "group_ids", "plan_ids", "config", "visible", "node_group_id", "sort", "allow_private",
-	"ddns_enabled", "ddns_domain", "ddns_source_domain", "ddns_update_url", "cf_api_token", "cf_zone_id",
+	"ddns_enabled", "ddns_domain", "ddns_source_domain", "ddns_update_url",
+	"doh_conf_url", "proxy_dns_url", "proxy_url", "cf_api_token", "cf_zone_id",
 	"ddns_record_type", "ddns_interval", "ddns_last_ip", "ddns_last_ipv6", "ddns_last_sync_at",
 	"ddns_last_error", "health_enabled", "health_mode", "health_url", "health_interval", "health_timeout_ms",
 	"health_state", "health_alert", "health_fail_count", "health_last_check_at", "health_last_latency_ms",
@@ -234,7 +235,7 @@ func externalNodeTestRow(t *testing.T, id int64, name string, groups, plans []in
 	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	return []driver.Value{
 		id, name, groupsJSON, plansJSON, configJSON, show, nil, int64(0), false,
-		ddns, "node.example.com", "myip.example.com", "https://dyn.example.com/update", "secret", "zone",
+		ddns, "node.example.com", "myip.example.com", "https://dyn.example.com/update", "", "", "", "secret", "zone",
 		"v4", int64(360), "", "", nil, "", true, "tcp", "", int64(60), int64(3000),
 		"", false, int64(0), nil, int64(0), "", now, now,
 	}
@@ -323,7 +324,7 @@ func TestExternalNodeSaveUpdatePreservesMaskedToken(t *testing.T) {
 		WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}).AddRow("secret"))
 	mock.ExpectExec(`(?s)UPDATE v2_server_external SET`).
-		WithArgs(externalNodeWriteArgs(22)...).
+		WithArgs(externalNodeWriteArgs(25)...).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
 		WithArgs(int64(7)).
@@ -367,5 +368,58 @@ func TestExternalNodeNameLimitMatchesColumn(t *testing.T) {
 	}
 	if _, err := normalizeExternalName(strings.Repeat("x", 256)); err == nil {
 		t.Fatal("256-rune external name accepted")
+	}
+}
+
+func TestExternalNodeInputNormalizesProxyAndHealthFields(t *testing.T) {
+	input := ExternalNodeInput{
+		Name: "external", Protocol: node.Naive, Host: "node.example.com", Port: 443,
+		Client:      externalClient{Client: node.Client{SNI: "node.example.com"}, FixedUsername: "u", FixedPassword: "p"},
+		DohConfURL:  "https://example.com/dns.conf",
+		ProxyDNSURL: "https://dns.example.com/dns-query",
+		ProxyURL:    "socks5://proxy.example.com:1080",
+		HealthMode:  "http",
+	}
+	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 0, &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.HealthMode != "url" || input.DohConfURL != "https://example.com/dns.conf" ||
+		input.ProxyDNSURL != "https://dns.example.com/dns-query" || input.ProxyURL != "socks5://proxy.example.com:1080" {
+		t.Fatalf("normalized input = %+v", input)
+	}
+	bad := input
+	bad.ProxyURL = "ftp://proxy.example.com:21"
+	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 0, &bad); err == nil {
+		t.Fatal("unsupported proxy scheme must fail")
+	}
+	bad = input
+	bad.DohConfURL = "http://example.com/dns.conf"
+	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 0, &bad); err == nil {
+		t.Fatal("plain HTTP .conf URL must require allow_private")
+	}
+}
+
+func TestExternalBatchUpdateSQL(t *testing.T) {
+	st, mock := newTestStore(t)
+	s := NewExternalNodes(st, &SettingsStore{})
+	ctx := context.Background()
+	mock.ExpectExec(`UPDATE v2_server_external SET visible = \? WHERE id IN \(\?,\?\)`).
+		WithArgs(true, int64(1), int64(2)).WillReturnResult(sqlmock.NewResult(0, 2))
+	if n, err := s.BatchSetShow(ctx, []int64{1, 2}, true); err != nil || n != 2 {
+		t.Fatalf("BatchSetShow = %d, %v", n, err)
+	}
+	mock.ExpectExec(`UPDATE v2_server_external SET proxy_url = \? WHERE id IN \(\?,\?\)`).
+		WithArgs("socks5://proxy.example.com:1080", int64(1), int64(2)).
+		WillReturnResult(sqlmock.NewResult(0, 2))
+	if n, err := s.BatchSetProxyURL(ctx, []int64{1, 2}, "socks5://proxy.example.com:1080"); err != nil || n != 2 {
+		t.Fatalf("BatchSetProxyURL = %d, %v", n, err)
+	}
+	mock.ExpectExec(`DELETE FROM v2_server_external WHERE id IN \(\?,\?\)`).
+		WithArgs(int64(1), int64(2)).WillReturnResult(sqlmock.NewResult(0, 2))
+	if n, err := s.BatchDelete(ctx, []int64{1, 2}); err != nil || n != 2 {
+		t.Fatalf("BatchDelete = %d, %v", n, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -18,6 +18,9 @@ export interface ExternalNode {
   ddns_domain: string
   ddns_source_domain: string
   ddns_update_url: string
+  doh_conf_url: string
+  proxy_dns_url: string
+  proxy_url: string
   cf_api_token: string
   cf_api_token_set: boolean
   cf_zone_id: string
@@ -28,7 +31,7 @@ export interface ExternalNode {
   ddns_last_sync_at: string | null
   ddns_last_error: string
   health_enabled: boolean
-  health_mode: "tcp" | "http"
+  health_mode: "tcp" | "url" | "icmp" | "http"
   health_url: string
   health_interval: number
   health_timeout_ms: number
@@ -59,13 +62,16 @@ export interface ExternalNodeInput {
   ddns_domain: string
   ddns_source_domain: string
   ddns_update_url: string
+  doh_conf_url: string
+  proxy_dns_url: string
+  proxy_url: string
   cf_api_token: string
   cf_api_token_clear: boolean
   cf_zone_id: string
   ddns_record_type: "v4" | "v6" | "both"
   ddns_interval: number
   health_enabled: boolean
-  health_mode: "tcp" | "http"
+  health_mode: "tcp" | "url" | "icmp" | "http"
   health_url: string
   health_interval: number
   health_timeout_ms: number
@@ -83,6 +89,49 @@ export const externalNodesApi = {
     client.post<null>(`/external-nodes/${id}/show`, { show }),
   sync: (id: number) => client.post<true>(`/external-nodes/${id}/sync`),
   health: (id: number) => client.post<true>(`/external-nodes/${id}/health`),
+  batchSyncDoh: (ids: number[]) =>
+    client.post<BatchSyncResult>("/external-nodes/batch-sync-doh", { ids }),
+  batchSetShow: (ids: number[], show: boolean) =>
+    client.post<{ updated: number }>("/external-nodes/batch-show", { ids, show }),
+  batchSetNodeGroup: (ids: number[], node_group_id: number | null) =>
+    client.post<{ updated: number }>("/external-nodes/batch-group", {
+      ids,
+      node_group_id,
+    }),
+  batchSetGroups: (ids: number[], group_ids: number[]) =>
+    client.post<{ updated: number }>("/external-nodes/batch-groups", {
+      ids,
+      group_ids,
+    }),
+  batchSetProxy: (ids: number[], proxy_url: string) =>
+    client.post<{ updated: number }>("/external-nodes/batch-proxy", {
+      ids,
+      proxy_url,
+    }),
+  batchDelete: (ids: number[]) =>
+    client.post<{ deleted: number }>("/external-nodes/batch-delete", { ids }),
+  testProxy: (input: ProxyTestInput) =>
+    client.post<ProxyTestResult>("/external-nodes/test-proxy", input),
+}
+
+export interface BatchSyncResult {
+  synced: number
+  failed: number
+  errors: string[]
+}
+
+export interface ProxyTestInput {
+  proxy_url: string
+  proxy_dns_url: string
+  ddns_source_domain: string
+  allow_private: boolean
+}
+
+export interface ProxyTestResult {
+  ok: boolean
+  latency_ms: number
+  ip?: string
+  error?: string
 }
 
 export interface ExternalNodeGroup {

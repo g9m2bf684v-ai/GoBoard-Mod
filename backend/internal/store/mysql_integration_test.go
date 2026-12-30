@@ -36,8 +36,8 @@ func TestMySQLPhase2MigrationsAndCRUD(t *testing.T) {
 	if err := s.DB.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil {
 		t.Fatalf("read goose version: %v", err)
 	}
-	if version < 74 {
-		t.Fatalf("migration version = %d, want >= 74", version)
+	if version < 75 {
+		t.Fatalf("migration version = %d, want >= 75", version)
 	}
 
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())

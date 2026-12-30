@@ -74,3 +74,95 @@ func (h *Handler) healthExternalNode(c *gin.Context) (any, error) {
 	}
 	return true, nil
 }
+
+func (h *Handler) batchSyncExternalNodes(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[struct {
+		IDs []int64 `json:"ids"`
+	}](c)
+	if err != nil {
+		return nil, err
+	}
+	return h.ExternalNodes.BatchSyncDDNS(c.Request.Context(), in.IDs)
+}
+
+func (h *Handler) batchShowExternalNodes(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[struct {
+		IDs  []int64 `json:"ids"`
+		Show bool    `json:"show"`
+	}](c)
+	if err != nil {
+		return nil, err
+	}
+	n, err := h.ExternalNodes.BatchSetShow(c.Request.Context(), in.IDs, in.Show)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"updated": n}, nil
+}
+
+func (h *Handler) batchGroupExternalNodes(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[struct {
+		IDs         []int64 `json:"ids"`
+		NodeGroupID *int64  `json:"node_group_id"`
+	}](c)
+	if err != nil {
+		return nil, err
+	}
+	n, err := h.ExternalNodes.BatchSetNodeGroup(c.Request.Context(), in.IDs, in.NodeGroupID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"updated": n}, nil
+}
+
+func (h *Handler) batchGroupsExternalNodes(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[struct {
+		IDs      []int64 `json:"ids"`
+		GroupIDs []int64 `json:"group_ids"`
+	}](c)
+	if err != nil {
+		return nil, err
+	}
+	n, err := h.ExternalNodes.BatchSetGroups(c.Request.Context(), in.IDs, in.GroupIDs)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"updated": n}, nil
+}
+
+func (h *Handler) batchProxyExternalNodes(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[struct {
+		IDs      []int64 `json:"ids"`
+		ProxyURL string  `json:"proxy_url"`
+	}](c)
+	if err != nil {
+		return nil, err
+	}
+	n, err := h.ExternalNodes.BatchSetProxyURL(c.Request.Context(), in.IDs, in.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"updated": n}, nil
+}
+
+func (h *Handler) batchDeleteExternalNodes(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[struct {
+		IDs []int64 `json:"ids"`
+	}](c)
+	if err != nil {
+		return nil, err
+	}
+	n, err := h.ExternalNodes.BatchDelete(c.Request.Context(), in.IDs)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"deleted": n}, nil
+}
+
+func (h *Handler) testExternalNodeProxy(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[service.ExternalProxyTestInput](c)
+	if err != nil {
+		return nil, err
+	}
+	return h.ExternalNodes.TestProxy(c.Request.Context(), in)
+}

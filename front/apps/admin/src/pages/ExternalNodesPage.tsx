@@ -20,6 +20,7 @@ import {
 import { FilterPills, type FilterPillItem } from "@goboard/shared/components/filter-pills"
 import { HelpHint } from "@goboard/shared/components/help-hint"
 import { Input } from "@goboard/shared/components/input"
+import { Label } from "@goboard/shared/components/label"
 import { ListFilters } from "@goboard/shared/components/list-filters"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
@@ -30,11 +31,14 @@ import { useAction } from "@goboard/shared/hooks/use-action"
 import { useAutoRefresh, useQuery, type Query } from "@goboard/shared/hooks/use-query"
 import { t } from "@goboard/shared/lib/i18n"
 import { Selections, type Selection } from "@goboard/shared/lib/list-state"
+import { ApiError } from "@goboard/shared/lib/api-client"
 import { protocolNames } from "@goboard/shared/lib/protocol"
 import {
   Activity,
   CircleCheck,
   FolderCog,
+  HeartPulse,
+  LoaderCircle,
   Plus,
   RefreshCw,
   Search,
@@ -43,7 +47,7 @@ import {
   TriangleAlert,
   Waypoints,
 } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useState } from "react"
 
 import {
   externalNodeGroupsApi,
@@ -54,6 +58,7 @@ import {
   type ExternalNode,
   type ExternalNodeGroup,
   type ExternalNodeInput,
+  type ProxyTestResult,
 } from "../api/external-nodes"
 import { groupsApi, type Group } from "../api/groups"
 import { plansApi, type Plan } from "../api/plans"
@@ -63,14 +68,17 @@ import {
   type ServerInfo,
   type Settings,
 } from "../api/settings"
+import {
+  ExternalBulkGroupModal,
+  ExternalBulkGroupsModal,
+  ExternalBulkProxyModal,
+} from "./ExternalBulkDialogs"
 import { NumberField, Section } from "./settings/SettingsForm"
 
 const refreshInterval = 30_000
 const ungrouped = "ungrouped"
 
-type ExternalDialog =
-  | { kind: "create" }
-  | { kind: "edit" | "delete"; node: ExternalNode }
+type ExternalDialog = { kind: "create" } | { kind: "edit"; node: ExternalNode }
 
 type ExternalImportSource = "clash" | "links"
 
@@ -150,7 +158,6 @@ export function ExternalNodesPage() {
                     onReload={reload}
                     onAdd={() => setDialog({ kind: "create" })}
                     onEdit={(node) => setDialog({ kind: "edit", node })}
-                    onDelete={(node) => setDialog({ kind: "delete", node })}
                     onImport={(source) => setImportSource(source)}
                     onManageGroups={() => setGroupsOpen(true)}
                   />
@@ -167,6 +174,7 @@ export function ExternalNodesPage() {
                     pending={pending}
                     run={run}
                     onReload={reload}
+                    onEdit={(node) => setDialog({ kind: "edit", node })}
                   />
                 ),
               },
@@ -183,18 +191,6 @@ export function ExternalNodesPage() {
           nodeGroups={data?.nodeGroups ?? []}
           onClose={close}
           onDone={done}
-        />
-      )}
-      {dialog?.kind === "delete" && (
-        <ConfirmDialog
-          title={t("删除外部节点“{{name}}”？", { name: dialog.node.name })}
-          description={t("删除后无法恢复，订阅中也会立即移除该节点。")}
-          confirmLabel={t("删除")}
-          onClose={close}
-          onConfirm={async () => {
-            await externalNodesApi.delete(dialog.node.id)
-            done()
-          }}
         />
       )}
       {importSource && (
@@ -235,7 +231,6 @@ function ExternalNodesTab({
   onReload,
   onAdd,
   onEdit,
-  onDelete,
   onImport,
   onManageGroups,
 }: {
@@ -245,7 +240,6 @@ function ExternalNodesTab({
   onReload: () => void
   onAdd: () => void
   onEdit: (node: ExternalNode) => void
-  onDelete: (node: ExternalNode) => void
   onImport: (source: ExternalImportSource) => void
   onManageGroups: () => void
 }) {
@@ -253,10 +247,25 @@ function ExternalNodesTab({
   const [groupFilter, setGroupFilter] = useState("")
   const [selection, setSelection] = useState<Selection>(Selections.none)
   const [deleting, setDeleting] = useState<number[]>()
+  const [proxyOpen, setProxyOpen] = useState(false)
+  const [bulkGroupOpen, setBulkGroupOpen] = useState(false)
+  const [bulkGroupsOpen, setBulkGroupsOpen] = useState(false)
 
   useEffect(() => {
     setSelection(Selections.none)
   }, [groupFilter, search])
+
+  // 删除、导入或批量操作后节点集合会变化，清掉已经不存在的选择，避免批量栏
+  // 继续对旧 ID 操作。
+  useEffect(() => {
+    setSelection((current) => {
+      if (current.all) return current
+      const ids = new Set(data.nodes.map((node) => node.id))
+      const next = new Set([...current.ids].filter((id) => ids.has(id)))
+      if (next.size === current.ids.size) return current
+      return { ids: next, all: false }
+    })
+  }, [data.nodes])
 
   const nodeGroupName = (id: number | null) =>
     data.nodeGroups.find((group) => group.id === id)?.name
@@ -305,6 +314,14 @@ function ExternalNodesTab({
   const selectedIDs = selection.all
     ? nodes.map((node) => node.id)
     : Array.from(selection.ids)
+  const selectedNodes = data.nodes.filter((node) =>
+    selectedIDs.includes(node.id)
+  )
+  const commonProxy =
+    selectedNodes.length > 0 &&
+    selectedNodes.every((node) => node.proxy_url === selectedNodes[0]!.proxy_url)
+      ? selectedNodes[0]!.proxy_url
+      : undefined
 
   function toggleShow(node: ExternalNode, show: boolean) {
     void run(async () => {
@@ -315,10 +332,36 @@ function ExternalNodesTab({
 
   async function deleteSelected() {
     if (!deleting) return
-    await Promise.all(deleting.map((id) => externalNodesApi.delete(id)))
+    await externalNodesApi.batchDelete(deleting)
     setSelection(Selections.none)
     setDeleting(undefined)
     onReload()
+  }
+
+  function batchShow(show: boolean) {
+    void run(async () => {
+      await externalNodesApi.batchSetShow(selectedIDs, show)
+      onReload()
+    })
+  }
+
+  function batchSyncDoh() {
+    void run(async () => {
+      const result = await externalNodesApi.batchSyncDoh(selectedIDs)
+      if (result.failed === 0) {
+        Toast.success(
+          t("已同步 {{count}} 个外部节点", { count: result.synced })
+        )
+      } else {
+        Toast.error(
+          t("已同步 {{synced}} 个，失败 {{failed}} 个", {
+            synced: result.synced,
+            failed: result.failed,
+          })
+        )
+      }
+      onReload()
+    })
   }
 
   return (
@@ -377,6 +420,72 @@ function ExternalNodesTab({
         </ListFilters>
       </div>
 
+      {selectedIDs.length > 0 && (
+        <div className="mb-3 grid gap-2 rounded-xl border bg-card px-3 py-2 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span role="status" className="text-sm font-medium tabular-nums">
+              {t("批量操作 · 已选 {{count}} 个", {
+                count: selectedIDs.length,
+              })}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={pending}
+              onClick={() => setSelection(Selections.none)}
+            >
+              {t("取消选择")}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" disabled={pending} onClick={batchSyncDoh}>
+              <RefreshCw />
+              {t("批量立即同步 DoH")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setProxyOpen(true)}
+            >
+              {t("批量修改代理地址")}
+            </Button>
+            <ActionMenu
+              showLabel
+              label={t("更多批量操作")}
+              actions={[
+                {
+                  label: t("批量显示"),
+                  disabled: pending,
+                  onSelect: () => batchShow(true),
+                },
+                {
+                  label: t("批量隐藏"),
+                  disabled: pending,
+                  onSelect: () => batchShow(false),
+                },
+                {
+                  label: t("批量修改分组"),
+                  disabled: pending,
+                  onSelect: () => setBulkGroupOpen(true),
+                },
+                {
+                  label: t("批量修改权限组"),
+                  disabled: pending,
+                  onSelect: () => setBulkGroupsOpen(true),
+                },
+                {
+                  label: t("批量删除"),
+                  destructive: true,
+                  disabled: pending,
+                  onSelect: () => setDeleting(selectedIDs),
+                },
+              ]}
+            />
+          </div>
+        </div>
+      )}
+
       <DataList
         label={t("外部节点")}
         rows={nodes}
@@ -386,18 +495,9 @@ function ExternalNodesTab({
           value: selection,
           onChange: setSelection,
           total: nodes.length,
-          actions: (
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={selectedIDs.length === 0}
-              onClick={() => setDeleting(selectedIDs)}
-            >
-              <Trash2 />
-              {t("删除")}
-            </Button>
-          ),
+          actions: null,
         }}
+        selectionBar={false}
         columns={[
           {
             header: t("节点 ID"),
@@ -427,7 +527,12 @@ function ExternalNodesTab({
             header: t("节点"),
             long: true,
             cell: (node) => (
-              <span className="grid gap-1">
+              <button
+                type="button"
+                aria-label={t("编辑 {{name}}", { name: node.name })}
+                onClick={() => onEdit(node)}
+                className="grid w-full min-w-0 cursor-pointer gap-1 rounded-md text-start outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/60"
+              >
                 <bdi className="font-medium">{node.name}</bdi>
                 <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
                   {node.host}:{node.port}
@@ -457,26 +562,10 @@ function ExternalNodesTab({
                       <Badge tone="warning">{t("未分配")}</Badge>
                     )}
                 </span>
-              </span>
+              </button>
             ),
           },
         ]}
-        actions={(node) => (
-          <ActionMenu
-            label={t("更多操作 {{name}}", { name: node.name })}
-            actions={[
-              {
-                label: t("编辑"),
-                onSelect: () => onEdit(node),
-              },
-              {
-                label: t("删除"),
-                destructive: true,
-                onSelect: () => onDelete(node),
-              },
-            ]}
-          />
-        )}
         mobileRow={(node, parts) => {
           const labels = [
             node.node_group_id !== null
@@ -491,10 +580,13 @@ function ExternalNodesTab({
           ].filter((label): label is string => label !== null)
           const extra = labels.length - 2
           return (
-            <div className="relative flex min-w-0 items-center gap-2 px-2 py-1">
+            <div className="flex min-w-0 items-center gap-2 px-2 py-1">
               <div className="flex w-[80px] shrink-0 items-center gap-1">
                 {parts.selection && (
-                  <label className="flex size-10 shrink-0 cursor-pointer items-center justify-center">
+                  <label
+                    onClick={(event) => event.stopPropagation()}
+                    className="flex size-10 shrink-0 cursor-pointer items-center justify-center"
+                  >
                     <input
                       type="checkbox"
                       aria-label={parts.selection.label}
@@ -518,7 +610,10 @@ function ExternalNodesTab({
                   </span>
                 </span>
               </div>
-              <div className="flex w-11 shrink-0 justify-center">
+              <div
+                onClick={(event) => event.stopPropagation()}
+                className="flex w-11 shrink-0 justify-center"
+              >
                 <SwitchField
                   label=""
                   fieldClassName="min-h-8 min-w-9 gap-0 justify-center"
@@ -531,8 +626,13 @@ function ExternalNodesTab({
                   }
                 />
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1 pe-10">
+              <button
+                type="button"
+                aria-label={t("编辑 {{name}}", { name: node.name })}
+                onClick={() => onEdit(node)}
+                className="min-w-0 flex-1 cursor-pointer rounded-md text-start outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/60"
+              >
+                <div className="flex min-w-0 items-center gap-1">
                   <bdi className="min-w-0 flex-1 truncate text-sm font-medium">
                     {node.name}
                   </bdi>
@@ -570,8 +670,7 @@ function ExternalNodesTab({
                     </>
                   )}
                 </span>
-              </div>
-              <div className="absolute end-1 top-1">{parts.actions}</div>
+              </button>
             </div>
           )
         }}
@@ -587,6 +686,39 @@ function ExternalNodesTab({
           onConfirm={deleteSelected}
         />
       )}
+      {proxyOpen && (
+        <ExternalBulkProxyModal
+          ids={selectedIDs}
+          defaultValue={commonProxy}
+          onClose={() => setProxyOpen(false)}
+          onDone={() => {
+            setProxyOpen(false)
+            onReload()
+          }}
+        />
+      )}
+      {bulkGroupOpen && (
+        <ExternalBulkGroupModal
+          ids={selectedIDs}
+          nodeGroups={data.nodeGroups}
+          onClose={() => setBulkGroupOpen(false)}
+          onDone={() => {
+            setBulkGroupOpen(false)
+            onReload()
+          }}
+        />
+      )}
+      {bulkGroupsOpen && (
+        <ExternalBulkGroupsModal
+          ids={selectedIDs}
+          groups={data.groups}
+          onClose={() => setBulkGroupsOpen(false)}
+          onDone={() => {
+            setBulkGroupsOpen(false)
+            onReload()
+          }}
+        />
+      )}
     </>
   )
 }
@@ -597,12 +729,14 @@ function ExternalMonitorTab({
   pending,
   run,
   onReload,
+  onEdit,
 }: {
   data: ExternalData
   settings: Query<Settings & ServerInfo>
   pending: boolean
   run: (fn: () => Promise<void>) => Promise<void>
   onReload: () => void
+  onEdit: (node: ExternalNode) => void
 }) {
   const [filter, setFilter] = useState<MonitorFilter>("all")
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -698,7 +832,12 @@ function ExternalMonitorTab({
             header: t("节点名称"),
             long: true,
             cell: (node) => (
-              <span className="grid gap-1">
+              <button
+                type="button"
+                aria-label={t("编辑 {{name}}", { name: node.name })}
+                onClick={() => onEdit(node)}
+                className="grid w-full min-w-0 cursor-pointer gap-1 rounded-md text-start outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/60"
+              >
                 <bdi className="font-medium">{node.name}</bdi>
                 {node.ddns_enabled && node.ddns_domain && (
                   <span className="text-xs text-muted-foreground">
@@ -708,7 +847,11 @@ function ExternalMonitorTab({
                 <span className="flex flex-wrap gap-1">
                   {node.health_enabled && (
                     <Badge tone="neutral">
-                      {node.health_mode === "http" ? "URL" : "TCP"}
+                      {node.health_mode === "tcp"
+                        ? "TCP"
+                        : node.health_mode === "icmp"
+                          ? "ICMP"
+                          : "URL"}
                     </Badge>
                   )}
                   {node.ddns_enabled && (
@@ -717,7 +860,7 @@ function ExternalMonitorTab({
                     </Badge>
                   )}
                 </span>
-              </span>
+              </button>
             ),
           },
           {
@@ -766,33 +909,42 @@ function ExternalMonitorTab({
           },
         ]}
         actions={(node) => (
-          <ActionMenu
-            label={t("更多操作 {{name}}", { name: node.name })}
-            actions={[
-              {
-                label: t("同步 DDNS"),
-                disabled: pending || !node.ddns_enabled,
-                onSelect: () =>
-                  runAction(
-                    node,
-                    "ddns",
-                    () => externalNodesApi.sync(node.id),
-                    t("DDNS 已同步")
-                  ),
-              },
-              {
-                label: t("健康检查"),
-                disabled: pending || !node.health_enabled,
-                onSelect: () =>
-                  runAction(
-                    node,
-                    "health",
-                    () => externalNodesApi.health(node.id),
-                    t("健康检查完成")
-                  ),
-              },
-            ]}
-          />
+          <span className="flex items-center gap-0.5">
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={pending || !node.ddns_enabled}
+              aria-label={t("同步 DDNS")}
+              title={t("同步 DDNS")}
+              onClick={() =>
+                runAction(
+                  node,
+                  "ddns",
+                  () => externalNodesApi.sync(node.id),
+                  t("DDNS 已同步")
+                )
+              }
+            >
+              <RefreshCw />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={pending || !node.health_enabled}
+              aria-label={t("健康检查")}
+              title={t("健康检查")}
+              onClick={() =>
+                runAction(
+                  node,
+                  "health",
+                  () => externalNodesApi.health(node.id),
+                  t("健康检查完成")
+                )
+              }
+            >
+              <HeartPulse />
+            </Button>
+          </span>
         )}
       />
       {settingsOpen && settings.data && (
@@ -997,9 +1149,43 @@ function ExternalNodeModal({
   const credentialsHelp = t(
     "外部节点使用固定凭据：VMess/VLess/TUIC 用 fixed_uuid，Trojan/Shadowsocks/Hysteria/AnyTLS/SSR 用 fixed_password，Naive/Mieru/Socks 用 fixed_username + fixed_password，Reality 用 reality_public_key + reality_short_id。"
   )
+  const proxyInputID = useId()
+  const [testingProxy, setTestingProxy] = useState(false)
+  const [proxyTest, setProxyTest] = useState<ProxyTestResult>()
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+
+  async function runProxyTest(form: HTMLFormElement | null) {
+    if (!form || testingProxy) return
+    const valueOf = (name: string) =>
+      (form.elements.namedItem(name) as HTMLInputElement | null)?.value ?? ""
+    const allowPrivate =
+      (form.elements.namedItem("allow_private") as HTMLInputElement | null)
+        ?.checked ?? false
+    setTestingProxy(true)
+    setProxyTest(undefined)
+    try {
+      setProxyTest(
+        await externalNodesApi.testProxy({
+          proxy_url: valueOf("proxy_url"),
+          proxy_dns_url: valueOf("proxy_dns_url"),
+          ddns_source_domain: valueOf("ddns_source_domain"),
+          allow_private: allowPrivate,
+        })
+      )
+    } catch (error) {
+      setProxyTest({
+        ok: false,
+        latency_ms: 0,
+        error: ApiError.messageOf(error),
+      })
+    } finally {
+      setTestingProxy(false)
+    }
+  }
 
   return (
-    <FormModal
+    <>
+      <FormModal
       title={node ? t("编辑外部节点") : t("新建外部节点")}
       className="sm:max-w-2xl"
       onClose={onClose}
@@ -1024,6 +1210,9 @@ function ExternalNodeModal({
           ddns_domain: values.text("ddns_domain"),
           ddns_source_domain: values.text("ddns_source_domain"),
           ddns_update_url: values.text("ddns_update_url"),
+          doh_conf_url: values.text("doh_conf_url"),
+          proxy_dns_url: values.text("proxy_dns_url"),
+          proxy_url: values.text("proxy_url"),
           cf_api_token: values.raw("cf_api_token"),
           cf_api_token_clear: values.checked("cf_api_token_clear"),
           cf_zone_id: values.text("cf_zone_id"),
@@ -1143,36 +1332,101 @@ function ExternalNodeModal({
       </div>
 
       <Section title={t("DDNS")}>
-        <SwitchField
-          label={t("启用 DDNS")}
-          name="ddns_enabled"
-          defaultChecked={node?.ddns_enabled ?? false}
-        />
+        <div className="grid gap-1 sm:col-span-2">
+          <SwitchField
+            label={t("启用 Cloudflare DDNS")}
+            name="ddns_enabled"
+            defaultChecked={node?.ddns_enabled ?? false}
+          />
+          <p className="text-xs text-muted-foreground">
+            {t("开启后按周期通过 Cloudflare 更新 DDNS 记录。")}
+          </p>
+        </div>
         <InputField
-          label={t("DDNS 域名")}
-          name="ddns_domain"
-          defaultValue={node?.ddns_domain}
-          placeholder="node.example.com"
-          autoCapitalize="none"
-        />
-        <InputField
-          label={t("来源域名（解析当前公网 IP）")}
+          label={t("源域名")}
           name="ddns_source_domain"
           defaultValue={node?.ddns_source_domain}
           placeholder="myip.example.com"
           autoCapitalize="none"
         />
         <InputField
-          label={t("DDNS 更新地址（支持 {ip}/{domain}/{type}）")}
-          name="ddns_update_url"
-          defaultValue={node?.ddns_update_url}
-          placeholder="https://dyn.example.com/update?ip={ip}&domain={domain}"
+          fieldClassName="sm:col-span-2"
+          label={t("自动获取 DoH 的 .conf 链接 (可选)")}
+          name="doh_conf_url"
+          defaultValue={node?.doh_conf_url}
+          placeholder="https://example.com/dns.conf"
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+        <InputField
+          fieldClassName="sm:col-span-2"
+          label={t("Proxy DNS (DoH)")}
+          name="proxy_dns_url"
+          defaultValue={node?.proxy_dns_url}
+          placeholder="https://47.112.222.217:16666/dns-query"
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+        <div className="grid w-full min-w-0 content-start gap-2 sm:col-span-2">
+          <Label htmlFor={proxyInputID}>
+            {t("代理地址 (SOCKS5 / HTTP / 节点链接)")}
+          </Label>
+          <div className="flex items-end gap-2">
+            <div className="min-w-0 flex-1">
+              <Input
+                id={proxyInputID}
+                name="proxy_url"
+                defaultValue={node?.proxy_url}
+                placeholder="socks5://user:pass@host:1080"
+                autoCapitalize="none"
+                spellCheck={false}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={testingProxy}
+              onClick={(event) => void runProxyTest(event.currentTarget.form)}
+              className="shrink-0"
+            >
+              {testingProxy && (
+                <LoaderCircle className="size-4 animate-spin" />
+              )}
+              {testingProxy ? t("测试中…") : t("测试代理")}
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "支持 socks5://、socks5h://、http://、https:// 以及受支持的节点链接（vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus://）。节点链接需要服务器安装 mihomo。"
+            )}
+          </p>
+          {proxyTest && (
+            <p
+              role="status"
+              className={
+                proxyTest.ok
+                  ? "text-xs text-emerald-600 dark:text-emerald-400"
+                  : "text-xs wrap-anywhere text-destructive"
+              }
+            >
+              {proxyTest.ok
+                ? `${t("成功")} · ${proxyTest.latency_ms} ms${proxyTest.ip ? ` · ${proxyTest.ip}` : ""}`
+                : `${t("失败")}：${proxyTest.error ?? ""}`}
+            </p>
+          )}
+        </div>
+        <InputField
+          label={t("DDNS 域名 (Cloudflare 子域名)")}
+          name="ddns_domain"
+          defaultValue={node?.ddns_domain}
+          placeholder="node.example.com"
+          autoCapitalize="none"
         />
         <SecretField
           label={t("Cloudflare API Token")}
           name="cf_api_token"
           defaultValue={node?.cf_api_token}
-          placeholder={t("可留空")}
+          placeholder={t("编辑时留空则保留原 Token")}
           autoComplete="off"
         />
         <CheckboxField
@@ -1180,18 +1434,20 @@ function ExternalNodeModal({
           name="cf_api_token_clear"
         />
         <InputField
-          label={t("Cloudflare Zone ID")}
+          label={t("Cloudflare Zone ID (可选)")}
           name="cf_zone_id"
           defaultValue={node?.cf_zone_id}
+          placeholder={t("留空自动查询")}
+          autoCapitalize="none"
         />
         <SelectField
-          label={t("记录类型")}
+          label={t("DDNS 记录类型")}
           name="ddns_record_type"
           defaultValue={node?.ddns_record_type ?? "v4"}
         >
-          <option value="v4">IPv4 (A)</option>
-          <option value="v6">IPv6 (AAAA)</option>
-          <option value="both">IPv4 + IPv6</option>
+          <option value="v4">{t("仅 IPv4 (A)")}</option>
+          <option value="v6">{t("仅 IPv6 (AAAA)")}</option>
+          <option value="both">{t("双栈 (A + AAAA)")}</option>
         </SelectField>
         <NumberField
           label={t("同步周期（分钟）")}
@@ -1200,6 +1456,13 @@ function ExternalNodeModal({
           max={525600}
           defaultValue={node?.ddns_interval ?? 360}
         />
+        <InputField
+          fieldClassName="sm:col-span-2"
+          label={t("备用 DDNS 更新地址（非 Cloudflare，可选）")}
+          name="ddns_update_url"
+          defaultValue={node?.ddns_update_url}
+          placeholder="https://dyn.example.com/update?ip={ip}&domain={domain}"
+        />
       </Section>
       <Section title={t("健康检查")}>
         <SwitchField
@@ -1207,26 +1470,33 @@ function ExternalNodeModal({
           name="health_enabled"
           defaultChecked={node?.health_enabled ?? true}
         />
-        <SelectField
-          label={t("检查方式")}
-          name="health_mode"
-          defaultValue={node?.health_mode ?? "tcp"}
-        >
-          <option value="tcp">TCP</option>
-          <option value="http">HTTP</option>
-        </SelectField>
-        <InputField
-          label={t("HTTP 检查地址")}
-          name="health_url"
-          defaultValue={node?.health_url}
-          placeholder="https://example.com/health"
-        />
+        <p className="text-xs text-muted-foreground sm:col-span-2">
+          {t("连续失败 2 次才触发同步 DoH")}
+        </p>
         <NumberField
-          label={t("检查周期（秒）")}
+          label={t("健康检查周期（秒）")}
           name="health_interval"
           min={15}
           max={3600}
           defaultValue={node?.health_interval ?? 60}
+        />
+        <SelectField
+          label={t("检测方式")}
+          name="health_mode"
+          defaultValue={
+            node ? (node.health_mode === "http" ? "url" : node.health_mode) : "url"
+          }
+        >
+          <option value="url">{t("URL 测速（推荐）")}</option>
+          <option value="icmp">{t("ICMP Ping")}</option>
+          <option value="tcp">{t("TCP 端口")}</option>
+        </SelectField>
+        <InputField
+          fieldClassName="sm:col-span-2"
+          label={t("测速 URL（留空使用 generate_204）")}
+          name="health_url"
+          defaultValue={node?.health_url}
+          placeholder="https://cp.cloudflare.com/generate_204"
         />
         <NumberField
           label={t("超时（毫秒）")}
@@ -1236,7 +1506,35 @@ function ExternalNodeModal({
           defaultValue={node?.health_timeout_ms ?? 3000}
         />
       </Section>
+      {node && (
+        <div className="grid gap-2 border-t pt-4 sm:col-span-2">
+          <p className="text-sm text-muted-foreground">
+            {t("删除后无法恢复，订阅中也会立即移除该节点。")}
+          </p>
+          <Button
+            type="button"
+            variant="destructive"
+            className="justify-self-start"
+            onClick={() => setConfirmingDelete(true)}
+          >
+            {t("删除")}
+          </Button>
+        </div>
+      )}
     </FormModal>
+    {confirmingDelete && node && (
+      <ConfirmDialog
+        title={t("删除外部节点“{{name}}”？", { name: node.name })}
+        description={t("删除后无法恢复，订阅中也会立即移除该节点。")}
+        confirmLabel={t("删除")}
+        onClose={() => setConfirmingDelete(false)}
+        onConfirm={async () => {
+          await externalNodesApi.delete(node.id)
+          onDone()
+        }}
+      />
+    )}
+    </>
   )
 }
 

@@ -90,6 +90,7 @@ function Content<T>({
   selection,
   onReorder,
   mobileRow,
+  selectionBar = true,
 }: {
   label: string
   rows: T[]
@@ -98,6 +99,8 @@ function Content<T>({
   actions?: (row: T) => ReactNode
   // 覆盖窄屏的通用紧凑行，用于信息层次特殊的列表
   mobileRow?: (row: T, parts: MobileRowParts) => ReactNode
+  // 页面在列表上方自绘批量操作栏时可关闭底部选择栏
+  selectionBar?: boolean
   empty: string
   // 列表名，设置后用户可以隐藏带 key 的列，选择保存在本地
   name?: string
@@ -242,7 +245,7 @@ function Content<T>({
     </div>
   )
 
-  const bar = selection && <SelectionBar {...selection} />
+  const bar = selection && selectionBar && <SelectionBar {...selection} />
 
   if (!wide) {
     return (

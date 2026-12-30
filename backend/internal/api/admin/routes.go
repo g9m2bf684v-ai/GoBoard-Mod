@@ -250,6 +250,13 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 
 	private.GET("/external-nodes", httpx.Handler(h.listExternalNodes).Gin)
 	private.POST("/external-nodes/import", httpx.Handler(h.importExternalNodes).Gin)
+	private.POST("/external-nodes/batch-sync-doh", httpx.Handler(h.batchSyncExternalNodes).Gin)
+	private.POST("/external-nodes/batch-show", httpx.Handler(h.batchShowExternalNodes).Gin)
+	private.POST("/external-nodes/batch-group", httpx.Handler(h.batchGroupExternalNodes).Gin)
+	private.POST("/external-nodes/batch-groups", httpx.Handler(h.batchGroupsExternalNodes).Gin)
+	private.POST("/external-nodes/batch-proxy", httpx.Handler(h.batchProxyExternalNodes).Gin)
+	private.POST("/external-nodes/batch-delete", httpx.Handler(h.batchDeleteExternalNodes).Gin)
+	private.POST("/external-nodes/test-proxy", httpx.Handler(h.testExternalNodeProxy).Gin)
 	private.GET("/external-node-groups", httpx.Handler(h.listExternalNodeGroups).Gin)
 	private.POST("/external-node-groups", httpx.Handler(h.createExternalNodeGroup).Gin)
 	private.PUT("/external-node-groups/:id", httpx.Handler(h.updateExternalNodeGroup).Gin)

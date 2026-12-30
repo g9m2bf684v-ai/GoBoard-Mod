@@ -87,6 +87,9 @@ type ExternalNodeInput struct {
 	DDNSDomain       string `json:"ddns_domain"`
 	DDNSSourceDomain string `json:"ddns_source_domain"`
 	DDNSUpdateURL    string `json:"ddns_update_url"`
+	DohConfURL       string `json:"doh_conf_url"`
+	ProxyDNSURL      string `json:"proxy_dns_url"`
+	ProxyURL         string `json:"proxy_url"`
 	CFAPIToken       string `json:"cf_api_token"`
 	CFAPITokenClear  bool   `json:"cf_api_token_clear"`
 	CFZoneID         string `json:"cf_zone_id"`
@@ -121,6 +124,9 @@ type ExternalNode struct {
 	DDNSDomain       string     `json:"ddns_domain"`
 	DDNSSourceDomain string     `json:"ddns_source_domain"`
 	DDNSUpdateURL    string     `json:"ddns_update_url"`
+	DohConfURL       string     `json:"doh_conf_url"`
+	ProxyDNSURL      string     `json:"proxy_dns_url"`
+	ProxyURL         string     `json:"proxy_url"`
 	CFAPIToken       string     `json:"cf_api_token"`
 	CFAPITokenSet    bool       `json:"cf_api_token_set"`
 	CFZoneID         string     `json:"cf_zone_id"`
@@ -156,6 +162,11 @@ type ExternalNodes struct {
 	now      func() time.Time
 	lastScan atomic.Int64
 	locks    keyedLocks
+
+	dohConfMu    sync.Mutex
+	dohConfCache map[string]dohConfCacheEntry
+	zoneMu       sync.Mutex
+	zoneCache    map[string]zoneCacheEntry
 }
 
 // keyedLocks serializes work for one node without keeping a mutex entry for
@@ -207,8 +218,12 @@ func NewExternalNodes(s *store.Store, settings *SettingsStore) *ExternalNodes {
 	return &ExternalNodes{store: s, settings: settings, now: time.Now}
 }
 
+// Close releases local proxy-bridge processes used by node-link proxy URLs.
+func (s *ExternalNodes) Close() { closeNodeProxyBridges() }
+
 var externalNodeColumns = `id, name, group_ids, plan_ids, config, visible, node_group_id, sort, allow_private,
-	ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
+	ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, doh_conf_url, proxy_dns_url, proxy_url,
+	cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
 	ddns_last_ip, ddns_last_ipv6, ddns_last_sync_at, ddns_last_error,
 	health_enabled, health_mode, health_url, health_interval, health_timeout_ms, health_state, health_alert,
 	health_fail_count, health_last_check_at, health_last_latency_ms, health_last_error, created_at, updated_at`
@@ -220,7 +235,8 @@ func scanExternalNode(row interface{ Scan(...any) error }) (*ExternalNode, error
 	var ddnsLast, healthLast sql.NullTime
 	if err := row.Scan(
 		&n.ID, &n.Name, &groupsJSON, &plansJSON, &configJSON, &n.Show, &n.NodeGroupID, &n.Sort, &n.AllowPrivate,
-		&n.DDNSEnabled, &n.DDNSDomain, &n.DDNSSourceDomain, &n.DDNSUpdateURL, &cfToken, &n.CFZoneID,
+		&n.DDNSEnabled, &n.DDNSDomain, &n.DDNSSourceDomain, &n.DDNSUpdateURL,
+		&n.DohConfURL, &n.ProxyDNSURL, &n.ProxyURL, &cfToken, &n.CFZoneID,
 		&n.DDNSRecordType, &n.DDNSInterval, &n.DDNSLastIP, &n.DDNSLastIPv6, &ddnsLast, &n.DDNSLastError,
 		&n.HealthEnabled, &n.HealthMode, &n.HealthURL, &n.HealthInterval, &n.HealthTimeoutMS,
 		&n.HealthState, &n.HealthAlert, &n.HealthFailCount, &healthLast, &n.HealthLastLatencyMS, &n.HealthLastError,
@@ -326,6 +342,17 @@ func normalizeExternalURL(label string, raw string, allowPrivate bool) (string, 
 		return "", httpx.Invalidf("%s必须使用 HTTPS（或显式允许内网地址）", label)
 	}
 	return raw, nil
+}
+
+func normalizeExternalURLField(label, raw string, allowPrivate bool, maxRunes int) (string, error) {
+	value, err := normalizeExternalURL(label, raw, allowPrivate)
+	if err != nil {
+		return "", err
+	}
+	if len([]rune(value)) > maxRunes {
+		return "", httpx.Invalidf("%s不能超过 %d 个字符", label, maxRunes)
+	}
+	return value, nil
 }
 
 // normalizeExternalConfig validates a client-side node configuration. Unlike
@@ -579,8 +606,17 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 	if err != nil {
 		return externalNodeConfig{}, err
 	}
-	in.DDNSUpdateURL, err = normalizeExternalURL("DDNS 更新地址", in.DDNSUpdateURL, in.AllowPrivate)
+	in.DDNSUpdateURL, err = normalizeExternalURLField("DDNS 更新地址", in.DDNSUpdateURL, in.AllowPrivate, 512)
 	if err != nil {
+		return externalNodeConfig{}, err
+	}
+	if in.DohConfURL, err = normalizeExternalURLField("自动获取 DoH 的 .conf 链接", in.DohConfURL, in.AllowPrivate, 512); err != nil {
+		return externalNodeConfig{}, err
+	}
+	if in.ProxyDNSURL, err = normalizeExternalURLField("Proxy DNS (DoH)", in.ProxyDNSURL, in.AllowPrivate, 512); err != nil {
+		return externalNodeConfig{}, err
+	}
+	if in.ProxyURL, err = normalizeProxyAddress(in.ProxyURL); err != nil {
 		return externalNodeConfig{}, err
 	}
 	if in.CFZoneID = strings.TrimSpace(in.CFZoneID); len(in.CFZoneID) > 64 || strings.ContainsFunc(in.CFZoneID, node.Unprintable) {
@@ -601,10 +637,14 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 	if in.HealthMode = strings.ToLower(strings.TrimSpace(in.HealthMode)); in.HealthMode == "" {
 		in.HealthMode = "tcp"
 	}
-	if in.HealthMode != "tcp" && in.HealthMode != "http" {
-		return externalNodeConfig{}, httpx.Invalid("健康检查方式只能是 tcp 或 http")
+	if in.HealthMode == "http" {
+		// 旧节点把 URL 测速存成 http；统一到 url，同时继续兼容旧数据。
+		in.HealthMode = "url"
 	}
-	in.HealthURL, err = normalizeExternalURL("健康检查地址", in.HealthURL, in.AllowPrivate)
+	if in.HealthMode != "tcp" && in.HealthMode != "url" && in.HealthMode != "icmp" {
+		return externalNodeConfig{}, httpx.Invalid("健康检查方式只能是 tcp、url 或 icmp")
+	}
+	in.HealthURL, err = normalizeExternalURLField("健康检查地址", in.HealthURL, in.AllowPrivate, 512)
 	if err != nil {
 		return externalNodeConfig{}, err
 	}
@@ -632,9 +672,6 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 		if in.DDNSUpdateURL == "" && !tokenConfigured {
 			return externalNodeConfig{}, httpx.Invalid("启用 DDNS 时必须配置 Cloudflare Token + Zone 或更新地址")
 		}
-	}
-	if in.HealthEnabled && in.HealthMode == "http" && in.HealthURL == "" {
-		return externalNodeConfig{}, httpx.Invalid("HTTP 健康检查需要填写检查地址")
 	}
 	cfg, err := normalizeExternalConfig(in.Protocol, in.Host, in.Port, in.Config, in.Client.node())
 	if err != nil {
@@ -703,17 +740,26 @@ func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeIn
 	if in.DDNSEnabled && token == "" && in.DDNSUpdateURL == "" {
 		return nil, httpx.Invalid("启用 DDNS 时必须配置 Cloudflare Token + Zone 或更新地址")
 	}
-	if in.DDNSEnabled && token != "" && in.CFZoneID == "" {
-		return nil, httpx.Invalid("使用 Cloudflare DDNS 时必须填写 Zone ID")
+	if in.DDNSEnabled && token != "" && in.CFZoneID == "" && in.DDNSDomain != "" {
+		zone, zoneErr := s.lookupCloudflareZoneID(ctx, token, in.DDNSDomain)
+		if zoneErr != nil {
+			if in.DDNSUpdateURL == "" {
+				return nil, httpx.Invalidf("无法自动查询 Cloudflare Zone ID：%v", zoneErr)
+			}
+		} else {
+			in.CFZoneID = zone
+		}
 	}
 	if id == 0 {
 		res, err := s.store.DB.ExecContext(ctx, `INSERT INTO v2_server_external
 			(name, group_ids, plan_ids, config, visible, node_group_id, sort, allow_private,
-			 ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
+			 ddns_enabled, ddns_domain, ddns_source_domain, ddns_update_url, doh_conf_url, proxy_dns_url, proxy_url,
+			 cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
 			 health_enabled, health_mode, health_url, health_interval, health_timeout_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			in.Name, groups, plans, configJSON, in.Show, in.NodeGroupID, in.Sort, in.AllowPrivate,
-			in.DDNSEnabled, in.DDNSDomain, in.DDNSSourceDomain, in.DDNSUpdateURL, token, in.CFZoneID, in.DDNSRecordType, in.DDNSInterval,
+			in.DDNSEnabled, in.DDNSDomain, in.DDNSSourceDomain, in.DDNSUpdateURL,
+			in.DohConfURL, in.ProxyDNSURL, in.ProxyURL, token, in.CFZoneID, in.DDNSRecordType, in.DDNSInterval,
 			in.HealthEnabled, in.HealthMode, in.HealthURL, in.HealthInterval, in.HealthTimeoutMS)
 		if err != nil {
 			return nil, err
@@ -722,11 +768,13 @@ func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeIn
 	} else {
 		if _, err := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
 			name = ?, group_ids = ?, plan_ids = ?, config = ?, visible = ?, node_group_id = ?, sort = ?, allow_private = ?,
-			ddns_enabled = ?, ddns_domain = ?, ddns_source_domain = ?, ddns_update_url = ?, cf_api_token = ?, cf_zone_id = ?,
-			ddns_record_type = ?, ddns_interval = ?, health_enabled = ?, health_mode = ?, health_url = ?,
-			health_interval = ?, health_timeout_ms = ? WHERE id = ?`,
+			ddns_enabled = ?, ddns_domain = ?, ddns_source_domain = ?, ddns_update_url = ?,
+			doh_conf_url = ?, proxy_dns_url = ?, proxy_url = ?,
+			cf_api_token = ?, cf_zone_id = ?, ddns_record_type = ?, ddns_interval = ?,
+			health_enabled = ?, health_mode = ?, health_url = ?, health_interval = ?, health_timeout_ms = ? WHERE id = ?`,
 			in.Name, groups, plans, configJSON, in.Show, in.NodeGroupID, in.Sort, in.AllowPrivate,
-			in.DDNSEnabled, in.DDNSDomain, in.DDNSSourceDomain, in.DDNSUpdateURL, token, in.CFZoneID,
+			in.DDNSEnabled, in.DDNSDomain, in.DDNSSourceDomain, in.DDNSUpdateURL,
+			in.DohConfURL, in.ProxyDNSURL, in.ProxyURL, token, in.CFZoneID,
 			in.DDNSRecordType, in.DDNSInterval, in.HealthEnabled, in.HealthMode, in.HealthURL,
 			in.HealthInterval, in.HealthTimeoutMS, id); err != nil {
 			return nil, err
@@ -816,7 +864,7 @@ func (s *ExternalNodes) ServersForUser(ctx context.Context, user *db.User) ([]db
 	return out, nil
 }
 
-const cloudflareAPIBase = "https://api.cloudflare.com/client/v4"
+var cloudflareAPIBase = "https://api.cloudflare.com/client/v4"
 
 func (s *ExternalNodes) externalCfg() ExternalSettings {
 	cfg := s.settings.Get().External
@@ -952,6 +1000,11 @@ func (s *ExternalNodes) CheckHealthNow(ctx context.Context, id int64) error {
 func (s *ExternalNodes) syncDDNSLocked(ctx context.Context, n *ExternalNode) error {
 	cfg := s.externalCfg()
 	now := s.now().UTC()
+	if n.DDNSEnabled && n.cfAPIToken != "" && n.CFZoneID == "" && n.DDNSDomain != "" {
+		if zone, zoneErr := s.lookupCloudflareZoneID(ctx, n.cfAPIToken, n.DDNSDomain); zoneErr == nil {
+			n.CFZoneID = zone
+		}
+	}
 	err := s.syncDDNS(ctx, n, cfg)
 	n.DDNSLastSyncAt = &now
 	if err != nil {
@@ -960,8 +1013,8 @@ func (s *ExternalNodes) syncDDNSLocked(ctx context.Context, n *ExternalNode) err
 		n.DDNSLastError = ""
 	}
 	_, updateErr := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
-		ddns_last_ip = ?, ddns_last_ipv6 = ?, ddns_last_sync_at = ?, ddns_last_error = ? WHERE id = ?`,
-		n.DDNSLastIP, n.DDNSLastIPv6, now, n.DDNSLastError, n.ID)
+		cf_zone_id = ?, ddns_last_ip = ?, ddns_last_ipv6 = ?, ddns_last_sync_at = ?, ddns_last_error = ? WHERE id = ?`,
+		n.CFZoneID, n.DDNSLastIP, n.DDNSLastIPv6, now, n.DDNSLastError, n.ID)
 	if updateErr != nil && err == nil {
 		return updateErr
 	}
@@ -973,9 +1026,15 @@ func (s *ExternalNodes) syncDDNS(ctx context.Context, n *ExternalNode, cfg Exter
 		return errors.New("DDNS 域名或来源域名未填写")
 	}
 	timeout := time.Duration(cfg.TimeoutMillis) * time.Millisecond
+	// Fetching a .conf file and querying DoH are two extra network hops. Keep
+	// each hop short but give the whole DDNS transaction enough room to finish
+	// instead of timing out at the 3s probe default.
+	if (n.DohConfURL != "" || n.ProxyDNSURL != "") && timeout < 8*time.Second {
+		timeout = 8 * time.Second
+	}
 	opCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	v4, v6, err := resolveExternalSourceIPs(opCtx, n.DDNSSourceDomain, n.AllowPrivate)
+	v4, v6, err := s.resolveDDNSSourceIPs(opCtx, n)
 	if err != nil {
 		return err
 	}
@@ -1223,6 +1282,10 @@ func truncateExternalError(err error) string {
 	return text
 }
 
+func shouldResyncAfterHealthFailure(n *ExternalNode) bool {
+	return n != nil && n.DDNSEnabled && n.HealthFailCount == 2
+}
+
 func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) error {
 	cfg := s.externalCfg()
 	now := s.now().UTC()
@@ -1257,7 +1320,27 @@ func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) 
 	if updateErr != nil && err == nil {
 		return updateErr
 	}
+	// 只在连续失败达到 2 次时触发一次 DoH/DDNS 同步，避免网络抖动导致 IP
+	// 频繁切换；后续失败由周期同步和告警状态继续处理。
+	if err != nil && shouldResyncAfterHealthFailure(n) {
+		if syncErr := s.syncDDNSLocked(ctx, n); syncErr != nil {
+			slog.WarnContext(ctx, "外部节点连续健康检查失败后同步 DDNS 失败", "node", n.ID, "err", syncErr)
+		}
+	}
 	return err
+}
+
+const defaultExternalHealthURL = "https://cp.cloudflare.com/generate_204"
+
+func normalizedExternalHealthMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "url", "http":
+		return "url"
+	case "icmp":
+		return "icmp"
+	default:
+		return "tcp"
+	}
 }
 
 func (s *ExternalNodes) probeExternalNode(ctx context.Context, n *ExternalNode, timeout time.Duration) error {
@@ -1269,14 +1352,23 @@ func (s *ExternalNodes) probeExternalNode(ctx context.Context, n *ExternalNode, 
 			host = n.DDNSDomain
 		}
 	}
-	if n.HealthMode == "http" {
-		target := n.HealthURL
+	mode := normalizedExternalHealthMode(n.HealthMode)
+	if mode == "icmp" {
+		return probeExternalICMP(ctx, host, n.Port, n.AllowPrivate, timeout)
+	}
+	if mode == "url" {
+		target := strings.TrimSpace(n.HealthURL)
 		if target == "" {
-			scheme := "https"
-			if n.AllowPrivate {
-				scheme = "http"
+			if n.HealthMode == "http" {
+				// 旧版 http 模式没有填写地址时保持原有行为：探测节点自身。
+				scheme := "https"
+				if n.AllowPrivate {
+					scheme = "http"
+				}
+				target = scheme + "://" + net.JoinHostPort(host, strconv.Itoa(int(n.Port))) + "/"
+			} else {
+				target = defaultExternalHealthURL
 			}
-			target = scheme + "://" + net.JoinHostPort(host, strconv.Itoa(int(n.Port))) + "/"
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
@@ -1294,8 +1386,12 @@ func (s *ExternalNodes) probeExternalNode(ctx context.Context, n *ExternalNode, 
 		}
 		return fmt.Errorf("健康检查失败：HTTP %d", resp.StatusCode)
 	}
+	return probeExternalTCP(ctx, host, n.Port, n.AllowPrivate, timeout)
+}
+
+func probeExternalTCP(ctx context.Context, host string, port int32, allowPrivate bool, timeout time.Duration) error {
 	dialer := &net.Dialer{Timeout: timeout}
-	if !n.AllowPrivate {
+	if !allowPrivate {
 		dialer.Control = func(_, address string, _ syscall.RawConn) error {
 			addr, err := netip.ParseAddrPort(address)
 			if err != nil || !publicnet.Allowed(addr.Addr()) {
@@ -1304,7 +1400,7 @@ func (s *ExternalNodes) probeExternalNode(ctx context.Context, n *ExternalNode, 
 			return nil
 		}
 	}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(n.Port))))
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
 		return fmt.Errorf("健康检查失败：%w", sanitizeExternalHTTPError(err))
 	}

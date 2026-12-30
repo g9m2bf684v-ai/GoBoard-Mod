@@ -207,11 +207,16 @@ func parseExternalLink(raw string) (ExternalNodeInput, error) {
 		return ExternalNodeInput{}, errors.New("链接格式不正确")
 	}
 	scheme = strings.ToLower(u.Scheme)
-	port, err := parseExternalPort(u.Port(), defaultLinkPort(scheme))
+	q := u.Query()
+	portValue := u.Port()
+	if portValue == "" && scheme == "mierus" {
+		// mierus:// puts the port (or a port range) in the query.
+		portValue = strings.Split(queryFirst(q, "port"), "-")[0]
+	}
+	port, err := parseExternalPort(portValue, defaultLinkPort(scheme))
 	if err != nil {
 		return ExternalNodeInput{}, err
 	}
-	q := u.Query()
 	host := u.Hostname()
 	cfg := node.Config{Port: int(port)}
 	client := node.Client{}
@@ -317,6 +322,33 @@ func parseExternalLink(raw string) (ExternalNodeInput, error) {
 			cfg.Transport = node.TransportUDP
 		}
 		input.Protocol = node.Naive
+	case "anytls":
+		password := linkUserPassword(u)
+		if password == "" {
+			return ExternalNodeInput{}, errors.New("AnyTLS 缺少密码")
+		}
+		client.FixedPassword = password
+		linkTLS(&cfg, &client, q, host, "tls", true)
+		input.Protocol = node.AnyTLS
+	case "mierus":
+		username, password := "", ""
+		if u.User != nil {
+			username = strings.TrimSpace(u.User.Username())
+			password, _ = u.User.Password()
+		}
+		if username == "" || password == "" {
+			return ExternalNodeInput{}, errors.New("Mieru 缺少用户名或密码")
+		}
+		client.FixedUsername, client.FixedPassword = username, password
+		cfg.TLSType = node.TLSNone
+		transport := strings.ToUpper(queryFirst(q, "protocol", "transport", "type"))
+		if transport != node.TransportUDP {
+			transport = node.TransportTCP
+		}
+		cfg.Transport = transport
+		client.Multiplexing = queryFirst(q, "multiplexing")
+		cfg.TrafficPattern = queryFirst(q, "traffic-pattern")
+		input.Protocol = node.Mieru
 	case "socks5", "socks":
 		username, password := "", ""
 		if u.User != nil {

@@ -67,6 +67,9 @@ type App struct {
 
 // Run 执行后台任务，ctx 结束后等待执行中的任务再返回。
 func (a *App) Run(ctx context.Context) {
+	if a.ExternalNodes != nil {
+		defer a.ExternalNodes.Close()
+	}
 	var running sync.WaitGroup
 	running.Go(func() {
 		a.Backups.Recover()

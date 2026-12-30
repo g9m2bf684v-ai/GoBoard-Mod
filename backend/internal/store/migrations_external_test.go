@@ -9,12 +9,12 @@ import (
 // The external-node migrations are part of the same crash-safe migration path:
 // each file must contain exactly one DDL statement.
 func TestExternalNodeMigrationsAreSingleStatement(t *testing.T) {
-	files, err := fs.Glob(migrations, "migrations/0007[2-4]_*.sql")
+	files, err := fs.Glob(migrations, "migrations/0007[2-5]_*.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 3 {
-		t.Fatalf("external-node migrations = %d, want 3: %v", len(files), files)
+	if len(files) != 4 {
+		t.Fatalf("external-node migrations = %d, want 4: %v", len(files), files)
 	}
 	for _, name := range files {
 		raw, err := migrations.ReadFile(name)

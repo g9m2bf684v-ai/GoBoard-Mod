@@ -1,0 +1,297 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"goboard/internal/node"
+)
+
+func TestNormalizeProxyAddress(t *testing.T) {
+	valid := []string{
+		"",
+		"socks5://127.0.0.1:1080",
+		"socks5h://user:pass@proxy.example.com:1080",
+		"http://proxy.example.com:8080",
+		"https://proxy.example.com",
+		"vless://11111111-1111-1111-1111-111111111111@v.example.com:443?security=tls&sni=v.example.com",
+		"trojan://secret@t.example.com:443?sni=t.example.com",
+		"anytls://secret@a.example.com:443?sni=a.example.com",
+		"naive+https://user:pass@n.example.com:443",
+		"mierus://user:pass@m.example.com?port=1234&protocol=TCP",
+	}
+	for _, raw := range valid {
+		got, err := normalizeProxyAddress(raw)
+		if err != nil {
+			t.Errorf("normalizeProxyAddress(%q): %v", raw, err)
+			continue
+		}
+		if got != raw {
+			t.Errorf("normalizeProxyAddress(%q) = %q", raw, got)
+		}
+	}
+	for _, raw := range []string{
+		"ftp://proxy.example.com:21",
+		"socks5://proxy.example.com",
+		"http://proxy.example.com/path",
+		"vless://missing-host",
+	} {
+		if _, err := normalizeProxyAddress(raw); err == nil {
+			t.Errorf("normalizeProxyAddress(%q) should fail", raw)
+		}
+	}
+}
+
+func TestExtractExternalDoHURL(t *testing.T) {
+	conf := "# generated\nproxy-dns-server: \"https://dns.example.com/dns-query\" # primary\n"
+	got, err := extractExternalDoHURL(conf, false)
+	if err != nil || got != "https://dns.example.com/dns-query" {
+		t.Fatalf("extract proxy-dns-server = %q, %v", got, err)
+	}
+	got, err = extractExternalDoHURL("custom = https://doh.example.com/query\n", false)
+	if err != nil || got != "https://doh.example.com/query" {
+		t.Fatalf("extract fallback URL = %q, %v", got, err)
+	}
+	if _, err := extractExternalDoHURL("nothing here", false); err == nil {
+		t.Fatal("conf without DoH must fail")
+	}
+}
+
+func TestExternalDoHJSONResolutionAndProxyTest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("name") != "source.example.test" {
+			http.Error(w, "bad name", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("type") == "AAAA" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Status": 0,
+				"Answer": []map[string]any{{"type": 28, "data": "2001:db8::7"}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"Status": 0,
+			"Answer": []map[string]any{{"type": 1, "data": "203.0.113.7"}},
+		})
+	}))
+	defer server.Close()
+	endpoint := server.URL + "/dns-query"
+	v4, v6, err := resolveExternalSourceIPsViaDoH(context.Background(), endpoint, "", "source.example.test", true, "both")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v4 != "203.0.113.7" || v6 != "2001:db8::7" {
+		t.Fatalf("DoH source = %q / %q", v4, v6)
+	}
+	s := &ExternalNodes{}
+	result, err := s.TestProxy(context.Background(), ExternalProxyTestInput{
+		ProxyDNSURL: endpoint, DDNSSourceDomain: "source.example.test", AllowPrivate: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || result.IP != "203.0.113.7" {
+		t.Fatalf("TestProxy = %+v", result)
+	}
+}
+
+func TestExternalDoHWireFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.Error(w, "json unsupported", http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read", http.StatusBadRequest)
+			return
+		}
+		var query dnsmessage.Message
+		if err := query.Unpack(body); err != nil {
+			http.Error(w, "unpack", http.StatusBadRequest)
+			return
+		}
+		response := dnsmessage.Message{
+			Header:    dnsmessage.Header{Response: true, RecursionAvailable: true},
+			Questions: query.Questions,
+			Answers: []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+				Body:   &dnsmessage.AResource{A: [4]byte{198, 51, 100, 7}},
+			}},
+		}
+		packed, err := response.Pack()
+		if err != nil {
+			http.Error(w, "pack", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(packed)
+	}))
+	defer server.Close()
+	ips, err := lookupExternalDoH(context.Background(), server.URL+"/dns-query", "", "source.example.test", 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ips) != 1 || ips[0] != "198.51.100.7" {
+		t.Fatalf("wire DoH IPs = %v", ips)
+	}
+}
+
+func TestNodeProxyMihomoConfig(t *testing.T) {
+	vless := ExternalNodeInput{
+		Name: "node", Protocol: node.VLess, Host: "v.example.com", Port: 443,
+		Config: node.Config{Port: 443, StreamType: node.StreamTCP, TLSType: node.TLS},
+		Client: externalClient{Client: node.Client{SNI: "v.example.com"}, FixedUUID: "11111111-1111-1111-1111-111111111111"},
+	}
+	raw, err := buildNodeProxyMihomoConfig(vless, 21234)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, want := range []string{"socks-port: 21234", "type: vless", "MATCH,PROXY", "bind-address: 127.0.0.1"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("mihomo config missing %q:\n%s", want, text)
+		}
+	}
+	naive := ExternalNodeInput{
+		Name: "node", Protocol: node.Naive, Host: "n.example.com", Port: 443,
+		Config: node.Config{Port: 443, TLSType: node.TLS},
+		Client: externalClient{Client: node.Client{SNI: "n.example.com"}, FixedUsername: "u", FixedPassword: "p"},
+	}
+	raw, err = buildNodeProxyMihomoConfig(naive, 21235)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "type: naive") {
+		t.Fatalf("naive mihomo config = %s", raw)
+	}
+}
+
+func TestCloudflareZoneLookupUsesCache(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "errors": []map[string]string{{"message": "bad token"}}})
+			return
+		}
+		name := r.URL.Query().Get("name")
+		result := []map[string]string{}
+		if name == "example.com" {
+			result = []map[string]string{{"id": "zone-123", "name": name}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": result})
+	}))
+	defer server.Close()
+	oldBase, oldClient := cloudflareAPIBase, externalPublicHTTPClient
+	cloudflareAPIBase = server.URL
+	externalPublicHTTPClient = &http.Client{Timeout: 2 * time.Second}
+	t.Cleanup(func() {
+		cloudflareAPIBase = oldBase
+		externalPublicHTTPClient = oldClient
+	})
+	s := NewExternalNodes(nil, &SettingsStore{})
+	zone, err := s.lookupCloudflareZoneID(context.Background(), "test-token", "sub.example.com")
+	if err != nil || zone != "zone-123" {
+		t.Fatalf("zone = %q, %v", zone, err)
+	}
+	if requests != 2 {
+		t.Fatalf("zone lookup requests = %d, want 2", requests)
+	}
+	if zone, err = s.lookupCloudflareZoneID(context.Background(), "test-token", "sub.example.com"); err != nil || zone != "zone-123" {
+		t.Fatalf("cached zone = %q, %v", zone, err)
+	}
+	if requests != 2 {
+		t.Fatalf("cache did not prevent lookup: %d requests", requests)
+	}
+}
+
+func TestExternalHealthURLModeAndICMPFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	s := &ExternalNodes{}
+	n := &ExternalNode{Protocol: node.Naive, HealthMode: "url", HealthURL: server.URL, AllowPrivate: true}
+	if err := s.probeExternalNode(context.Background(), n, time.Second); err != nil {
+		t.Fatalf("url probe: %v", err)
+	}
+	n.HealthMode = "url"
+	n.HealthURL = server.URL + "/missing"
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	if err := s.probeExternalNode(context.Background(), n, time.Second); err == nil {
+		t.Fatal("URL 500 must fail")
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "ping")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho 'ping: socket: Operation not permitted' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	icmp := &ExternalNode{
+		Protocol: node.Naive, HealthMode: "icmp", Host: "127.0.0.1",
+		Port: int32(listener.Addr().(*net.TCPAddr).Port), AllowPrivate: true,
+	}
+	if err := s.probeExternalNode(context.Background(), icmp, 2*time.Second); err != nil {
+		t.Fatalf("ICMP probe should fall back to TCP: %v", err)
+	}
+}
+
+func TestShouldResyncAfterHealthFailure(t *testing.T) {
+	if shouldResyncAfterHealthFailure(&ExternalNode{DDNSEnabled: true, HealthFailCount: 1}) {
+		t.Fatal("first failure must not resync")
+	}
+	if !shouldResyncAfterHealthFailure(&ExternalNode{DDNSEnabled: true, HealthFailCount: 2}) {
+		t.Fatal("second consecutive failure should resync")
+	}
+	if shouldResyncAfterHealthFailure(&ExternalNode{DDNSEnabled: false, HealthFailCount: 2}) {
+		t.Fatal("DDNS-disabled node must not resync")
+	}
+}
+
+func TestNormalizeExternalIDs(t *testing.T) {
+	ids, err := normalizeExternalIDs([]int64{3, 1, 3, 2})
+	if err != nil || len(ids) != 3 || ids[0] != 3 || ids[2] != 2 {
+		t.Fatalf("normalizeExternalIDs = %v, %v", ids, err)
+	}
+	if _, err := normalizeExternalIDs(nil); err == nil {
+		t.Fatal("empty IDs must fail")
+	}
+	if _, err := normalizeExternalIDs([]int64{1, 0}); err == nil {
+		t.Fatal("non-positive ID must fail")
+	}
+}
+
+func TestFetchExternalDoHConfAndSSRFGuard(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "proxy-dns-server: https://dns.example.com/dns-query\n")
+	}))
+	defer server.Close()
+	endpoint, err := fetchExternalDoHConf(context.Background(), server.URL+"/dns.conf", "", true)
+	if err != nil || endpoint != "https://dns.example.com/dns-query" {
+		t.Fatalf("fetch .conf = %q, %v", endpoint, err)
+	}
+	if _, err := fetchExternalDoHConf(context.Background(), server.URL+"/dns.conf", "", false); err == nil {
+		t.Fatal("loopback .conf URL must be blocked without allow_private")
+	}
+}
