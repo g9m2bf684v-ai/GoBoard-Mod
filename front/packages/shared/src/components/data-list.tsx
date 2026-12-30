@@ -21,10 +21,9 @@ import {
   type Sort,
 } from "../lib/list-state"
 import { Button } from "./button"
-import { Card, CardContent } from "./card"
+import { Card } from "./card"
 import { EmptyState } from "./empty-state"
 import { SelectField } from "./fields"
-import { Details } from "./page"
 import { Loading } from "./query-view"
 import { Toast } from "./toast"
 
@@ -55,7 +54,21 @@ export interface ListSelection {
   actions: ReactNode
 }
 
-// 宽屏显示为表格，窄屏或表格放不下时每行显示为一张卡片。第一列是该行的标题
+// 窄屏紧凑行的可用片段。页面可借此按自己的信息层级重排，但选择与批量操作
+// 仍由 DataList 统一维护。
+export interface MobileRowParts {
+  title: ReactNode
+  columns: { header: string; cell: ReactNode }[]
+  actions: ReactNode
+  checkbox?: ReactNode
+  selection?: {
+    checked: boolean
+    label: string
+    toggle: (checked: boolean) => void
+  }
+}
+
+// 宽屏显示为表格，窄屏或表格放不下时每行显示为一条紧凑记录。第一列是该行的标题
 export function DataList<T>(props: ComponentProps<typeof Content<T>>) {
   return (
     <div {...useKeptFocus()}>
@@ -76,12 +89,15 @@ function Content<T>({
   onSort,
   selection,
   onReorder,
+  mobileRow,
 }: {
   label: string
   rows: T[]
   rowKey: (row: T) => number
   columns: [Column<T>, ...Column<T>[]]
   actions?: (row: T) => ReactNode
+  // 覆盖窄屏的通用紧凑行，用于信息层次特殊的列表
+  mobileRow?: (row: T, parts: MobileRowParts) => ReactNode
   empty: string
   // 列表名，设置后用户可以隐藏带 key 的列，选择保存在本地
   name?: string
@@ -204,10 +220,12 @@ function Content<T>({
               ref={reorderButton}
               variant="outline"
               disabled={sort !== undefined}
+              aria-label={t("编辑排序")}
+              title={t("编辑排序")}
               onClick={() => setReordering(true)}
             >
               <ArrowUpDown />
-              {t("编辑排序")}
+              <span className="max-sm:sr-only">{t("编辑排序")}</span>
             </Button>
           </span>
         )}
@@ -230,36 +248,84 @@ function Content<T>({
     return (
       <>
         {toolbar}
-        <ul aria-label={label} className="grid gap-3 md:grid-cols-2">
-          {rows.map((row) => (
-            <li key={rowKey(row)} data-row className="min-w-0">
-              <Card className="h-full">
-                <CardContent className="grid gap-3">
-                  <div className="flex min-w-0 items-start">
-                    {selection && (
-                      <span className="-ms-3 -mt-2.5 -mb-3">
-                        {checkRow(row)}
-                      </span>
+        <ul
+          aria-label={label}
+          className={[
+            "divide-y overflow-hidden rounded-xl bg-card text-sm shadow-xs ring-1 ring-border",
+            // 紧凑行里的操作按钮与开关统一缩到 40px 触控区，避免每条记录被撑高
+            "[&_[data-slot=button]]:h-10 [&_[data-slot=button]]:min-h-10 [&_[data-slot=button]]:px-2 [&_[data-slot=button]]:text-xs",
+            "[&_label:has([role=switch])]:min-h-9 [&_label:has([role=switch])]:min-w-9",
+          ].join(" ")}
+        >
+          {rows.map((row, index) => {
+            const selectionParts = selection && {
+              checked: Selections.has(selection.value, rowKey(row)),
+              label: t("选择第 {{number}} 行", { number: index + 1 }),
+              toggle: (checked: boolean) =>
+                toggleRows([rowKey(row)], checked),
+            }
+            const parts: MobileRowParts = {
+              title: title.cell(row),
+              columns: columns.map(({ header, cell }) => ({
+                header,
+                cell: cell(row),
+              })),
+              actions: actions?.(row) ?? null,
+              checkbox: selectionParts && (
+                <MobileCheckbox
+                  checked={selectionParts.checked}
+                  label={selectionParts.label}
+                  onChange={selectionParts.toggle}
+                />
+              ),
+              selection: selectionParts,
+            }
+            return (
+              <li key={rowKey(row)} data-row className="min-w-0">
+                {mobileRow ? (
+                  mobileRow(row, parts)
+                ) : (
+                  <div
+                    className={cn(
+                      "flex min-w-0 items-start gap-1 py-1.5",
+                      parts.checkbox ? "ps-1 pe-2" : "px-3"
                     )}
-                    <div className="min-w-0 flex-1 text-base font-medium wrap-anywhere">
-                      {title.cell(row)}
+                  >
+                    {parts.checkbox}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-start gap-2">
+                        <div className="min-w-0 flex-1 py-1 font-medium wrap-anywhere">
+                          {parts.title}
+                        </div>
+                        {parts.actions && (
+                          <div className="flex shrink-0 flex-wrap items-center justify-end gap-0.5">
+                            {parts.actions}
+                          </div>
+                        )}
+                      </div>
+                      {parts.columns.length > 0 && (
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 pb-1 text-xs text-muted-foreground">
+                          {parts.columns.map(({ header, cell }, index) => (
+                            <span
+                              key={`${header}-${index}`}
+                              className="inline-flex min-w-0 max-w-full items-center gap-1"
+                            >
+                              <span className="shrink-0 opacity-70">
+                                {header}
+                              </span>
+                              <span className="min-w-0 text-foreground/80">
+                                {cell}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <Details
-                    items={columns.map(({ header, cell }) => [
-                      header,
-                      cell(row),
-                    ])}
-                  />
-                </CardContent>
-                {actions && (
-                  <div className="mt-auto flex flex-wrap gap-2 px-4">
-                    {actions(row)}
-                  </div>
                 )}
-              </Card>
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
         {bar}
       </>
@@ -437,6 +503,7 @@ function SortSelect<T>({
 }) {
   return (
     <SelectField
+      fieldClassName="w-auto max-sm:[&>label]:sr-only"
       label={t("排序")}
       value={sort ? `${sort.desc ? "-" : ""}${sort.key}` : ""}
       onChange={({ target: { value } }) =>
@@ -457,6 +524,28 @@ function SortSelect<T>({
         </option>,
       ])}
     </SelectField>
+  )
+}
+
+function MobileCheckbox({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <label className="flex size-10 shrink-0 cursor-pointer items-center justify-center">
+      <input
+        type="checkbox"
+        aria-label={label}
+        className="size-4.5 accent-primary"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    </label>
   )
 }
 

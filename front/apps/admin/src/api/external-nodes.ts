@@ -124,7 +124,27 @@ export const externalNodeGroupsApi = {
   delete: (id: number) => client.delete(`/external-node-groups/${id}`),
 }
 
+// The API serialises a nil Go slice as `"errors": null` when every node was
+// imported. Normalise the whole result so the UI can always read `errors` as
+// an array instead of dereferencing `.length` on null.
+export function normalizeImportResult(
+  response: Partial<ExternalImportResult> | null | undefined
+): ExternalImportResult {
+  return {
+    imported: Number(response?.imported) || 0,
+    skipped: Number(response?.skipped) || 0,
+    errors: Array.isArray(response?.errors)
+      ? response.errors.filter((error): error is string => typeof error === "string")
+      : [],
+  }
+}
+
 export const externalNodesImportApi = {
-  import: (input: ExternalImportInput) =>
-    client.post<ExternalImportResult>("/external-nodes/import", input),
+  import: async (input: ExternalImportInput) =>
+    normalizeImportResult(
+      await client.post<Partial<ExternalImportResult> | null>(
+        "/external-nodes/import",
+        input
+      )
+    ),
 }

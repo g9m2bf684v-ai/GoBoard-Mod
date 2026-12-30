@@ -12,6 +12,7 @@ import { I18n, t } from "@goboard/shared/lib/i18n"
 import { Selections, type Selection } from "@goboard/shared/lib/list-state"
 import { Money } from "@goboard/shared/lib/money"
 import { ReturnPath } from "@goboard/shared/lib/return-path"
+import { Traffic } from "@goboard/shared/lib/units"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -325,18 +326,14 @@ export function UsersPage() {
               ]}
               actions={(user) => (
                 <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!plans.data}
-                    aria-label={t("编辑 {{name}}", { name: user.email })}
-                    onClick={() => setDialog({ kind: "edit", user })}
-                  >
-                    {t("编辑")}
-                  </Button>
                   <ActionMenu
                     label={t("更多操作 {{name}}", { name: user.email })}
                     actions={[
+                      {
+                        label: t("编辑"),
+                        disabled: !plans.data,
+                        onSelect: () => setDialog({ kind: "edit", user }),
+                      },
                       {
                         label: t("复制订阅地址"),
                         onSelect: () => void SubscribeUrl.copy(user.id),
@@ -392,6 +389,77 @@ export function UsersPage() {
                   />
                 </>
               )}
+              mobileRow={(user, parts) => {
+                const used = user.upload + user.download
+                const remaining =
+                  user.traffic_limit > 0
+                    ? Math.max(0, user.traffic_limit - used)
+                    : null
+                return (
+                <div className="relative flex min-w-0 items-start gap-1 px-1 py-1.5">
+                  {parts.selection && (
+                    <label className="flex size-10 shrink-0 cursor-pointer items-center justify-center">
+                      <input
+                        type="checkbox"
+                        aria-label={parts.selection.label}
+                        className="size-4 accent-primary"
+                        checked={parts.selection.checked}
+                        onChange={(event) =>
+                          parts.selection!.toggle(event.target.checked)
+                        }
+                      />
+                    </label>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-2 pe-10">
+                      <Link
+                        to={`/users/${user.id}`}
+                        state={ReturnPath.state(location)}
+                        className="min-w-0 flex-1 truncate font-medium hover:underline"
+                      >
+                        <bdi>{user.email}</bdi>
+                      </Link>
+                      {user.is_admin && (
+                        <Badge tone="neutral">{t("管理员")}</Badge>
+                      )}
+                      <StatusBadge status={user.status} />
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                      <span className="font-mono">#{user.id}</span>
+                      <span aria-hidden>•</span>
+                      <span className="truncate">
+                        {user.plan_name ?? "—"}
+                      </span>
+                      {user.plan_id !== null && user.expired_at !== null && (
+                        <>
+                          <span aria-hidden>•</span>
+                          <span>{expiryDistance(user.expired_at)}</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                      {user.plan_id !== null && (
+                        <>
+                          <span className="tabular-nums">
+                            {remaining === null
+                              ? `${Traffic.format(used)} / ${Traffic.format(user.traffic_limit)}`
+                              : `${t("剩余")} ${Traffic.format(remaining)}`}
+                          </span>
+                          <span>
+                            {t("在线设备")}{" "}
+                            {I18n.number(user.online_devices)}
+                          </span>
+                        </>
+                      )}
+                      <span>
+                        {t("余额")} {Money.format(user.balance)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="absolute end-1 top-1">{parts.actions}</div>
+                </div>
+                )
+              }}
             />
             <Pagination
               page={page}

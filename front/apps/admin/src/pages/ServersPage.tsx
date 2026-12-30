@@ -14,6 +14,7 @@ import { ApiError } from "@goboard/shared/lib/api-client"
 import { I18n, t } from "@goboard/shared/lib/i18n"
 import { Selections, type Selection } from "@goboard/shared/lib/list-state"
 import { protocolNames } from "@goboard/shared/lib/protocol"
+import { Rate, Traffic } from "@goboard/shared/lib/units"
 import { useState } from "react"
 
 import { groupsApi } from "../api/groups"
@@ -402,60 +403,120 @@ export function ServersPage() {
               },
             ]}
             actions={(server) => (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={t("详情 {{name}}", { name: server.name })}
-                  onClick={() => setDialog({ kind: "detail", id: server.id })}
-                >
-                  {t("详情")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={t("编辑 {{name}}", { name: server.name })}
-                  onClick={() => setDialog({ kind: "edit", id: server.id })}
-                >
-                  {t("编辑")}
-                </Button>
-                <ActionMenu
-                  label={t("更多操作 {{name}}", { name: server.name })}
-                  actions={[
-                    {
-                      label: t("复制"),
-                      onSelect: () =>
-                        void perform(async () => {
-                          await serversApi.copy(server.id)
-                          Toast.success(t("已复制，新节点默认隐藏"))
-                        }),
-                    },
-                    ...(server.parent_id === null
-                      ? [
-                          {
-                            label: t("重置流量"),
-                            onSelect: () =>
-                              setDialog({
-                                kind: "reset-traffic",
-                                ids: [server.id],
-                                name: server.name,
-                              }),
-                          },
-                        ]
-                      : []),
-                    {
-                      label: t("删除"),
-                      destructive: true,
-                      onSelect: () =>
-                        setDialog({
-                          kind: "delete",
-                          ids: [server.id],
-                          name: server.name,
-                        }),
-                    },
-                  ]}
-                />
-              </>
+              <ActionMenu
+                label={t("更多操作 {{name}}", { name: server.name })}
+                actions={[
+                  {
+                    label: t("详情"),
+                    onSelect: () =>
+                      setDialog({ kind: "detail", id: server.id }),
+                  },
+                  {
+                    label: t("编辑"),
+                    onSelect: () => setDialog({ kind: "edit", id: server.id }),
+                  },
+                  {
+                    label: t("复制"),
+                    onSelect: () =>
+                      void perform(async () => {
+                        await serversApi.copy(server.id)
+                        Toast.success(t("已复制，新节点默认隐藏"))
+                      }),
+                  },
+                  ...(server.parent_id === null
+                    ? [
+                        {
+                          label: t("重置流量"),
+                          onSelect: () =>
+                            setDialog({
+                              kind: "reset-traffic",
+                              ids: [server.id],
+                              name: server.name,
+                            }),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: t("删除"),
+                    destructive: true,
+                    onSelect: () =>
+                      setDialog({
+                        kind: "delete",
+                        ids: [server.id],
+                        name: server.name,
+                      }),
+                  },
+                ]}
+              />
+            )}
+            mobileRow={(server, parts) => (
+              <div className="relative flex min-w-0 items-start gap-1 px-1 py-1 [&_label:has([role=switch])]:min-h-8!">
+                {parts.selection && (
+                  <label className="flex size-10 shrink-0 cursor-pointer items-center justify-center">
+                    <input
+                      type="checkbox"
+                      aria-label={parts.selection.label}
+                      className="size-4 accent-primary"
+                      checked={parts.selection.checked}
+                      onChange={(event) =>
+                        parts.selection!.toggle(event.target.checked)
+                      }
+                    />
+                  </label>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2 pe-10">
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                      #{server.node_id ?? server.id}
+                    </span>
+                    <bdi className="min-w-0 flex-1 truncate font-medium">
+                      {server.name}
+                    </bdi>
+                    <ServerStateBadge state={server.state} />
+                  </div>
+                  {server.parent_id !== null && (
+                    <p className="truncate text-xs text-muted-foreground">
+                      {t("子节点，父节点：{{name}}", {
+                        name: names.get(server.parent_id) ?? "—",
+                      })}
+                    </p>
+                  )}
+                  <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                    <span>{t(protocolNames[server.protocol])}</span>
+                    <span aria-hidden>•</span>
+                    <span>{Rate.format(server.current_rate_percent)}</span>
+                    <span aria-hidden>•</span>
+                    <span>
+                      {t("在线")} {I18n.number(server.online_users)}
+                    </span>
+                    <span aria-hidden>•</span>
+                    <span className="tabular-nums">
+                      {Traffic.format(server.upload + server.download)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
+                    <SwitchField
+                      label={t("启用")}
+                      fieldClassName="min-h-8 text-xs"
+                      aria-label={t("启用 {{name}}", { name: server.name })}
+                      checked={server.enabled}
+                      onChange={() =>
+                        toggle(server, { enabled: !server.enabled })
+                      }
+                    />
+                    <SwitchField
+                      label={t("显示", { context: "column" })}
+                      fieldClassName="min-h-8 text-xs"
+                      aria-label={t("显示 {{name}}", { name: server.name })}
+                      checked={server.visible}
+                      onChange={() =>
+                        toggle(server, { visible: !server.visible })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="absolute end-1 top-1">{parts.actions}</div>
+              </div>
             )}
           />
         )}

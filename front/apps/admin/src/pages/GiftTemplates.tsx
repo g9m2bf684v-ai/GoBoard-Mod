@@ -167,44 +167,35 @@ export function GiftTemplates({
                 },
               ]}
               actions={(template) => (
-                <>
-                  {template.enabled && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={t("为 {{name}} 生成兑换码", {
-                        name: template.name,
-                      })}
-                      onClick={() => setDialog({ kind: "generate", template })}
-                    >
-                      {t("生成")}
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={t("编辑 {{name}}", { name: template.name })}
-                    disabled={!plans.data}
-                    onClick={() => setDialog({ kind: "edit", template })}
-                  >
-                    {t("编辑")}
-                  </Button>
-                  <ActionMenu
-                    label={t("更多操作 {{name}}", { name: template.name })}
-                    actions={[
-                      {
-                        label: t("查看兑换码"),
-                        onSelect: () =>
-                          openCodes({ template_id: String(template.id) }),
-                      },
-                      {
-                        label: t("删除"),
-                        destructive: true,
-                        onSelect: () => setDialog({ kind: "delete", template }),
-                      },
-                    ]}
-                  />
-                </>
+                <ActionMenu
+                  label={t("更多操作 {{name}}", { name: template.name })}
+                  actions={[
+                    ...(template.enabled
+                      ? [
+                          {
+                            label: t("生成"),
+                            onSelect: () =>
+                              setDialog({ kind: "generate", template }),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: t("编辑"),
+                      disabled: !plans.data,
+                      onSelect: () => setDialog({ kind: "edit", template }),
+                    },
+                    {
+                      label: t("查看兑换码"),
+                      onSelect: () =>
+                        openCodes({ template_id: String(template.id) }),
+                    },
+                    {
+                      label: t("删除"),
+                      destructive: true,
+                      onSelect: () => setDialog({ kind: "delete", template }),
+                    },
+                  ]}
+                />
               )}
             />
             <Pagination

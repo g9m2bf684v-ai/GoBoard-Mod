@@ -223,27 +223,21 @@ export function CouponsPage() {
                 },
               ]}
               actions={(coupon) => (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={t("编辑 {{name}}", { name: coupon.name })}
-                    disabled={!plans.data}
-                    onClick={() => setDialog({ kind: "edit", coupon })}
-                  >
-                    {t("编辑")}
-                  </Button>
-                  <ActionMenu
-                    label={t("更多操作 {{name}}", { name: coupon.name })}
-                    actions={[
-                      {
-                        label: t("删除"),
-                        destructive: true,
-                        onSelect: () => setDialog({ kind: "delete", coupon }),
-                      },
-                    ]}
-                  />
-                </>
+                <ActionMenu
+                  label={t("更多操作 {{name}}", { name: coupon.name })}
+                  actions={[
+                    {
+                      label: t("编辑"),
+                      disabled: !plans.data,
+                      onSelect: () => setDialog({ kind: "edit", coupon }),
+                    },
+                    {
+                      label: t("删除"),
+                      destructive: true,
+                      onSelect: () => setDialog({ kind: "delete", coupon }),
+                    },
+                  ]}
+                />
               )}
             />
             <Pagination

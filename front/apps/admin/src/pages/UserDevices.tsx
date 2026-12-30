@@ -1,4 +1,4 @@
-import { Button } from "@goboard/shared/components/button"
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog } from "@goboard/shared/components/dialog"
 import { DateTimeText } from "@goboard/shared/components/page"
@@ -89,13 +89,18 @@ export function UserDevices({ id }: { id: number }) {
               ]}
               actions={(row) =>
                 row.status === 1 || row.status === 2 ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setRemoving(row)}
-                  >
-                    {t("踢出设备")}
-                  </Button>
+                  <ActionMenu
+                    label={t("更多操作 {{name}}", {
+                      name: row.name || row.device_id,
+                    })}
+                    actions={[
+                      {
+                        label: t("踢出设备"),
+                        destructive: true,
+                        onSelect: () => setRemoving(row),
+                      },
+                    ]}
+                  />
                 ) : null
               }
             />

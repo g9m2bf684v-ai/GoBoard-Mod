@@ -235,30 +235,24 @@ export function GiftCodes({ templates }: { templates: GiftTemplateOption[] }) {
                 },
               ]}
               actions={(code) => (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={t("编辑 {{name}}", { name: code.code })}
-                    onClick={() => setDialog({ kind: "edit", code })}
-                  >
-                    {t("编辑")}
-                  </Button>
-                  <ActionMenu
-                    label={t("更多操作 {{name}}", { name: code.code })}
-                    actions={[
-                      {
-                        label: code.enabled ? t("停用") : t("启用"),
-                        onSelect: () => void toggle(code),
-                      },
-                      {
-                        label: t("删除"),
-                        destructive: true,
-                        onSelect: () => setDialog({ kind: "delete", code }),
-                      },
-                    ]}
-                  />
-                </>
+                <ActionMenu
+                  label={t("更多操作 {{name}}", { name: code.code })}
+                  actions={[
+                    {
+                      label: t("编辑"),
+                      onSelect: () => setDialog({ kind: "edit", code }),
+                    },
+                    {
+                      label: code.enabled ? t("停用") : t("启用"),
+                      onSelect: () => void toggle(code),
+                    },
+                    {
+                      label: t("删除"),
+                      destructive: true,
+                      onSelect: () => setDialog({ kind: "delete", code }),
+                    },
+                  ]}
+                />
               )}
             />
             <Pagination

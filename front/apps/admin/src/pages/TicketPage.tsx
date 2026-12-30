@@ -51,7 +51,7 @@ export function TicketPage() {
               }
             />
             <UserSummary user={ticket.user} />
-            <div className="min-w-0 border-t">
+            <div className="min-w-0 border-t max-lg:order-2">
               <TicketChat
                 key={ticket.id}
                 messages={ticket.messages}
@@ -94,7 +94,7 @@ function UserSummary({ user }: { user: User }) {
     <Card
       role="region"
       aria-label={t("用户信息")}
-      className="lg:sticky lg:top-20 lg:order-last"
+      className="max-lg:order-3 lg:sticky lg:top-20 lg:order-last"
     >
       <CardContent className="grid gap-3">
         <Link

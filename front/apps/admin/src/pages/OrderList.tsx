@@ -142,34 +142,61 @@ export function OrderList({
                 },
               ]}
               actions={(order) => (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={t("查看 {{name}} 的详情", {
-                      name: order.order_no,
-                    })}
-                    onClick={() => setDialog({ kind: "detail", id: order.id })}
-                  >
-                    {t("详情")}
-                  </Button>
-                  {order.status === "pending" && (
-                    <ActionMenu
-                      label={t("更多操作 {{name}}", { name: order.order_no })}
-                      actions={[
-                        {
-                          label: t("标记已支付"),
-                          onSelect: () => setDialog({ kind: "pay", order }),
-                        },
-                        {
-                          label: t("取消订单"),
-                          destructive: true,
-                          onSelect: () => setDialog({ kind: "cancel", order }),
-                        },
-                      ]}
-                    />
-                  )}
-                </>
+                <ActionMenu
+                  label={t("更多操作 {{name}}", { name: order.order_no })}
+                  actions={[
+                    {
+                      label: t("详情"),
+                      onSelect: () =>
+                        setDialog({ kind: "detail", id: order.id }),
+                    },
+                    ...(order.status === "pending"
+                      ? [
+                          {
+                            label: t("标记已支付"),
+                            onSelect: () =>
+                              setDialog({ kind: "pay", order }),
+                          },
+                          {
+                            label: t("取消订单"),
+                            destructive: true,
+                            onSelect: () =>
+                              setDialog({ kind: "cancel", order }),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+              )}
+              mobileRow={(order, parts) => (
+                <div className="relative min-w-0 px-3 py-1.5">
+                  <div className="flex min-w-0 items-center gap-2 pe-10">
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                      {order.order_no}
+                    </span>
+                    <OrderStatusBadge status={order.status} />
+                  </div>
+                  <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                    {onClearUser && (
+                      <UserLink id={order.user_id} email={order.email} />
+                    )}
+                    <span className="truncate">
+                      <bdi>{order.plan_name}</bdi> ·{" "}
+                      {t(periodNames[order.period])}
+                    </span>
+                    <span className="font-medium text-foreground tabular-nums">
+                      {Money.format(
+                        order.total_amount + order.handling_amount
+                      )}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                    <span>{t(orderTypeNames[order.type])}</span>
+                    <span aria-hidden>•</span>
+                    <DateTimeText iso={order.created_at} />
+                  </div>
+                  <div className="absolute end-1 top-1">{parts.actions}</div>
+                </div>
               )}
             />
             <Pagination

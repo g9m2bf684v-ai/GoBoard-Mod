@@ -1,4 +1,4 @@
-import { Button, buttonVariants } from "@goboard/shared/components/button"
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { DataList } from "@goboard/shared/components/data-list"
 import { FormModal } from "@goboard/shared/components/dialog"
 import { InputField, SelectField } from "@goboard/shared/components/fields"
@@ -19,7 +19,7 @@ import { useQuery } from "@goboard/shared/hooks/use-query"
 import { t } from "@goboard/shared/lib/i18n"
 import { Money } from "@goboard/shared/lib/money"
 import { useState } from "react"
-import { Link } from "react-router"
+import { Link, useNavigate } from "react-router"
 
 import { withdrawalsApi, type Withdrawal } from "../api/withdrawals"
 import { useListParams } from "../use-list-params"
@@ -27,6 +27,7 @@ import { useListParams } from "../use-list-params"
 type Review = { action: "approve" | "reject"; withdrawal: Withdrawal }
 
 export function WithdrawalsPage() {
+  const navigate = useNavigate()
   const { params, page, setPage, setFilter } = useListParams()
   // 默认只看待审核的，地址栏里 all 表示全部
   const status = params.get("status") ?? "pending"
@@ -148,50 +149,38 @@ export function WithdrawalsPage() {
                 },
               ]}
               actions={(withdrawal) => (
-                <>
-                  {withdrawal.status === "pending" && (
-                    <>
-                      <Button
-                        size="sm"
-                        aria-label={t("通过 {{name}} 的提现", {
-                          name: withdrawal.email,
-                        })}
-                        onClick={() =>
-                          setReview({ action: "approve", withdrawal })
-                        }
-                      >
-                        {t("通过")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        aria-label={t("驳回 {{name}} 的提现", {
-                          name: withdrawal.email,
-                        })}
-                        onClick={() =>
-                          setReview({ action: "reject", withdrawal })
-                        }
-                      >
-                        {t("驳回")}
-                      </Button>
-                    </>
-                  )}
-                  {/* 用户删除后工单也已删除 */}
-                  {withdrawal.user_id !== null && (
-                    <Link
-                      to={`/tickets/${withdrawal.ticket_id}`}
-                      aria-label={t("查看提现 {{id}} 的工单", {
-                        id: withdrawal.id,
-                      })}
-                      className={buttonVariants({
-                        variant: "outline",
-                        size: "sm",
-                      })}
-                    >
-                      {t("工单")}
-                    </Link>
-                  )}
-                </>
+                <ActionMenu
+                  label={t("更多操作 {{name}}", { name: withdrawal.email })}
+                  actions={[
+                    ...(withdrawal.status === "pending"
+                      ? [
+                          {
+                            label: t("通过"),
+                            onSelect: () =>
+                              setReview({ action: "approve", withdrawal }),
+                          },
+                          {
+                            label: t("驳回"),
+                            destructive: true,
+                            onSelect: () =>
+                              setReview({ action: "reject", withdrawal }),
+                          },
+                        ]
+                      : []),
+                    /* 用户删除后工单也已删除 */
+                    ...(withdrawal.user_id !== null
+                      ? [
+                          {
+                            label: t("工单"),
+                            onSelect: () =>
+                              void navigate(
+                                `/tickets/${withdrawal.ticket_id}`
+                              ),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               )}
             />
             <Pagination

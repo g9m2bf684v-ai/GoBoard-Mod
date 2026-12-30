@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog } from "@goboard/shared/components/dialog"
@@ -116,15 +117,17 @@ export function BackupsPage() {
               },
             ]}
             actions={(backup) => (
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={running}
-                aria-label={t("删除 {{name}}", { name: backup.name })}
-                onClick={() => setDeleting(backup)}
-              >
-                {t("删除")}
-              </Button>
+              <ActionMenu
+                label={t("更多操作 {{name}}", { name: backup.name })}
+                actions={[
+                  {
+                    label: t("删除"),
+                    destructive: true,
+                    disabled: running,
+                    onSelect: () => setDeleting(backup),
+                  },
+                ]}
+              />
             )}
           />
         )}

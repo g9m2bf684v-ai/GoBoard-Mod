@@ -163,31 +163,84 @@ export function PlansPage() {
               },
             ]}
             actions={(plan) => (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={t("编辑 {{name}}", { name: plan.name })}
-                  onClick={() => setDialog({ kind: "edit", plan })}
-                >
-                  {t("编辑")}
-                </Button>
-                <ActionMenu
-                  label={t("更多操作 {{name}}", { name: plan.name })}
-                  actions={[
-                    {
-                      label: t("复制"),
-                      onSelect: () => setDialog({ kind: "copy", plan }),
-                    },
-                    {
-                      label: t("删除"),
-                      destructive: true,
-                      onSelect: () => setDialog({ kind: "delete", plan }),
-                    },
-                  ]}
-                />
-              </>
+              <ActionMenu
+                label={t("更多操作 {{name}}", { name: plan.name })}
+                actions={[
+                  {
+                    label: t("编辑"),
+                    onSelect: () => setDialog({ kind: "edit", plan }),
+                  },
+                  {
+                    label: t("复制"),
+                    onSelect: () => setDialog({ kind: "copy", plan }),
+                  },
+                  {
+                    label: t("删除"),
+                    destructive: true,
+                    onSelect: () => setDialog({ kind: "delete", plan }),
+                  },
+                ]}
+              />
             )}
+            mobileRow={(plan, parts) => {
+              const prices = periods
+                .filter((period) => plan.prices[period] !== undefined)
+                .map(
+                  (period) =>
+                    `${t(periodNames[period])} ${Money.format(plan.prices[period]!)}`
+                )
+              return (
+                <div className="relative flex min-w-0 items-start gap-1 px-1 py-1 [&_label:has([role=switch])]:min-h-8!">
+                  {parts.selection && (
+                    <label className="flex size-10 shrink-0 cursor-pointer items-center justify-center">
+                      <input
+                        type="checkbox"
+                        aria-label={parts.selection.label}
+                        className="size-4 accent-primary"
+                        checked={parts.selection.checked}
+                        onChange={(event) =>
+                          parts.selection!.toggle(event.target.checked)
+                        }
+                      />
+                    </label>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-2 pe-10">
+                      <bdi className="min-w-0 flex-1 truncate font-medium">
+                        {plan.name}
+                      </bdi>
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                      <span className="tabular-nums">
+                        {prices.length > 0 ? prices.join(" · ") : "—"}
+                      </span>
+                      <span aria-hidden>•</span>
+                      <span className="tabular-nums">
+                        {t("流量")} {Traffic.format(plan.traffic_limit)}
+                      </span>
+                      <span aria-hidden>•</span>
+                      <UserCount plan={plan} />
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+                      {Object.entries(switches).map(([key, label]) => {
+                        const name = key as keyof PlanSwitches
+                        return (
+                          <SwitchField
+                            key={key}
+                            label={t(label)}
+                            fieldClassName="min-h-8 text-xs"
+                            aria-label={`${t(label)} ${plan.name}`}
+                            checked={plan[name]}
+                            onChange={() => void toggle(plan, name)}
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <div className="absolute end-1 top-1">{parts.actions}</div>
+                </div>
+              )
+            }}
           />
         )}
       </QueryView>

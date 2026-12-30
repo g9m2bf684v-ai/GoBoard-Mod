@@ -13,12 +13,21 @@ const tones: Record<Tone, string> = {
   neutral: "bg-muted text-foreground",
 }
 
-export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
+export function Badge({
+  tone,
+  className,
+  children,
+}: {
+  tone: Tone
+  className?: string
+  children: ReactNode
+}) {
   return (
     <span
       className={cn(
         "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap",
-        tones[tone]
+        tones[tone],
+        className
       )}
     >
       {children}

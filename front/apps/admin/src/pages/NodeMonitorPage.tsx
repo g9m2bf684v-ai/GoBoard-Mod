@@ -1,4 +1,4 @@
-import { Button } from "@goboard/shared/components/button"
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { DataList } from "@goboard/shared/components/data-list"
 import { Modal, ModalBody } from "@goboard/shared/components/dialog"
 import { SelectField } from "@goboard/shared/components/fields"
@@ -208,13 +208,15 @@ export function NodeMonitorPage() {
               ]}
               actions={(server) =>
                 server.parent_id === null ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setDetail(server)}
-                  >
-                    {t("查看负载")}
-                  </Button>
+                  <ActionMenu
+                    label={t("更多操作 {{name}}", { name: server.name })}
+                    actions={[
+                      {
+                        label: t("查看负载"),
+                        onSelect: () => setDetail(server),
+                      },
+                    ]}
+                  />
                 ) : null
               }
             />

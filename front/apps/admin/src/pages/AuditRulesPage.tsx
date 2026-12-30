@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog, FormModal } from "@goboard/shared/components/dialog"
@@ -92,22 +93,20 @@ export function AuditRulesPage() {
               },
             ]}
             actions={(rule) => (
-              <span className="flex justify-end gap-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDialog({ kind: "edit", rule })}
-                >
-                  {t("编辑")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDialog({ kind: "delete", rule })}
-                >
-                  {t("删除")}
-                </Button>
-              </span>
+              <ActionMenu
+                label={t("更多操作 {{name}}", { name: rule.name })}
+                actions={[
+                  {
+                    label: t("编辑"),
+                    onSelect: () => setDialog({ kind: "edit", rule }),
+                  },
+                  {
+                    label: t("删除"),
+                    destructive: true,
+                    onSelect: () => setDialog({ kind: "delete", rule }),
+                  },
+                ]}
+              />
             )}
           />
         )}

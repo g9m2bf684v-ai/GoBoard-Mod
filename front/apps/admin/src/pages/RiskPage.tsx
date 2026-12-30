@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@goboard/shared/components/card"
 import { DataList } from "@goboard/shared/components/data-list"
@@ -222,9 +223,12 @@ function Blacklist() {
                 },
               ]}
               actions={(row) => (
-                <Button variant="outline" size="sm" onClick={() => setRemoving(row)}>
-                  {t("解封")}
-                </Button>
+                <ActionMenu
+                  label={t("更多操作 {{name}}", { name: row.ip })}
+                  actions={[
+                    { label: t("解封"), onSelect: () => setRemoving(row) },
+                  ]}
+                />
               )}
             />
             <Pagination

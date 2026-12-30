@@ -1,4 +1,4 @@
-import { Button } from "@goboard/shared/components/button"
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog } from "@goboard/shared/components/dialog"
 import { DateTimeText } from "@goboard/shared/components/page"
@@ -73,14 +73,18 @@ export function Broadcasts() {
           active
             ? (broadcast) =>
                 statuses[broadcast.status].active && (
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    aria-label={t("停止 {{name}}", { name: broadcast.subject })}
-                    onClick={() => setStopping(broadcast)}
-                  >
-                    {t("停止")}
-                  </Button>
+                  <ActionMenu
+                    label={t("更多操作 {{name}}", {
+                      name: broadcast.subject,
+                    })}
+                    actions={[
+                      {
+                        label: t("停止"),
+                        destructive: true,
+                        onSelect: () => setStopping(broadcast),
+                      },
+                    ]}
+                  />
                 )
             : undefined
         }

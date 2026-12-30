@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog, FormModal } from "@goboard/shared/components/dialog"
@@ -149,25 +150,24 @@ export function SubSitesPage() {
               },
             ]}
             actions={(site) => (
-              <span className="flex justify-end gap-1">
-                <Button variant="ghost" size="sm" onClick={() => void toggle(site)}>
-                  {site.enabled ? t("停用") : t("启用")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDialog({ kind: "edit", site })}
-                >
-                  {t("编辑")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDialog({ kind: "delete", site })}
-                >
-                  {t("删除")}
-                </Button>
-              </span>
+              <ActionMenu
+                label={t("更多操作 {{name}}", { name: site.domain })}
+                actions={[
+                  {
+                    label: site.enabled ? t("停用") : t("启用"),
+                    onSelect: () => void toggle(site),
+                  },
+                  {
+                    label: t("编辑"),
+                    onSelect: () => setDialog({ kind: "edit", site }),
+                  },
+                  {
+                    label: t("删除"),
+                    destructive: true,
+                    onSelect: () => setDialog({ kind: "delete", site }),
+                  },
+                ]}
+              />
             )}
           />
         )}

@@ -1,15 +1,16 @@
-import { Button } from "@goboard/shared/components/button"
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { DataList } from "@goboard/shared/components/data-list"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { Badge } from "@goboard/shared/components/status-badge"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { t } from "@goboard/shared/lib/i18n"
-import { Link } from "react-router"
+import { useNavigate } from "react-router"
 
 import { mailApi, mailTemplateLabels } from "../api/mail"
 
 export function MailTemplatesPage() {
+  const navigate = useNavigate()
   const templates = useQuery((signal) => mailApi.templates(signal))
 
   return (
@@ -47,18 +48,17 @@ export function MailTemplatesPage() {
               },
             ]}
             actions={({ name }) => (
-              <Button
-                nativeButton={false}
-                role={undefined}
-                render={<Link to={`/mail-templates/${name}`} />}
-                size="sm"
-                variant="outline"
-                aria-label={t("编辑 {{name}}", {
+              <ActionMenu
+                label={t("更多操作 {{name}}", {
                   name: t(mailTemplateLabels[name]),
                 })}
-              >
-                {t("编辑")}
-              </Button>
+                actions={[
+                  {
+                    label: t("编辑"),
+                    onSelect: () => void navigate(`/mail-templates/${name}`),
+                  },
+                ]}
+              />
             )}
           />
         )}

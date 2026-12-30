@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog } from "@goboard/shared/components/dialog"
@@ -145,29 +146,29 @@ function JobList({ jobs, onChange }: { jobs: Job[]; onChange: () => void }) {
           },
         ]}
         actions={(job) => (
-          <>
-            {job.status === "failed" && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={pending}
-                aria-label={t("重试 {{name}}", { name: `#${job.id}` })}
-                onClick={() => retry(job)}
-              >
-                {t("重试")}
-              </Button>
-            )}
-            {job.status !== "running" && (
-              <Button
-                size="sm"
-                variant="destructive"
-                aria-label={t("删除 {{name}}", { name: `#${job.id}` })}
-                onClick={() => setDeleting(job)}
-              >
-                {t("删除")}
-              </Button>
-            )}
-          </>
+          <ActionMenu
+            label={t("更多操作 {{name}}", { name: `#${job.id}` })}
+            actions={[
+              ...(job.status === "failed"
+                ? [
+                    {
+                      label: t("重试"),
+                      disabled: pending,
+                      onSelect: () => retry(job),
+                    },
+                  ]
+                : []),
+              ...(job.status !== "running"
+                ? [
+                    {
+                      label: t("删除"),
+                      destructive: true,
+                      onSelect: () => setDeleting(job),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         )}
       />
       {deleting && (

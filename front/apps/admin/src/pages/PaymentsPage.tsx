@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { CopyButton } from "@goboard/shared/components/copy-button"
 import { DataList } from "@goboard/shared/components/data-list"
@@ -127,24 +128,20 @@ function PaymentList() {
               },
             ]}
             actions={(payment) => (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={t("编辑 {{name}}", { name: payment.name })}
-                  onClick={() => setDialog({ kind: "edit", payment })}
-                >
-                  {t("编辑")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  aria-label={t("删除 {{name}}", { name: payment.name })}
-                  onClick={() => setDialog({ kind: "delete", payment })}
-                >
-                  {t("删除")}
-                </Button>
-              </>
+              <ActionMenu
+                label={t("更多操作 {{name}}", { name: payment.name })}
+                actions={[
+                  {
+                    label: t("编辑"),
+                    onSelect: () => setDialog({ kind: "edit", payment }),
+                  },
+                  {
+                    label: t("删除"),
+                    destructive: true,
+                    onSelect: () => setDialog({ kind: "delete", payment }),
+                  },
+                ]}
+              />
             )}
           />
           {dialog && (

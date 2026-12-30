@@ -1,4 +1,4 @@
-import { Button } from "@goboard/shared/components/button"
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog } from "@goboard/shared/components/dialog"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
@@ -108,14 +108,18 @@ export function DevicesPage() {
               ]}
               actions={(row) =>
                 row.status === 1 ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    onClick={() => setKicking(row)}
-                  >
-                    {t("踢出")}
-                  </Button>
+                  <ActionMenu
+                    label={t("更多操作 {{name}}", {
+                      name: row.name || row.device_id,
+                    })}
+                    actions={[
+                      {
+                        label: t("踢出"),
+                        destructive: true,
+                        onSelect: () => setKicking(row),
+                      },
+                    ]}
+                  />
                 ) : null
               }
             />

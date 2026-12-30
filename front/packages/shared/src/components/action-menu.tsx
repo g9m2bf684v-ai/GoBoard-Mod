@@ -8,11 +8,12 @@ export const menuPopupClass =
   "max-h-(--available-height) min-w-44 overflow-y-auto rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none"
 
 const menuItemClass =
-  "flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-3 outline-none data-highlighted:bg-accent compact:min-h-9"
+  "flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-3 outline-none data-highlighted:bg-accent data-disabled:cursor-default data-disabled:opacity-50 compact:min-h-9"
 
 export interface MenuAction {
   label: string
   destructive?: boolean
+  disabled?: boolean
   onSelect: () => void
 }
 
@@ -54,9 +55,10 @@ export function ActionMenu({
       <Menu.Portal>
         <Menu.Positioner className="z-30" align="end" sideOffset={4}>
           <Menu.Popup className={menuPopupClass}>
-            {actions.map(({ label, destructive, onSelect }) => (
+            {actions.map(({ label, destructive, disabled, onSelect }) => (
               <Menu.Item
                 key={label}
+                disabled={disabled}
                 onClick={onSelect}
                 className={cn(menuItemClass, destructive && "text-destructive")}
               >

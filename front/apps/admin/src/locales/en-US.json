@@ -1729,6 +1729,7 @@
   "删除外部节点“{{name}}”？": "Delete external node “{{name}}”?",
   "删除客户端": "Delete client",
   "删除选中的外部节点？": "Delete selected external nodes?",
+  "剩余": "Remaining",
   "剩余 {{count}} 天": "{{count}} days left",
   "加密密钥": "Encryption key",
   "原域名": "Original domain",

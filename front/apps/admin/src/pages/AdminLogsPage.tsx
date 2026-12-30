@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { Modal, ModalBody } from "@goboard/shared/components/dialog"
@@ -114,16 +115,14 @@ export function AdminLogsPage() {
                 },
               ]}
               actions={(log) => (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={t("查看 {{name}} 的详情", {
+                <ActionMenu
+                  label={t("更多操作 {{name}}", {
                     name: `${log.method} ${log.path.replace("/api/v1/admin", "")}`,
                   })}
-                  onClick={() => setSelected(log)}
-                >
-                  {t("详情")}
-                </Button>
+                  actions={[
+                    { label: t("详情"), onSelect: () => setSelected(log) },
+                  ]}
+                />
               )}
             />
             <Pagination

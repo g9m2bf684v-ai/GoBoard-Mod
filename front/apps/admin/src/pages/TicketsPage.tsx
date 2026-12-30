@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { SelectField } from "@goboard/shared/components/fields"
@@ -16,13 +17,14 @@ import { useAutoRefresh, useQuery } from "@goboard/shared/hooks/use-query"
 import { DateTime } from "@goboard/shared/lib/date-time"
 import { t } from "@goboard/shared/lib/i18n"
 import { useState } from "react"
-import { Link } from "react-router"
+import { Link, useNavigate } from "react-router"
 
 import { ticketsApi, type UserTicket } from "../api/tickets"
 import { useListParams } from "../use-list-params"
 import { CloseTicketDialog } from "./CloseTicketDialog"
 
 export function TicketsPage() {
+  const navigate = useNavigate()
   const { params, page, sort, setPage, setFilter, setSort } = useListParams()
   const order = params.get("sort") ?? ""
   // 默认只看进行中的，地址栏里 all 表示全部
@@ -116,7 +118,11 @@ export function TicketsPage() {
               columns={[
                 {
                   header: t("主题"),
-                  cell: ({ subject }) => <bdi>{subject}</bdi>,
+                  cell: ({ id, subject }) => (
+                    <Link to={`/tickets/${id}`} className="hover:underline">
+                      <bdi>{subject}</bdi>
+                    </Link>
+                  ),
                 },
                 {
                   header: t("工单号"),
@@ -165,28 +171,24 @@ export function TicketsPage() {
                 },
               ]}
               actions={(ticket) => (
-                <>
-                  <Button
-                    nativeButton={false}
-                    render={<Link to={`/tickets/${ticket.id}`} />}
-                    role={undefined}
-                    variant="outline"
-                    size="sm"
-                    aria-label={t("查看 {{name}}", { name: ticket.subject })}
-                  >
-                    {t("查看")}
-                  </Button>
-                  {ticket.status === "open" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-label={t("关闭 {{name}}", { name: ticket.subject })}
-                      onClick={() => setClosing(ticket)}
-                    >
-                      {t("关闭")}
-                    </Button>
-                  )}
-                </>
+                <ActionMenu
+                  label={t("更多操作 {{name}}", { name: ticket.subject })}
+                  actions={[
+                    {
+                      label: t("查看"),
+                      onSelect: () => void navigate(`/tickets/${ticket.id}`),
+                    },
+                    ...(ticket.status === "open"
+                      ? [
+                          {
+                            label: t("关闭"),
+                            destructive: true,
+                            onSelect: () => setClosing(ticket),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               )}
             />
             <Pagination

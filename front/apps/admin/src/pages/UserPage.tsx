@@ -641,16 +641,18 @@ function Sessions({ id }: { id: number }) {
               },
             ]}
             actions={(session) => (
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={t("退出 {{name}}", {
+              <ActionMenu
+                label={t("更多操作 {{name}}", {
                   name: `${device(session)} ${session.ip}`,
                 })}
-                onClick={() => setRevoking(session)}
-              >
-                {t("退出")}
-              </Button>
+                actions={[
+                  {
+                    label: t("退出"),
+                    destructive: true,
+                    onSelect: () => setRevoking(session),
+                  },
+                ]}
+              />
             )}
           />
           {revoking && (

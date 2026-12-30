@@ -1729,6 +1729,7 @@
   "删除外部节点“{{name}}”？": "Xóa node bên ngoài “{{name}}”?",
   "删除客户端": "Xóa client",
   "删除选中的外部节点？": "Xóa các node bên ngoài đã chọn?",
+  "剩余": "Còn lại",
   "剩余 {{count}} 天": "Còn {{count}} ngày",
   "加密密钥": "Khóa mã hóa",
   "原域名": "Tên miền gốc",

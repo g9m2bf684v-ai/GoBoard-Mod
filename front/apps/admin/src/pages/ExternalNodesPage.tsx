@@ -1,3 +1,4 @@
+import { ActionMenu } from "@goboard/shared/components/action-menu"
 import { Badge } from "@goboard/shared/components/status-badge"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
@@ -19,6 +20,7 @@ import {
 import { FilterPills, type FilterPillItem } from "@goboard/shared/components/filter-pills"
 import { HelpHint } from "@goboard/shared/components/help-hint"
 import { Input } from "@goboard/shared/components/input"
+import { ListFilters } from "@goboard/shared/components/list-filters"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { ListSkeleton } from "@goboard/shared/components/skeleton"
@@ -33,16 +35,12 @@ import {
   Activity,
   CircleCheck,
   FolderCog,
-  HeartPulse,
-  Link2,
-  Pencil,
   Plus,
   RefreshCw,
   Search,
   Settings as SettingsIcon,
   Trash2,
   TriangleAlert,
-  Upload,
   Waypoints,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
@@ -51,6 +49,7 @@ import {
   externalNodeGroupsApi,
   externalNodesApi,
   externalNodesImportApi,
+  normalizeImportResult,
   type ExternalImportResult,
   type ExternalNode,
   type ExternalNodeGroup,
@@ -92,7 +91,18 @@ export function ExternalNodesPage() {
       plansApi.list(signal),
       externalNodeGroupsApi.list(signal),
     ])
-    return { nodes, groups, plans, nodeGroups }
+    // Defensive normalisation: a missing field from an older API must not
+    // crash the whole page through `.map()` / `.filter()`.
+    return {
+      nodes: (Array.isArray(nodes) ? nodes : []).map((node) => ({
+        ...node,
+        group_ids: Array.isArray(node.group_ids) ? node.group_ids : [],
+        plan_ids: Array.isArray(node.plan_ids) ? node.plan_ids : [],
+      })),
+      groups: Array.isArray(groups) ? groups : [],
+      plans: Array.isArray(plans) ? plans : [],
+      nodeGroups: Array.isArray(nodeGroups) ? nodeGroups : [],
+    }
   })
   useAutoRefresh(query, false, refreshInterval)
   const settings = useQuery((signal) => settingsApi.get(signal), "")
@@ -189,6 +199,7 @@ export function ExternalNodesPage() {
       )}
       {importSource && (
         <ExternalImportModal
+          key={importSource}
           source={importSource}
           groups={data?.groups ?? []}
           plans={data?.plans ?? []}
@@ -312,46 +323,58 @@ function ExternalNodesTab({
 
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label={t("刷新")}
-          title={t("刷新")}
-          onClick={onReload}
+      <div className="mb-3 grid gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={t("刷新")}
+            title={t("刷新")}
+            onClick={onReload}
+          >
+            <RefreshCw />
+          </Button>
+          <Button onClick={onAdd}>
+            <Plus />
+            {t("添加")}
+          </Button>
+          <ActionMenu
+            showLabel
+            label={t("导入")}
+            actions={[
+              {
+                label: t("批量导入 Clash"),
+                onSelect: () => onImport("clash"),
+              },
+              {
+                label: t("解析链接"),
+                onSelect: () => onImport("links"),
+              },
+            ]}
+          />
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={t("管理分组")}
+            title={t("管理分组")}
+            onClick={onManageGroups}
+          >
+            <FolderCog />
+          </Button>
+        </div>
+        <ListFilters
+          className="mb-0 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]"
+          count={groupFilter ? 1 : 0}
+          search={<SearchInput value={search} onChange={setSearch} />}
         >
-          <RefreshCw />
-        </Button>
-        <Button variant="outline" onClick={() => onImport("clash")}>
-          <Upload />
-          {t("批量导入 Clash")}
-        </Button>
-        <Button variant="outline" onClick={() => onImport("links")}>
-          <Link2 />
-          {t("解析链接")}
-        </Button>
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={onManageGroups}>
-          <FolderCog />
-          {t("管理分组")}
-        </Button>
-        <div className="order-3 w-full min-w-0 sm:order-none sm:flex-1">
           <FilterPills
+            className="col-span-2 lg:col-span-1"
             label={t("节点分组")}
             value={groupFilter}
             onChange={setGroupFilter}
             items={groupItems}
           />
-        </div>
-        <Button onClick={onAdd}>
-          <Plus />
-          {t("添加")}
-        </Button>
-        <div className="order-4 w-full sm:order-none sm:w-64">
-          <SearchInput value={search} onChange={setSearch} />
-        </div>
+        </ListFilters>
       </div>
 
       <DataList
@@ -439,28 +462,119 @@ function ExternalNodesTab({
           },
         ]}
         actions={(node) => (
-          <span className="flex flex-wrap justify-end gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={t("编辑")}
-              title={t("编辑")}
-              onClick={() => onEdit(node)}
-            >
-              <Pencil />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={t("删除")}
-              title={t("删除")}
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-              onClick={() => onDelete(node)}
-            >
-              <Trash2 />
-            </Button>
-          </span>
+          <ActionMenu
+            label={t("更多操作 {{name}}", { name: node.name })}
+            actions={[
+              {
+                label: t("编辑"),
+                onSelect: () => onEdit(node),
+              },
+              {
+                label: t("删除"),
+                destructive: true,
+                onSelect: () => onDelete(node),
+              },
+            ]}
+          />
         )}
+        mobileRow={(node, parts) => {
+          const labels = [
+            node.node_group_id !== null
+              ? nodeGroupName(node.node_group_id) ?? t("未分组")
+              : null,
+            ...data.groups
+              .filter(({ id }) => node.group_ids.includes(id))
+              .map(({ name }) => name),
+            ...data.plans
+              .filter(({ id }) => node.plan_ids.includes(id))
+              .map(({ name }) => name),
+          ].filter((label): label is string => label !== null)
+          const extra = labels.length - 2
+          return (
+            <div className="relative flex min-w-0 items-center gap-2 px-2 py-1">
+              <div className="flex w-[80px] shrink-0 items-center gap-1">
+                {parts.selection && (
+                  <label className="flex size-10 shrink-0 cursor-pointer items-center justify-center">
+                    <input
+                      type="checkbox"
+                      aria-label={parts.selection.label}
+                      className="size-4 accent-primary"
+                      checked={parts.selection.checked}
+                      onChange={(event) =>
+                        parts.selection!.toggle(event.target.checked)
+                      }
+                    />
+                  </label>
+                )}
+                <span className="grid min-w-0 gap-0.5">
+                  <Badge
+                    tone="primary"
+                    className="px-1 py-0 text-[10px] leading-4"
+                  >
+                    {protocolTag(node.protocol)}
+                  </Badge>
+                  <span className="font-mono text-[10px] leading-4 text-muted-foreground">
+                    #{node.id}
+                  </span>
+                </span>
+              </div>
+              <div className="flex w-11 shrink-0 justify-center">
+                <SwitchField
+                  label=""
+                  fieldClassName="min-h-8 min-w-9 gap-0 justify-center"
+                  checked={node.show}
+                  disabled={pending}
+                  aria-label={node.show ? t("隐藏") : t("显示")}
+                  title={node.show ? t("隐藏") : t("显示")}
+                  onChange={(event) =>
+                    toggleShow(node, event.target.checked)
+                  }
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1 pe-10">
+                  <bdi className="min-w-0 flex-1 truncate text-sm font-medium">
+                    {node.name}
+                  </bdi>
+                </div>
+                <span className="block truncate font-mono text-xs text-muted-foreground">
+                  {node.host}:{node.port}
+                </span>
+                <span className="mt-0.5 flex flex-wrap gap-1 text-[10px] leading-4">
+                  {labels.length === 0 ? (
+                    <Badge
+                      tone="warning"
+                      className="px-1 py-0 text-[10px] leading-4"
+                    >
+                      {t("未分配")}
+                    </Badge>
+                  ) : (
+                    <>
+                      {labels.slice(0, 2).map((label, index) => (
+                        <Badge
+                          key={`${label}-${index}`}
+                          tone="neutral"
+                          className="max-w-full px-1 py-0 text-[10px] leading-4"
+                        >
+                          <span className="truncate">{label}</span>
+                        </Badge>
+                      ))}
+                      {extra > 0 && (
+                        <Badge
+                          tone="neutral"
+                          className="px-1 py-0 text-[10px] leading-4"
+                        >
+                          +{extra}
+                        </Badge>
+                      )}
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="absolute end-1 top-1">{parts.actions}</div>
+            </div>
+          )
+        }}
       />
       {deleting && (
         <ConfirmDialog
@@ -652,44 +766,33 @@ function ExternalMonitorTab({
           },
         ]}
         actions={(node) => (
-          <span className="flex flex-wrap justify-end gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={pending || !node.ddns_enabled}
-              aria-label={t("同步 DDNS")}
-              title={t("同步 DDNS")}
-              onClick={() =>
-                runAction(
-                  node,
-                  "ddns",
-                  () => externalNodesApi.sync(node.id),
-                  t("DDNS 已同步")
-                )
-              }
-            >
-              <RefreshCw />
-              {t("同步 DDNS")}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={pending || !node.health_enabled}
-              aria-label={t("健康检查")}
-              title={t("健康检查")}
-              onClick={() =>
-                runAction(
-                  node,
-                  "health",
-                  () => externalNodesApi.health(node.id),
-                  t("健康检查完成")
-                )
-              }
-            >
-              <HeartPulse />
-              {t("健康检查")}
-            </Button>
-          </span>
+          <ActionMenu
+            label={t("更多操作 {{name}}", { name: node.name })}
+            actions={[
+              {
+                label: t("同步 DDNS"),
+                disabled: pending || !node.ddns_enabled,
+                onSelect: () =>
+                  runAction(
+                    node,
+                    "ddns",
+                    () => externalNodesApi.sync(node.id),
+                    t("DDNS 已同步")
+                  ),
+              },
+              {
+                label: t("健康检查"),
+                disabled: pending || !node.health_enabled,
+                onSelect: () =>
+                  runAction(
+                    node,
+                    "health",
+                    () => externalNodesApi.health(node.id),
+                    t("健康检查完成")
+                  ),
+              },
+            ]}
+          />
         )}
       />
       {settingsOpen && settings.data && (
@@ -800,6 +903,27 @@ function SearchInput({
 
 function protocolLabel(protocol: string) {
   return protocolNames[protocol as keyof typeof protocolNames] ?? protocol.toUpperCase()
+}
+
+// 紧凑行里使用短标签，避免 “Shadowsocks” 之类的名称挤占内容列
+const protocolTags: Record<string, string> = {
+  vmess: "vmess",
+  vless: "vless",
+  trojan: "trojan",
+  shadowsocks: "ss",
+  hysteria: "hy2",
+  hysteria1: "hy1",
+  tuic: "tuic",
+  naive: "naive",
+  ssr: "ssr",
+  wireguard: "wg",
+  anytls: "anytls",
+  mieru: "mieru",
+  socks: "socks",
+}
+
+function protocolTag(protocol: string) {
+  return protocolTags[protocol] ?? protocol
 }
 
 function recordTypeLabel(type: string) {
@@ -1133,6 +1257,9 @@ function ExternalImportModal({
 }) {
   const [result, setResult] = useState<ExternalImportResult>()
   const isClash = source === "clash"
+  // The API may return `errors: null` for a fully successful import (a nil Go
+  // slice). Always render from a normalised, array-shaped result.
+  const errors = Array.isArray(result?.errors) ? result.errors : []
   return (
     <FormModal
       title={isClash ? t("批量导入 Clash") : t("解析节点链接")}
@@ -1140,17 +1267,19 @@ function ExternalImportModal({
       className="sm:max-w-2xl"
       onClose={onClose}
       onSubmit={async (values) => {
-        const response = await externalNodesImportApi.import({
-          source,
-          content: values.raw("content"),
-          group_ids: values.list("group_ids").map(Number),
-          plan_ids: values.list("plan_ids").map(Number),
-          node_group_id: values.text("node_group_id")
-            ? Number(values.text("node_group_id"))
-            : null,
-          show: values.checked("show"),
-          health_enabled: values.checked("health_enabled"),
-        })
+        const response = normalizeImportResult(
+          await externalNodesImportApi.import({
+            source,
+            content: values.raw("content"),
+            group_ids: values.list("group_ids").map(Number),
+            plan_ids: values.list("plan_ids").map(Number),
+            node_group_id: values.text("node_group_id")
+              ? Number(values.text("node_group_id"))
+              : null,
+            show: values.checked("show"),
+            health_enabled: values.checked("health_enabled"),
+          })
+        )
         setResult(response)
         if (response.errors.length === 0) {
           Toast.success(
@@ -1218,15 +1347,15 @@ function ExternalImportModal({
               skipped: result.skipped,
             })}
           </p>
-          {result.errors.length > 0 && (
+          {errors.length > 0 && (
             <ul className="list-disc break-words text-destructive ps-5">
-              {result.errors.slice(0, 10).map((error, index) => (
-                <li key={index}>{error}</li>
+              {errors.slice(0, 10).map((error, index) => (
+                <li key={`${index}-${error}`}>{error}</li>
               ))}
-              {result.errors.length > 10 && (
+              {errors.length > 10 && (
                 <li>
                   {t("……以及另外 {{count}} 条错误", {
-                    count: result.errors.length - 10,
+                    count: errors.length - 10,
                   })}
                 </li>
               )}
