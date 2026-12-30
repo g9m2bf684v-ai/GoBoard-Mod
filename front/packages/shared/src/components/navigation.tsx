@@ -77,7 +77,7 @@ export function NavigationList({
   groups: NavGroup[]
   // 设置后只显示图标，由它为链接加上名称提示
   hint?: (link: ReactElement, name: string) => ReactNode
-  onNavigate?: () => void
+  onNavigate?: (to: string) => void
 }) {
   const nav = useRef<HTMLElement>(null)
   const { pathname } = useLocation()
@@ -119,7 +119,7 @@ export function NavigationList({
                   target: "_blank",
                   rel: "noreferrer",
                 })}
-                onClick={onNavigate}
+                onClick={() => onNavigate?.(to)}
                 className={cn(
                   "flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5 text-sm hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground compact:min-h-9 [&[aria-current=page]_svg]:text-primary",
                   hint && "relative"
@@ -153,12 +153,14 @@ export function NavigationDrawer({
   groups,
   footer,
   onOpenChange,
+  onNavigate,
 }: {
   open: boolean
   title: string
   groups: NavGroup[]
   footer?: ReactNode
   onOpenChange: (open: boolean) => void
+  onNavigate?: (to: string) => void
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -183,7 +185,10 @@ export function NavigationDrawer({
           </div>
           <NavigationList
             groups={groups}
-            onNavigate={() => onOpenChange(false)}
+            onNavigate={(to) => {
+              onOpenChange(false)
+              onNavigate?.(to)
+            }}
           />
           {footer}
         </Dialog.Popup>

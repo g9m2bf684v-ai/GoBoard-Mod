@@ -13,6 +13,37 @@ import (
 	"goboard/internal/publicnet"
 )
 
+// externalProbeConfigError marks failures caused by missing proxy cores or an
+// unsupported runtime configuration. They must not count as node failures or
+// trigger a DDNS IP change.
+type externalProbeConfigError struct{ err error }
+
+func (e *externalProbeConfigError) Error() string {
+	if e == nil || e.err == nil {
+		return "代理核心配置异常"
+	}
+	return e.err.Error()
+}
+
+func (e *externalProbeConfigError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func newExternalProbeConfigError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &externalProbeConfigError{err: err}
+}
+
+func isExternalProbeConfigError(err error) bool {
+	var target *externalProbeConfigError
+	return errors.As(err, &target)
+}
+
 func runExternalPing(ctx context.Context, path string, args []string, timeout time.Duration) (string, error, bool) {
 	pctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -123,7 +124,19 @@ func TestExternalNodeInputRejectsSSRFAndInvalidDDNS(t *testing.T) {
 	}
 }
 
+// useDirectURLProbe keeps older health-probe tests focused on the HTTP status
+// handling. The real production path goes through a proxy core.
+func useDirectURLProbe(t *testing.T) {
+	t.Helper()
+	old := externalURLProbe
+	externalURLProbe = func(ctx context.Context, n *ExternalNode, _, target string, _ time.Duration) error {
+		return probeExternalURLDirect(ctx, target, n.AllowPrivate)
+	}
+	t.Cleanup(func() { externalURLProbe = old })
+}
+
 func TestExternalNodeHealthProbeTCPAndHTTP(t *testing.T) {
+	useDirectURLProbe(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -421,5 +434,189 @@ func TestExternalBatchUpdateSQL(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExternalURLProbeMissingCoreIsConfigError(t *testing.T) {
+	oldProbe := externalURLProbe
+	oldCandidates := nodeProxyCoreCandidates
+	externalURLProbe = probeExternalURLThroughNode
+	nodeProxyCoreCandidates = func() []nodeProxyCore { return nil }
+	t.Cleanup(func() {
+		externalURLProbe = oldProbe
+		nodeProxyCoreCandidates = oldCandidates
+	})
+	n := &ExternalNode{
+		Protocol: node.VLess, Host: "node.example.com", Port: 443, HealthMode: "url",
+		HealthURL: "http://cp.cloudflare.com/generate_204", HealthTimeoutMS: 3000,
+	}
+	err := (&ExternalNodes{}).probeExternalNode(context.Background(), n, time.Second)
+	if !isExternalProbeConfigError(err) || !strings.Contains(err.Error(), "缺少代理核心") {
+		t.Fatalf("missing core error = %v", err)
+	}
+}
+
+func TestExternalHealthConfigErrorDoesNotCountOrSync(t *testing.T) {
+	st, mock := newTestStore(t)
+	settings := &SettingsStore{}
+	settings.current.Store(&Settings{External: ExternalSettings{TimeoutMillis: 3000}})
+	s := NewExternalNodes(st, settings)
+	fixed := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return fixed }
+	old := externalURLProbe
+	externalURLProbe = func(context.Context, *ExternalNode, string, string, time.Duration) error {
+		return newExternalProbeConfigError(errors.New("缺少代理核心：未找到 mihomo 或 sing-box"))
+	}
+	t.Cleanup(func() { externalURLProbe = old })
+	mock.ExpectExec(`UPDATE v2_server_external SET\s+health_state = \?, health_alert = \?, health_fail_count = \?, health_last_check_at = \?,\s+health_last_latency_ms = \?, health_last_error = \? WHERE id = \?`).
+		WithArgs("config_error", false, int32(0), sqlmock.AnyArg(), int32(0), "缺少代理核心：未找到 mihomo 或 sing-box", int64(1)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	n := &ExternalNode{
+		ID: 1, DDNSEnabled: true, Protocol: node.VLess, Host: "node.example.com", Port: 443,
+		HealthEnabled: true, HealthMode: "url", HealthURL: "http://cp.cloudflare.com/generate_204",
+		HealthTimeoutMS: 3000,
+	}
+	if err := s.checkHealthLocked(context.Background(), n); err == nil {
+		t.Fatal("config error must be returned")
+	}
+	if n.HealthState != "config_error" || n.HealthAlert || n.HealthFailCount != 0 || n.HealthLastLatencyMS != 0 {
+		t.Fatalf("health state = %+v", n)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalNodeDDNSAcceptsEmptyZoneWithToken(t *testing.T) {
+	input := ExternalNodeInput{
+		Name: "external", Protocol: node.Naive, Host: "node.example.com", Port: 443,
+		Client:      externalClient{Client: node.Client{SNI: "node.example.com"}, FixedUsername: "u", FixedPassword: "p"},
+		DDNSEnabled: true, DDNSDomain: "node.example.com", DDNSSourceDomain: "myip.example.com",
+		CFAPIToken: "cf-secret", HealthEnabled: true,
+	}
+	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 0, &input); err != nil {
+		t.Fatalf("create with token and empty zone: %v", err)
+	}
+	if input.CFZoneID != "" {
+		t.Fatalf("zone was unexpectedly required/filled: %q", input.CFZoneID)
+	}
+	edit := input
+	edit.CFAPIToken = ""
+	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 7, &edit); err != nil {
+		t.Fatalf("edit keeping token with empty zone: %v", err)
+	}
+}
+
+type captureSQLArg struct {
+	value driver.Value
+}
+
+func (c *captureSQLArg) Match(value driver.Value) bool {
+	c.value = value
+	return true
+}
+
+func TestExternalNodeSavePreservesCloudflareTokenWhenBlank(t *testing.T) {
+	st, mock := newTestStore(t)
+	mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}).AddRow("existing-token"))
+	args := make([]driver.Value, 25)
+	for i := range args {
+		args[i] = sqlmock.AnyArg()
+	}
+	tokenArg := &captureSQLArg{}
+	args[15] = tokenArg
+	mock.ExpectExec(`(?s)UPDATE v2_server_external SET`).
+		WithArgs(args...).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
+			AddRow(externalNodeTestRow(t, 1, "ext", nil, nil, true, false, "n.example.com")...))
+	input := ExternalNodeInput{
+		Name: "ext", Protocol: node.Naive, Host: "n.example.com", Port: 443, Show: true, HealthEnabled: true,
+		Client:     externalClient{Client: node.Client{SNI: "n.example.com"}, FixedUsername: "u", FixedPassword: "p"},
+		CFAPIToken: "",
+	}
+	if _, err := NewExternalNodes(st, &SettingsStore{}).Save(context.Background(), 1, input); err != nil {
+		t.Fatal(err)
+	}
+	if tokenArg.value != "existing-token" {
+		t.Fatalf("saved token = %v, want existing-token", tokenArg.value)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalNodeSaveAutoDiscoversZoneWithEmptyZoneID(t *testing.T) {
+	st, mock := newTestStore(t)
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Header.Get("Authorization") != "Bearer new-token" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "errors": []map[string]string{{"message": "bad token"}}})
+			return
+		}
+		name := r.URL.Query().Get("name")
+		result := []map[string]string{}
+		if name == "example.com" {
+			result = []map[string]string{{"id": "zone-123", "name": name}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": result})
+	}))
+	defer server.Close()
+	oldBase, oldClient := cloudflareAPIBase, externalPublicHTTPClient
+	cloudflareAPIBase = server.URL
+	externalPublicHTTPClient = &http.Client{Timeout: 2 * time.Second}
+	t.Cleanup(func() {
+		cloudflareAPIBase = oldBase
+		externalPublicHTTPClient = oldClient
+	})
+	mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(0)).
+		WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}))
+	insertArgs := make([]driver.Value, 24)
+	for i := range insertArgs {
+		insertArgs[i] = sqlmock.AnyArg()
+	}
+	zoneArg := &captureSQLArg{}
+	insertArgs[16] = zoneArg
+	mock.ExpectExec(`(?s)INSERT INTO v2_server_external`).
+		WithArgs(insertArgs...).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
+			AddRow(externalNodeTestRow(t, 1, "external", nil, nil, true, true, "node.example.com")...))
+	input := ExternalNodeInput{
+		Name: "external", Protocol: node.Naive, Host: "node.example.com", Port: 443, Show: true,
+		Client:      externalClient{Client: node.Client{SNI: "node.example.com"}, FixedUsername: "u", FixedPassword: "p"},
+		DDNSEnabled: true, DDNSDomain: "node.example.com", DDNSSourceDomain: "myip.example.com",
+		CFAPIToken: "new-token", HealthEnabled: true,
+	}
+	if _, err := NewExternalNodes(st, &SettingsStore{}).Save(context.Background(), 0, input); err != nil {
+		t.Fatal(err)
+	}
+	if zoneArg.value != "zone-123" {
+		t.Fatalf("inserted zone = %v, want zone-123", zoneArg.value)
+	}
+	if requests != 2 {
+		t.Fatalf("zone lookup requests = %d, want 2", requests)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalHealthURLAllowsCloudflareHTTP(t *testing.T) {
+	input := ExternalNodeInput{
+		Name: "external", Protocol: node.Naive, Host: "node.example.com", Port: 443,
+		Client:        externalClient{Client: node.Client{SNI: "node.example.com"}, FixedUsername: "u", FixedPassword: "p"},
+		HealthEnabled: true, HealthMode: "url", HealthURL: "http://cp.cloudflare.com/generate_204",
+	}
+	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 0, &input); err != nil {
+		t.Fatalf("HTTP generate_204 health URL: %v", err)
 	}
 }

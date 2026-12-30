@@ -47,7 +47,7 @@ import {
   TriangleAlert,
   Waypoints,
 } from "lucide-react"
-import { useEffect, useId, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useState, type MouseEvent } from "react"
 
 import {
   externalNodeGroupsApi,
@@ -1114,6 +1114,8 @@ function monitorStatus(node: ExternalNode, checking: boolean) {
     return { tone: "neutral" as const, label: t("未启用") }
   if (!node.health_last_check_at || node.health_state === "")
     return { tone: "warning" as const, label: t("检查中") }
+  if (node.health_state === "config_error")
+    return { tone: "warning" as const, label: t("配置异常") }
   if (isAlert(node)) return { tone: "danger" as const, label: t("异常") }
   if (isOnline(node)) return { tone: "good" as const, label: t("在线") }
   return {
@@ -1131,6 +1133,284 @@ function parseObject(text: string, label: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+interface ExternalDDNSStatus {
+  ipv4: string
+  ipv6: string
+  lastSyncAt: string | null
+  lastCheckAt: string | null
+  latency: number
+  lastError: string
+}
+
+function externalStatusFromNode(node?: ExternalNode): ExternalDDNSStatus {
+  return {
+    ipv4: node?.ddns_last_ip ?? "",
+    ipv6: node?.ddns_last_ipv6 ?? "",
+    lastSyncAt: node?.ddns_last_sync_at ?? null,
+    lastCheckAt: node?.health_last_check_at ?? null,
+    latency: node?.health_last_latency_ms ?? 0,
+    lastError: node?.ddns_last_error ?? "",
+  }
+}
+
+function formatExternalStatusTime(value: string | null | undefined): string {
+  if (!value) return "—"
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return "—"
+  const pad = (value: number) => String(value).padStart(2, "0")
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function asStringField(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+const externalStreamProtocols = new Set(["vless", "vmess", "trojan"])
+const externalTLSProtocols = new Set(["vless", "vmess", "trojan", "anytls", "socks"])
+const externalTransportProtocols = new Set(["naive", "mieru"])
+const externalUUIDProtocols = new Set(["vless", "vmess", "tuic"])
+const externalUsernameProtocols = new Set(["naive", "mieru", "socks"])
+const externalPasswordProtocols = new Set([
+  "trojan",
+  "shadowsocks",
+  "hysteria",
+  "hysteria1",
+  "tuic",
+  "anytls",
+  "naive",
+  "mieru",
+  "ssr",
+  "socks",
+])
+const externalSNIProtocols = new Set([
+  "vless",
+  "vmess",
+  "trojan",
+  "hysteria",
+  "hysteria1",
+  "tuic",
+  "naive",
+  "anytls",
+  "mieru",
+  "socks",
+])
+
+function externalUsesStream(protocol: string) {
+  return externalStreamProtocols.has(protocol)
+}
+function externalUsesTLSField(protocol: string) {
+  return externalTLSProtocols.has(protocol)
+}
+function externalUsesTransport(protocol: string) {
+  return externalTransportProtocols.has(protocol)
+}
+function externalUsesUUID(protocol: string) {
+  return externalUUIDProtocols.has(protocol)
+}
+function externalUsesUsername(protocol: string) {
+  return externalUsernameProtocols.has(protocol)
+}
+function externalUsesPassword(protocol: string) {
+  return externalPasswordProtocols.has(protocol)
+}
+function externalUsesSNI(protocol: string) {
+  return externalSNIProtocols.has(protocol)
+}
+function externalUsesHostHeader(protocol: string, stream: string) {
+  return externalUsesStream(protocol) && ["ws", "http", "h2"].includes(stream)
+}
+function externalUsesPath(protocol: string, stream: string) {
+  return externalUsesStream(protocol) && ["ws", "http", "h2"].includes(stream)
+}
+function externalUsesGRPC(protocol: string, stream: string) {
+  return externalUsesStream(protocol) && stream === "grpc"
+}
+function externalUsesReality(protocol: string, tls: string) {
+  return externalUsesTLSField(protocol) && tls === "reality"
+}
+function externalUsesFlow(protocol: string) {
+  return protocol === "vless"
+}
+function externalUsesCipher(protocol: string) {
+  return protocol === "shadowsocks"
+}
+
+function PlanPickerField({
+  plans,
+  defaultValues,
+}: {
+  plans: Plan[]
+  defaultValues: number[]
+}) {
+  const [selected, setSelected] = useState<Set<number>>(
+    () => new Set(defaultValues)
+  )
+  function toggle(id: number, checked: boolean) {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+  function selectByGroup(event: MouseEvent<HTMLButtonElement>) {
+    const form = event.currentTarget.form
+    if (!form) return
+    const groups = new Set(
+      Array.from(
+        form.querySelectorAll<HTMLInputElement>(
+          'input[name="group_ids"]:checked'
+        )
+      ).map((input) => Number(input.value))
+    )
+    if (groups.size === 0) {
+      Toast.error(t("请先选择权限组"))
+      return
+    }
+    const matching = plans
+      .filter((plan) => groups.has(plan.group_id))
+      .map((plan) => plan.id)
+    setSelected((current) => new Set([...current, ...matching]))
+  }
+  return (
+    <fieldset className="min-w-0 sm:col-span-2">
+      <legend className="sr-only">{t("订阅计划（可选）")}</legend>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-medium">{t("订阅计划（可选）")}</span>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            className="text-primary hover:underline"
+            onClick={() =>
+              setSelected(new Set(plans.map((plan) => plan.id)))
+            }
+          >
+            {t("全选")}
+          </button>
+          <button
+            type="button"
+            className="text-primary hover:underline"
+            onClick={() => setSelected(new Set())}
+          >
+            {t("清空")}
+          </button>
+          <button
+            type="button"
+            className="text-primary hover:underline"
+            onClick={selectByGroup}
+          >
+            {t("按权限组全选")}
+          </button>
+          {selected.size > 0 && (
+            <span className="text-muted-foreground">
+              {t("已选 {{count}}", { count: selected.size })}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="grid max-h-56 overflow-y-auto overscroll-contain rounded-lg border border-input px-3">
+        {plans.length === 0 && (
+          <p className="py-3 text-sm text-muted-foreground">{t("暂无选项")}</p>
+        )}
+        {plans.map((plan) => (
+          <CheckboxField
+            key={plan.id}
+            label={
+              plan.group_name
+                ? `${plan.name} · ${plan.group_name}`
+                : plan.name
+            }
+            name="plan_ids"
+            value={plan.id}
+            checked={selected.has(plan.id)}
+            onChange={(event) => toggle(plan.id, event.target.checked)}
+          />
+        ))}
+      </div>
+    </fieldset>
+  )
+}
+
+function DDNSStatusItem({
+  label,
+  value,
+  mono,
+}: {
+  label: string
+  value: string
+  mono?: boolean
+}) {
+  return (
+    <div className="min-w-0 rounded-md border bg-background px-2.5 py-2">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div
+        className={`mt-0.5 text-sm${mono ? " font-mono break-all" : ""}`}
+      >
+        {value}
+      </div>
+    </div>
+  )
+}
+
+function DDNSStatusSection({
+  status,
+  syncing,
+  canSync,
+  onSync,
+}: {
+  status: ExternalDDNSStatus
+  syncing: boolean
+  canSync: boolean
+  onSync: () => void
+}) {
+  return (
+    <Section title={t("DDNS 状态")}>
+      <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 sm:col-span-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <DDNSStatusItem label={t("当前 IPv4")} value={status.ipv4 || "—"} mono />
+          <DDNSStatusItem label={t("当前 IPv6")} value={status.ipv6 || "—"} mono />
+          <DDNSStatusItem
+            label={t("上次同步时间")}
+            value={formatExternalStatusTime(status.lastSyncAt)}
+          />
+          <DDNSStatusItem
+            label={t("最近检查")}
+            value={formatExternalStatusTime(status.lastCheckAt)}
+          />
+          <DDNSStatusItem
+            label={t("检测延迟")}
+            value={status.latency > 0 ? `${status.latency} ms` : "—"}
+          />
+        </div>
+        {status.lastError && (
+          <p className="rounded border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs break-words text-destructive">
+            {status.lastError}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={syncing || !canSync}
+            onClick={onSync}
+          >
+            {syncing ? (
+              <LoaderCircle className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
+            {t("立即同步 DoH")}
+          </Button>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {t("以上操作使用已保存的配置；修改代理地址后请先保存。")}
+          </p>
+        </div>
+      </div>
+    </Section>
+  )
+}
+
 function ExternalNodeModal({
   node,
   groups,
@@ -1146,13 +1426,60 @@ function ExternalNodeModal({
   onClose: () => void
   onDone: () => void
 }) {
-  const credentialsHelp = t(
-    "外部节点使用固定凭据：VMess/VLess/TUIC 用 fixed_uuid，Trojan/Shadowsocks/Hysteria/AnyTLS/SSR 用 fixed_password，Naive/Mieru/Socks 用 fixed_username + fixed_password，Reality 用 reality_public_key + reality_short_id。"
-  )
   const proxyInputID = useId()
+  const [protocol, setProtocol] = useState(node?.protocol ?? "vless")
+  const [config, setConfig] = useState<Record<string, unknown>>(
+    () => ({ ...(node?.config ?? {}) })
+  )
+  const [client, setClient] = useState<Record<string, unknown>>(
+    () => ({ ...(node?.client ?? {}) })
+  )
+  const [ddnsStatus, setDDNSStatus] = useState<ExternalDDNSStatus>(() =>
+    externalStatusFromNode(node)
+  )
   const [testingProxy, setTestingProxy] = useState(false)
   const [proxyTest, setProxyTest] = useState<ProxyTestResult>()
+  const [syncingDoh, setSyncingDoh] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+
+  const streamType = asStringField(config.stream_type) || "tcp"
+  const tlsType = asStringField(config.tls_type) || "none"
+  const transport = asStringField(config.transport) || "TCP"
+
+  function setConfigField(key: string, value: unknown) {
+    setConfig((current) => ({ ...current, [key]: value }))
+  }
+  function setClientField(key: string, value: unknown) {
+    setClient((current) => ({ ...current, [key]: value }))
+  }
+  function changeProtocol(next: string) {
+    setProtocol(next)
+    setConfig((current) => {
+      const nextConfig = { ...current }
+      if (externalUsesStream(next)) {
+        if (!asStringField(nextConfig.stream_type)) {
+          nextConfig.stream_type = "tcp"
+        }
+      } else {
+        delete nextConfig.stream_type
+      }
+      if (externalUsesTLSField(next)) {
+        if (!asStringField(nextConfig.tls_type)) {
+          nextConfig.tls_type = "none"
+        }
+      } else {
+        delete nextConfig.tls_type
+      }
+      if (externalUsesTransport(next)) {
+        if (!asStringField(nextConfig.transport)) {
+          nextConfig.transport = "TCP"
+        }
+      } else {
+        delete nextConfig.transport
+      }
+      return nextConfig
+    })
+  }
 
   async function runProxyTest(form: HTMLFormElement | null) {
     if (!form || testingProxy) return
@@ -1183,6 +1510,26 @@ function ExternalNodeModal({
     }
   }
 
+  async function syncDDNSNow() {
+    if (!node || syncingDoh) return
+    setSyncingDoh(true)
+    let syncError: unknown
+    try {
+      await externalNodesApi.sync(node.id)
+    } catch (error) {
+      syncError = error
+    }
+    try {
+      const updated = await externalNodesApi.get(node.id)
+      setDDNSStatus(externalStatusFromNode(updated))
+    } catch {
+      // 节点可能已被删除；保留同步错误作为主要反馈
+    }
+    if (syncError) Toast.error(ApiError.messageOf(syncError))
+    else Toast.success(t("DDNS 已同步"))
+    setSyncingDoh(false)
+  }
+
   return (
     <>
       <FormModal
@@ -1190,8 +1537,61 @@ function ExternalNodeModal({
       className="sm:max-w-2xl"
       onClose={onClose}
       onSubmit={async (values) => {
-        const config = parseObject(values.raw("config_json"), t("节点配置"))
-        const client = parseObject(values.raw("client_json"), t("客户端配置"))
+        const advancedConfig = parseObject(
+          values.raw("config_json"),
+          t("节点配置")
+        )
+        const advancedClient = parseObject(
+          values.raw("client_json"),
+          t("客户端配置")
+        )
+        const nextConfig: Record<string, unknown> = { ...advancedConfig }
+        const nextClient: Record<string, unknown> = { ...advancedClient }
+        if (externalUsesStream(protocol)) {
+          nextConfig.stream_type = streamType
+          if (externalUsesHostHeader(protocol, streamType)) {
+            nextClient.host = asStringField(client.host)
+          }
+          if (externalUsesPath(protocol, streamType)) {
+            nextConfig.path = asStringField(config.path)
+          }
+          if (externalUsesGRPC(protocol, streamType)) {
+            nextConfig.service_name = asStringField(config.service_name)
+          }
+          if (externalUsesFlow(protocol)) {
+            nextConfig.flow = asStringField(config.flow)
+          }
+        } else if (externalUsesTransport(protocol)) {
+          nextConfig.transport = transport
+        }
+        if (externalUsesTLSField(protocol)) {
+          nextConfig.tls_type = tlsType
+        }
+        if (externalUsesCipher(protocol)) {
+          nextConfig.cipher = asStringField(config.cipher)
+        }
+        if (externalUsesUUID(protocol)) {
+          nextClient.fixed_uuid = asStringField(client.fixed_uuid)
+        }
+        if (externalUsesPassword(protocol)) {
+          nextClient.fixed_password = asStringField(client.fixed_password)
+        }
+        if (externalUsesUsername(protocol)) {
+          nextClient.fixed_username = asStringField(client.fixed_username)
+        }
+        if (externalUsesSNI(protocol)) {
+          nextClient.sni = asStringField(client.sni)
+        }
+        if (externalUsesReality(protocol, tlsType)) {
+          nextClient.reality_public_key = asStringField(
+            client.reality_public_key
+          )
+          nextClient.reality_short_id = asStringField(client.reality_short_id)
+        } else if (externalUsesTLSField(protocol)) {
+          nextClient.reality_public_key = ""
+          nextClient.reality_short_id = ""
+        }
+
         const nodeGroup = values.text("node_group_id")
         const input: ExternalNodeInput = {
           name: values.text("name"),
@@ -1201,11 +1601,11 @@ function ExternalNodeModal({
           node_group_id: nodeGroup === "" ? null : Number(nodeGroup),
           sort: values.number("sort"),
           allow_private: values.checked("allow_private"),
-          protocol: values.text("protocol"),
+          protocol,
           host: values.text("host"),
           port: values.number("port"),
-          config,
-          client,
+          config: nextConfig,
+          client: nextClient,
           ddns_enabled: values.checked("ddns_enabled"),
           ddns_domain: values.text("ddns_domain"),
           ddns_source_domain: values.text("ddns_source_domain"),
@@ -1214,7 +1614,7 @@ function ExternalNodeModal({
           proxy_dns_url: values.text("proxy_dns_url"),
           proxy_url: values.text("proxy_url"),
           cf_api_token: values.raw("cf_api_token"),
-          cf_api_token_clear: values.checked("cf_api_token_clear"),
+          cf_api_token_clear: false,
           cf_zone_id: values.text("cf_zone_id"),
           ddns_record_type: values.text(
             "ddns_record_type"
@@ -1234,7 +1634,7 @@ function ExternalNodeModal({
       }}
     >
       <InputField
-        label={t("名称")}
+        label={t("节点名称")}
         name="name"
         defaultValue={node?.name}
         maxLength={255}
@@ -1243,7 +1643,8 @@ function ExternalNodeModal({
       <SelectField
         label={t("协议")}
         name="protocol"
-        defaultValue={node?.protocol ?? "vless"}
+        value={protocol}
+        onChange={(event) => changeProtocol(event.target.value)}
         required
       >
         {Object.entries(protocolNames).map(([value, label]) => (
@@ -1253,85 +1654,22 @@ function ExternalNodeModal({
         ))}
       </SelectField>
       <InputField
-        label={t("连接地址")}
+        label={t("地址")}
         name="host"
         defaultValue={node?.host}
         autoCapitalize="none"
         required
       />
       <NumberField
-        label={t("连接端口")}
+        label={t("端口")}
         name="port"
         min={1}
         max={65535}
         defaultValue={node?.port ?? 443}
         required
       />
-      <SelectField
-        label={t("节点分组")}
-        name="node_group_id"
-        defaultValue={node?.node_group_id ?? ""}
-      >
-        <option value="">{t("未分组")}</option>
-        {nodeGroups.map((group) => (
-          <option key={group.id} value={group.id}>
-            {group.name}
-          </option>
-        ))}
-      </SelectField>
-      <SwitchField
-        label={t("对用户显示")}
-        name="show"
-        defaultChecked={node?.show ?? true}
-      />
-      <NumberField label={t("排序")} name="sort" defaultValue={node?.sort ?? 0} />
-      <SwitchField
-        fieldClassName="sm:col-span-2"
-        label={t("允许内网地址（仅限可信节点/测试）")}
-        name="allow_private"
-        defaultChecked={node?.allow_private ?? false}
-      />
-      <MultiSelectField
-        label={t("权限组")}
-        name="group_ids"
-        options={groups.map(({ id, name }) => ({ value: id, label: name }))}
-        defaultValues={node?.group_ids ?? []}
-      />
-      <MultiSelectField
-        label={t("套餐")}
-        name="plan_ids"
-        options={plans.map(({ id, name }) => ({ value: id, label: name }))}
-        defaultValues={node?.plan_ids ?? []}
-      />
-      <p className="text-sm text-muted-foreground sm:col-span-2">
-        {t("至少选择一个权限组或套餐，否则该节点不会下发到任何用户。")}
-      </p>
-      <TextareaField
-        fieldClassName="sm:col-span-2"
-        label={t("节点配置（JSON）")}
-        name="config_json"
-        className="font-mono"
-        rows={8}
-        defaultValue={JSON.stringify(node?.config ?? {}, null, 2)}
-        placeholder='{"stream_type":"ws","tls_type":"tls","path":"/ws"}'
-      />
-      <TextareaField
-        fieldClassName="sm:col-span-2"
-        label={t("客户端配置（JSON）")}
-        name="client_json"
-        className="font-mono"
-        rows={6}
-        defaultValue={JSON.stringify(node?.client ?? {}, null, 2)}
-        placeholder='{"sni":"example.com","fixed_uuid":"...","fixed_password":"...","reality_public_key":"..."}'
-      />
-      <div className="flex items-start gap-1 sm:col-span-2">
-        <HelpHint label={t("说明")}>{credentialsHelp}</HelpHint>
-        <p className="min-w-0 text-sm text-muted-foreground">
-          {t("外部节点使用固定凭据，详细字段说明见问号。")}
-        </p>
-      </div>
 
-      <Section title={t("DDNS")}>
+      <Section title={t("Cloudflare DDNS")}>
         <div className="grid gap-1 sm:col-span-2">
           <SwitchField
             label={t("启用 Cloudflare DDNS")}
@@ -1397,7 +1735,7 @@ function ExternalNodeModal({
           </div>
           <p className="text-xs text-muted-foreground">
             {t(
-              "支持 socks5://、socks5h://、http://、https:// 以及受支持的节点链接（vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus://）。节点链接需要服务器安装 mihomo。"
+              "支持 socks5://、socks5h://、http://、https:// 以及受支持的节点链接（vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus://）。节点链接需要服务器安装 mihomo 或 sing-box。"
             )}
           </p>
           {proxyTest && (
@@ -1429,15 +1767,11 @@ function ExternalNodeModal({
           placeholder={t("编辑时留空则保留原 Token")}
           autoComplete="off"
         />
-        <CheckboxField
-          label={t("清除 Cloudflare Token")}
-          name="cf_api_token_clear"
-        />
         <InputField
           label={t("Cloudflare Zone ID (可选)")}
           name="cf_zone_id"
           defaultValue={node?.cf_zone_id}
-          placeholder={t("留空自动查询")}
+          placeholder={t("自动")}
           autoCapitalize="none"
         />
         <SelectField
@@ -1456,14 +1790,8 @@ function ExternalNodeModal({
           max={525600}
           defaultValue={node?.ddns_interval ?? 360}
         />
-        <InputField
-          fieldClassName="sm:col-span-2"
-          label={t("备用 DDNS 更新地址（非 Cloudflare，可选）")}
-          name="ddns_update_url"
-          defaultValue={node?.ddns_update_url}
-          placeholder="https://dyn.example.com/update?ip={ip}&domain={domain}"
-        />
       </Section>
+
       <Section title={t("健康检查")}>
         <SwitchField
           label={t("启用健康检查")}
@@ -1496,8 +1824,13 @@ function ExternalNodeModal({
           label={t("测速 URL（留空使用 generate_204）")}
           name="health_url"
           defaultValue={node?.health_url}
-          placeholder="https://cp.cloudflare.com/generate_204"
+          placeholder="http://cp.cloudflare.com/generate_204"
         />
+        <p className="text-xs text-muted-foreground sm:col-span-2">
+          {t(
+            "URL 测速会启动 sing-box / mihomo，经节点自身转发 HTTP 请求；缺少代理核心时只报配置异常，不会更换 IP。"
+          )}
+        </p>
         <NumberField
           label={t("超时（毫秒）")}
           name="health_timeout_ms"
@@ -1506,6 +1839,245 @@ function ExternalNodeModal({
           defaultValue={node?.health_timeout_ms ?? 3000}
         />
       </Section>
+
+      {node && (
+        <DDNSStatusSection
+          status={ddnsStatus}
+          syncing={syncingDoh}
+          canSync={node.ddns_enabled}
+          onSync={() => void syncDDNSNow()}
+        />
+      )}
+
+      <Section title={t("协议配置")}>
+        {externalUsesUUID(protocol) && (
+          <InputField
+            label={t("UUID")}
+            value={asStringField(client.fixed_uuid)}
+            onChange={(event) => setClientField("fixed_uuid", event.target.value)}
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+        )}
+        {externalUsesUsername(protocol) && (
+          <InputField
+            label={t("用户名")}
+            value={asStringField(client.fixed_username)}
+            onChange={(event) =>
+              setClientField("fixed_username", event.target.value)
+            }
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+        )}
+        {externalUsesPassword(protocol) && (
+          <InputField
+            label={t("密码")}
+            value={asStringField(client.fixed_password)}
+            onChange={(event) =>
+              setClientField("fixed_password", event.target.value)
+            }
+            autoCapitalize="none"
+            spellCheck={false}
+            required={protocol !== "tuic"}
+          />
+        )}
+        {externalUsesStream(protocol) && (
+          <SelectField
+            label={t("传输方式")}
+            value={streamType}
+            onChange={(event) => setConfigField("stream_type", event.target.value)}
+          >
+            <option value="tcp">TCP</option>
+            <option value="ws">WS</option>
+            <option value="grpc">gRPC</option>
+            <option value="http">HTTPUpgrade (http)</option>
+            <option value="h2">HTTP/2 (h2)</option>
+            <option value="xhttp">XHTTP</option>
+          </SelectField>
+        )}
+        {externalUsesTransport(protocol) && (
+          <SelectField
+            label={t("传输方式")}
+            value={transport}
+            onChange={(event) => setConfigField("transport", event.target.value)}
+          >
+            <option value="TCP">TCP</option>
+            <option value="UDP">UDP</option>
+          </SelectField>
+        )}
+        {externalUsesTLSField(protocol) && (
+          <SelectField
+            label={t("TLS")}
+            value={tlsType}
+            onChange={(event) => setConfigField("tls_type", event.target.value)}
+          >
+            <option value="none">{t("无")}</option>
+            <option value="tls">TLS</option>
+            <option value="reality">Reality</option>
+          </SelectField>
+        )}
+        {externalUsesSNI(protocol) && (
+          <InputField
+            label={t("SNI / server_name")}
+            value={asStringField(client.sni)}
+            onChange={(event) => setClientField("sni", event.target.value)}
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        )}
+        {externalUsesHostHeader(protocol, streamType) && (
+          <InputField
+            label={t("Host 头")}
+            value={asStringField(client.host)}
+            onChange={(event) => setClientField("host", event.target.value)}
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        )}
+        {externalUsesPath(protocol, streamType) && (
+          <InputField
+            label={t("Path")}
+            value={asStringField(config.path)}
+            onChange={(event) => setConfigField("path", event.target.value)}
+            placeholder="/"
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        )}
+        {externalUsesGRPC(protocol, streamType) && (
+          <InputField
+            label={t("gRPC serviceName")}
+            value={asStringField(config.service_name)}
+            onChange={(event) =>
+              setConfigField("service_name", event.target.value)
+            }
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        )}
+        {externalUsesReality(protocol, tlsType) && (
+          <>
+            <InputField
+              label={t("Reality 公钥")}
+              value={asStringField(client.reality_public_key)}
+              onChange={(event) =>
+                setClientField("reality_public_key", event.target.value)
+              }
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+            <InputField
+              label={t("Reality short_id")}
+              value={asStringField(client.reality_short_id)}
+              onChange={(event) =>
+                setClientField("reality_short_id", event.target.value)
+              }
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </>
+        )}
+        {externalUsesFlow(protocol) && (
+          <InputField
+            label={t("Flow")}
+            value={asStringField(config.flow)}
+            onChange={(event) => setConfigField("flow", event.target.value)}
+            placeholder="xtls-rprx-vision"
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        )}
+        {externalUsesCipher(protocol) && (
+          <InputField
+            label={t("加密方式")}
+            value={asStringField(config.cipher)}
+            onChange={(event) => setConfigField("cipher", event.target.value)}
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        )}
+      </Section>
+
+      <Section title={t("分组与显示")}>
+        <SelectField
+          label={t("管理分组")}
+          name="node_group_id"
+          defaultValue={node?.node_group_id ?? ""}
+        >
+          <option value="">{t("未分组")}</option>
+          {nodeGroups.map((group) => (
+            <option key={group.id} value={group.id}>
+              {group.name}
+            </option>
+          ))}
+        </SelectField>
+        <SwitchField
+          label={t("显示")}
+          name="show"
+          defaultChecked={node?.show ?? true}
+        />
+        <PlanPickerField plans={plans} defaultValues={node?.plan_ids ?? []} />
+        <MultiSelectField
+          fieldClassName="sm:col-span-2"
+          label={t("权限组")}
+          name="group_ids"
+          options={groups.map(({ id, name }) => ({ value: id, label: name }))}
+          defaultValues={node?.group_ids ?? []}
+        />
+        <p className="text-sm text-muted-foreground sm:col-span-2">
+          {t("至少选择一个权限组或套餐，否则该节点不会下发到任何用户。")}
+        </p>
+      </Section>
+
+      <details className="grid gap-4 border-t pt-6 sm:col-span-2">
+        <summary className="cursor-pointer text-sm font-medium">
+          {t("高级设置")}
+        </summary>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <NumberField
+            label={t("排序")}
+            name="sort"
+            defaultValue={node?.sort ?? 0}
+          />
+          <SwitchField
+            label={t("允许内网地址（仅限可信节点/测试）")}
+            name="allow_private"
+            defaultChecked={node?.allow_private ?? false}
+          />
+          <InputField
+            fieldClassName="sm:col-span-2"
+            label={t("备用 DDNS 更新地址（非 Cloudflare，可选）")}
+            name="ddns_update_url"
+            defaultValue={node?.ddns_update_url}
+            placeholder="https://dyn.example.com/update?ip={ip}&domain={domain}"
+          />
+          <TextareaField
+            fieldClassName="sm:col-span-2"
+            label={t("节点配置（JSON）")}
+            name="config_json"
+            className="font-mono"
+            rows={8}
+            defaultValue={JSON.stringify(node?.config ?? {}, null, 2)}
+            placeholder='{"stream_type":"ws","tls_type":"tls","path":"/ws"}'
+          />
+          <TextareaField
+            fieldClassName="sm:col-span-2"
+            label={t("客户端配置（JSON）")}
+            name="client_json"
+            className="font-mono"
+            rows={6}
+            defaultValue={JSON.stringify(node?.client ?? {}, null, 2)}
+            placeholder='{"sni":"example.com","fixed_uuid":"...","fixed_password":"...","reality_public_key":"..."}'
+          />
+          <p className="text-xs text-muted-foreground sm:col-span-2">
+            {t("高级 JSON 仅用于额外字段；上方字段优先")}
+          </p>
+        </div>
+      </details>
+
       {node && (
         <div className="grid gap-2 border-t pt-4 sm:col-span-2">
           <p className="text-sm text-muted-foreground">

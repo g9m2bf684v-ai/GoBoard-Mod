@@ -37,6 +37,7 @@ import {
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router"
 
 import { ticketsApi } from "./api/tickets"
+import { recordCommandUsage } from "./command-history"
 import { navigation } from "./navigation"
 import { useSiteSettings } from "./site-settings"
 
@@ -149,7 +150,11 @@ export function Layout() {
               </Button>,
               t("搜索菜单")
             )}
-            <NavigationList groups={groups} hint={nameHint} />
+            <NavigationList
+              groups={groups}
+              hint={nameHint}
+              onNavigate={recordCommandUsage}
+            />
           </Tooltip.Provider>
         ) : (
           <>
@@ -164,7 +169,10 @@ export function Layout() {
                 {navigator.userAgent.includes("Mac") ? "⌘K" : "Ctrl K"}
               </kbd>
             </Button>
-            <NavigationList groups={groups} />
+            <NavigationList
+              groups={groups}
+              onNavigate={recordCommandUsage}
+            />
             <Account className="mt-auto border-t pt-3" />
           </>
         )}
@@ -224,6 +232,7 @@ export function Layout() {
             </div>
           }
           onOpenChange={setDrawer}
+          onNavigate={recordCommandUsage}
         />
 
         <main

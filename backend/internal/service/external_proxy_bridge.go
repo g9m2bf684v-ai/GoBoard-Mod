@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -63,9 +64,24 @@ func (b *nodeProxyBridgeLog) String() string {
 	return strings.TrimSpace(b.buf.String())
 }
 
+type nodeProxyCoreKind string
+
+const (
+	nodeProxyCoreMihomo  nodeProxyCoreKind = "mihomo"
+	nodeProxyCoreSingBox nodeProxyCoreKind = "sing-box"
+)
+
+type nodeProxyCore struct {
+	kind nodeProxyCoreKind
+	path string
+}
+
+var errNodeProxyCoreMissing = errors.New("缺少代理核心：未找到 mihomo 或 sing-box，请安装其中之一或设置 GOBOARD_MIHOMO_BIN / GOBOARD_SINGBOX_BIN")
+
 type nodeProxyBridgeEntry struct {
 	key       string
 	link      string
+	input     *ExternalNodeInput
 	socksURL  string
 	dir       string
 	cmd       *exec.Cmd
@@ -92,6 +108,10 @@ type nodeProxyBridge struct {
 }
 
 var defaultNodeProxyBridge = newNodeProxyBridge()
+
+// nodeProxyCoreCandidates is replaceable in tests to simulate a host without
+// either proxy core.
+var nodeProxyCoreCandidates = findNodeProxyCores
 
 func newNodeProxyBridge() *nodeProxyBridge {
 	return &nodeProxyBridge{entries: map[string]*nodeProxyBridgeEntry{}, stop: make(chan struct{})}
@@ -161,10 +181,31 @@ func (b *nodeProxyBridge) Acquire(ctx context.Context, link string) (string, err
 		return "", errors.New("节点链接为空")
 	}
 	sum := sha256.Sum256([]byte(link))
-	return b.acquire(ctx, hex.EncodeToString(sum[:]), link)
+	return b.acquire(ctx, "link:"+hex.EncodeToString(sum[:]), link, nil)
 }
 
-func (b *nodeProxyBridge) acquire(ctx context.Context, key, link string) (string, error) {
+// AcquireConfig starts a local proxy for a saved node configuration. It is used
+// by URL health checks so the probe goes through the node itself instead of
+// being a direct request from the panel.
+func (b *nodeProxyBridge) AcquireConfig(ctx context.Context, input ExternalNodeInput) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	payload, err := json.Marshal(struct {
+		Protocol node.Protocol
+		Host     string
+		Port     int32
+		Config   node.Config
+		Client   externalClient
+	}{input.Protocol, input.Host, input.Port, input.Config, input.Client})
+	if err != nil {
+		return "", fmt.Errorf("节点配置无法序列化：%w", err)
+	}
+	sum := sha256.Sum256(payload)
+	return b.acquire(ctx, "config:"+hex.EncodeToString(sum[:]), "", &input)
+}
+
+func (b *nodeProxyBridge) acquire(ctx context.Context, key, link string, input *ExternalNodeInput) (string, error) {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -218,7 +259,7 @@ func (b *nodeProxyBridge) acquire(ctx context.Context, key, link string) (string
 		go terminateNodeProxyEntry(oldest)
 	}
 	e := &nodeProxyBridgeEntry{
-		key: key, link: link, starting: true, lastUsed: time.Now(),
+		key: key, link: link, input: input, starting: true, lastUsed: time.Now(),
 		ready: make(chan struct{}), done: make(chan struct{}),
 	}
 	b.entries[key] = e
@@ -246,71 +287,93 @@ func (b *nodeProxyBridge) acquire(ctx context.Context, key, link string) (string
 }
 
 func (b *nodeProxyBridge) startEntry(ctx context.Context, e *nodeProxyBridgeEntry) error {
-	input, err := parseExternalLink(e.link)
-	if err != nil {
-		return err
-	}
-	core, err := findNodeProxyCore()
-	if err != nil {
-		return err
-	}
-	port, err := freeNodeProxyPort()
-	if err != nil {
-		return err
-	}
-	raw, err := buildNodeProxyMihomoConfig(input, port)
-	if err != nil {
-		return err
-	}
-	dir, err := os.MkdirTemp("", "goboard-proxy-*")
-	if err != nil {
-		return err
-	}
-	confPath := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(confPath, raw, 0o600); err != nil {
-		_ = os.RemoveAll(dir)
-		return err
-	}
-	cmd := exec.Command(core, "-d", dir, "-f", confPath)
-	cmd.Dir = dir
-	logBuf := &nodeProxyBridgeLog{max: nodeProxyBridgeLogMax}
-	cmd.Stdout = logBuf
-	cmd.Stderr = logBuf
-	if err := cmd.Start(); err != nil {
-		_ = os.RemoveAll(dir)
-		return fmt.Errorf("启动 mihomo 失败：%w", err)
-	}
-	attemptDone := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(attemptDone)
-	}()
-	if err := waitNodeProxyPort(ctx, attemptDone, port); err != nil {
-		_ = cmd.Process.Kill()
-		select {
-		case <-attemptDone:
-		case <-time.After(2 * time.Second):
+	input := e.input
+	if input == nil {
+		parsed, err := parseExternalLink(e.link)
+		if err != nil {
+			return err
 		}
-		_ = os.RemoveAll(dir)
-		detail := strings.TrimSpace(logBuf.String())
-		if len([]rune(detail)) > 500 {
-			detail = string([]rune(detail)[len([]rune(detail))-500:])
-		}
-		if detail != "" {
-			return fmt.Errorf("启动 mihomo 失败：%v：%s", err, detail)
-		}
-		return fmt.Errorf("启动 mihomo 失败：%v", err)
+		input = &parsed
 	}
-	b.mu.Lock()
-	e.cmd, e.dir, e.log = cmd, dir, logBuf
-	e.socksURL = fmt.Sprintf("socks5h://127.0.0.1:%d", port)
-	b.mu.Unlock()
-	go func() {
-		<-attemptDone
-		e.closeDone()
-		b.removeEntry(e)
-	}()
-	return nil
+	cores := nodeProxyCoreCandidates()
+	if len(cores) == 0 {
+		return errNodeProxyCoreMissing
+	}
+	var failures []string
+	for _, core := range cores {
+		port, err := freeNodeProxyPort()
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", core.kind, err))
+			continue
+		}
+		raw, fileName, err := buildNodeProxyConfig(*input, port, core.kind)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", core.kind, err))
+			continue
+		}
+		dir, err := os.MkdirTemp("", "goboard-proxy-*")
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", core.kind, err))
+			continue
+		}
+		confPath := filepath.Join(dir, fileName)
+		if err := os.WriteFile(confPath, raw, 0o600); err != nil {
+			_ = os.RemoveAll(dir)
+			failures = append(failures, fmt.Sprintf("%s: %v", core.kind, err))
+			continue
+		}
+		args := []string{"-d", dir, "-f", confPath}
+		if core.kind == nodeProxyCoreSingBox {
+			args = []string{"run", "-c", confPath}
+		}
+		cmd := exec.Command(core.path, args...)
+		cmd.Dir = dir
+		logBuf := &nodeProxyBridgeLog{max: nodeProxyBridgeLogMax}
+		cmd.Stdout = logBuf
+		cmd.Stderr = logBuf
+		if err := cmd.Start(); err != nil {
+			_ = os.RemoveAll(dir)
+			failures = append(failures, fmt.Sprintf("启动 %s 失败：%v", core.kind, err))
+			continue
+		}
+		attemptDone := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(attemptDone)
+		}()
+		if err := waitNodeProxyPort(ctx, attemptDone, port); err != nil {
+			_ = cmd.Process.Kill()
+			select {
+			case <-attemptDone:
+			case <-time.After(2 * time.Second):
+			}
+			_ = os.RemoveAll(dir)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			detail := strings.TrimSpace(logBuf.String())
+			if len([]rune(detail)) > 500 {
+				detail = string([]rune(detail)[len([]rune(detail))-500:])
+			}
+			if detail != "" {
+				failures = append(failures, fmt.Sprintf("启动 %s 失败：%v：%s", core.kind, err, detail))
+			} else {
+				failures = append(failures, fmt.Sprintf("启动 %s 失败：%v", core.kind, err))
+			}
+			continue
+		}
+		b.mu.Lock()
+		e.cmd, e.dir, e.log = cmd, dir, logBuf
+		e.socksURL = fmt.Sprintf("socks5h://127.0.0.1:%d", port)
+		b.mu.Unlock()
+		go func() {
+			<-attemptDone
+			e.closeDone()
+			b.removeEntry(e)
+		}()
+		return nil
+	}
+	return fmt.Errorf("无法启动代理核心：%s", strings.Join(failures, "；"))
 }
 
 func (b *nodeProxyBridge) Close() {
@@ -338,44 +401,71 @@ func acquireNodeLinkProxy(ctx context.Context, link string) (string, error) {
 
 func closeNodeProxyBridges() { defaultNodeProxyBridge.Close() }
 
-func findNodeProxyCore() (string, error) {
+// findNodeProxyCores returns every usable core, preferring mihomo then
+// sing-box. Environment overrides and PATH are both considered; invalid
+// environment paths are ignored so a fallback core still gets a chance.
+func findNodeProxyCores() []nodeProxyCore {
+	var mihomoPaths, singBoxPaths []string
+	add := func(list *[]string, value string) {
+		value = strings.TrimSpace(value)
+		if value != "" && executableNodeProxyFile(value) {
+			*list = append(*list, value)
+		}
+	}
 	for _, key := range []string{"GOBOARD_MIHOMO_BIN", "GVB_MIHOMO_BIN", "GVB_CLASH_META_BIN"} {
-		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-			if executableNodeProxyFile(value) {
-				return value, nil
-			}
-			return "", fmt.Errorf("代理核心路径不可执行：%s", value)
-		}
+		add(&mihomoPaths, os.Getenv(key))
 	}
-	if value := strings.TrimSpace(os.Getenv("GOBOARD_PROXY_CORE")); value != "" {
-		lower := strings.ToLower(filepath.Base(value))
-		if strings.Contains(lower, "mihomo") || strings.Contains(lower, "clash") {
-			if executableNodeProxyFile(value) {
-				return value, nil
-			}
-			return "", fmt.Errorf("代理核心路径不可执行：%s", value)
-		}
+	for _, key := range []string{"GOBOARD_SINGBOX_BIN", "GVB_SINGBOX_BIN"} {
+		add(&singBoxPaths, os.Getenv(key))
 	}
-	if value := strings.TrimSpace(os.Getenv("GVB_PROXY_CORE")); value != "" {
-		lower := strings.ToLower(filepath.Base(value))
-		if strings.Contains(lower, "mihomo") || strings.Contains(lower, "clash") {
-			if executableNodeProxyFile(value) {
-				return value, nil
-			}
-			return "", fmt.Errorf("代理核心路径不可执行：%s", value)
+	for _, key := range []string{"GOBOARD_PROXY_CORE", "GVB_PROXY_CORE"} {
+		value := strings.TrimSpace(os.Getenv(key))
+		if value == "" {
+			continue
+		}
+		base := strings.ToLower(filepath.Base(value))
+		if strings.Contains(base, "sing-box") || strings.Contains(base, "singbox") {
+			add(&singBoxPaths, value)
+		} else {
+			add(&mihomoPaths, value)
 		}
 	}
 	for _, name := range []string{"mihomo", "clash-meta", "clash"} {
 		if path, err := exec.LookPath(name); err == nil {
-			return path, nil
+			add(&mihomoPaths, path)
 		}
 	}
-	for _, path := range []string{"/usr/local/bin/mihomo", "/usr/bin/mihomo", "/opt/mihomo/mihomo", "/opt/clash-meta/mihomo"} {
-		if executableNodeProxyFile(path) {
-			return path, nil
+	for _, name := range []string{"sing-box", "singbox"} {
+		if path, err := exec.LookPath(name); err == nil {
+			add(&singBoxPaths, path)
 		}
 	}
-	return "", errors.New("未找到可用的代理核心 mihomo，请安装 mihomo 或设置 GOBOARD_MIHOMO_BIN")
+	for _, path := range []string{
+		"/usr/local/bin/mihomo", "/usr/bin/mihomo", "/opt/mihomo/mihomo", "/opt/clash-meta/mihomo",
+	} {
+		add(&mihomoPaths, path)
+	}
+	for _, path := range []string{
+		"/usr/local/bin/sing-box", "/usr/bin/sing-box", "/opt/sing-box/sing-box",
+	} {
+		add(&singBoxPaths, path)
+	}
+	seen := map[string]bool{}
+	cores := make([]nodeProxyCore, 0, len(mihomoPaths)+len(singBoxPaths))
+	addCore := func(kind nodeProxyCoreKind, path string) {
+		if seen[path] {
+			return
+		}
+		seen[path] = true
+		cores = append(cores, nodeProxyCore{kind: kind, path: path})
+	}
+	for _, path := range mihomoPaths {
+		addCore(nodeProxyCoreMihomo, path)
+	}
+	for _, path := range singBoxPaths {
+		addCore(nodeProxyCoreSingBox, path)
+	}
+	return cores
 }
 
 func executableNodeProxyFile(path string) bool {
@@ -401,6 +491,71 @@ func buildNodeProxyMihomoConfig(input ExternalNodeInput, port int) ([]byte, erro
 		"rules": []any{"MATCH,PROXY"},
 	}
 	return yaml.Marshal(doc)
+}
+
+func buildNodeProxyConfig(input ExternalNodeInput, port int, kind nodeProxyCoreKind) ([]byte, string, error) {
+	switch kind {
+	case nodeProxyCoreMihomo:
+		raw, err := buildNodeProxyMihomoConfig(input, port)
+		return raw, "config.yaml", err
+	case nodeProxyCoreSingBox:
+		raw, err := buildNodeProxySingBoxConfig(input, port)
+		return raw, "config.json", err
+	default:
+		return nil, "", fmt.Errorf("未知代理核心：%s", kind)
+	}
+}
+
+func buildNodeProxySingBoxConfig(input ExternalNodeInput, port int) ([]byte, error) {
+	template, err := subscribe.SingBox.NewTemplate(subscribe.SingBox.DefaultTemplate())
+	if err != nil {
+		return nil, err
+	}
+	server := db.Server{
+		ID: 1, Name: "node", Protocol: input.Protocol, Host: input.Host, Port: input.Port,
+		Config: input.Config, Client: input.Client.node(), Visible: true, Enabled: true,
+	}
+	req := &subscribe.Request{
+		User:     &db.User{ID: 1, Uuid: "00000000-0000-4000-8000-000000000000", Email: "proxy@local"},
+		Servers:  []db.Server{server},
+		Client:   subscribe.Client{Format: subscribe.SingBox},
+		Template: template,
+		SiteName: "GoBoard",
+	}
+	body, _, err := req.Render()
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Outbounds []map[string]any `json:"outbounds"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, err
+	}
+	var nodeOutbound map[string]any
+	for _, outbound := range doc.Outbounds {
+		if tag, _ := outbound["tag"].(string); tag == "node" {
+			nodeOutbound = outbound
+			break
+		}
+	}
+	if nodeOutbound == nil {
+		return nil, fmt.Errorf("当前协议无法由 sing-box 桥接：%s", input.Protocol)
+	}
+	nodeOutbound["tag"] = "node"
+	root := map[string]any{
+		"log": map[string]any{"level": "warn"},
+		"inbounds": []any{map[string]any{
+			"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port,
+		}},
+		"outbounds": []any{
+			map[string]any{"type": "selector", "tag": "proxy", "outbounds": []any{"node"}, "default": "node"},
+			nodeOutbound,
+			map[string]any{"type": "direct", "tag": "direct"},
+		},
+		"route": map[string]any{"final": "proxy"},
+	}
+	return json.MarshalIndent(root, "", "  ")
 }
 
 func nodeProxyMihomoMap(input ExternalNodeInput) (map[string]any, error) {

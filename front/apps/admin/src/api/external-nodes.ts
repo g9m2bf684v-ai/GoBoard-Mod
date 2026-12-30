@@ -80,6 +80,7 @@ export interface ExternalNodeInput {
 export const externalNodesApi = {
   list: (signal: AbortSignal) =>
     client.get<ExternalNode[]>("/external-nodes", signal),
+  get: (id: number) => client.get<ExternalNode>(`/external-nodes/${id}`),
   create: (input: ExternalNodeInput) =>
     client.post<ExternalNode>("/external-nodes", input),
   update: (id: number, input: ExternalNodeInput) =>

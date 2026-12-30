@@ -219,6 +219,7 @@ func TestCloudflareZoneLookupUsesCache(t *testing.T) {
 }
 
 func TestExternalHealthURLModeAndICMPFallback(t *testing.T) {
+	useDirectURLProbe(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -293,5 +294,105 @@ func TestFetchExternalDoHConfAndSSRFGuard(t *testing.T) {
 	}
 	if _, err := fetchExternalDoHConf(context.Background(), server.URL+"/dns.conf", "", false); err == nil {
 		t.Fatal("loopback .conf URL must be blocked without allow_private")
+	}
+}
+
+func TestNodeProxySingBoxConfig(t *testing.T) {
+	vless := ExternalNodeInput{
+		Name: "node", Protocol: node.VLess, Host: "v.example.com", Port: 443,
+		Config: node.Config{Port: 443, StreamType: node.StreamWS, TLSType: node.TLS, Path: "/ws"},
+		Client: externalClient{Client: node.Client{SNI: "v.example.com", Host: "v.example.com"}, FixedUUID: "11111111-1111-4111-8111-111111111111"},
+	}
+	raw, fileName, err := buildNodeProxyConfig(vless, 21234, nodeProxyCoreSingBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileName != "config.json" {
+		t.Fatalf("sing-box config filename = %q", fileName)
+	}
+	var doc struct {
+		Inbounds  []map[string]any `json:"inbounds"`
+		Outbounds []map[string]any `json:"outbounds"`
+		Route     map[string]any   `json:"route"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Inbounds) == 0 || doc.Inbounds[0]["type"] != "mixed" || doc.Inbounds[0]["listen_port"] != float64(21234) {
+		t.Fatalf("sing-box inbounds = %+v", doc.Inbounds)
+	}
+	var nodeOutbound map[string]any
+	for _, outbound := range doc.Outbounds {
+		if outbound["tag"] == "node" {
+			nodeOutbound = outbound
+			break
+		}
+	}
+	if nodeOutbound == nil || nodeOutbound["type"] != "vless" || nodeOutbound["uuid"] != vless.Client.FixedUUID {
+		t.Fatalf("sing-box node outbound = %+v", nodeOutbound)
+	}
+	if nodeOutbound["transport"] == nil || nodeOutbound["tls"] == nil {
+		t.Fatalf("sing-box node missing transport/tls: %+v", nodeOutbound)
+	}
+	if doc.Route["final"] != "proxy" {
+		t.Fatalf("sing-box route = %+v", doc.Route)
+	}
+
+	mieru := ExternalNodeInput{
+		Name: "node", Protocol: node.Mieru, Host: "m.example.com", Port: 443,
+		Config: node.Config{Port: 443, Transport: node.TransportTCP},
+		Client: externalClient{Client: node.Client{SNI: "m.example.com"}, FixedUsername: "u", FixedPassword: "p"},
+	}
+	if _, _, err := buildNodeProxyConfig(mieru, 21235, nodeProxyCoreSingBox); err == nil {
+		t.Fatal("sing-box must reject mieru")
+	}
+}
+
+func TestFindNodeProxyCoresPrefersMihomo(t *testing.T) {
+	dir := t.TempDir()
+	mihomo := filepath.Join(dir, "mihomo-test")
+	singBox := filepath.Join(dir, "sing-box-test")
+	for _, path := range []string{mihomo, singBox} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOBOARD_MIHOMO_BIN", mihomo)
+	t.Setenv("GOBOARD_SINGBOX_BIN", singBox)
+	t.Setenv("GOBOARD_PROXY_CORE", "")
+	t.Setenv("GVB_PROXY_CORE", "")
+	cores := findNodeProxyCores()
+	mihomoIndex, singBoxIndex := -1, -1
+	for i, core := range cores {
+		switch core.path {
+		case mihomo:
+			mihomoIndex = i
+			if core.kind != nodeProxyCoreMihomo {
+				t.Fatalf("mihomo kind = %s", core.kind)
+			}
+		case singBox:
+			singBoxIndex = i
+			if core.kind != nodeProxyCoreSingBox {
+				t.Fatalf("sing-box kind = %s", core.kind)
+			}
+		}
+	}
+	if mihomoIndex < 0 || singBoxIndex < 0 || mihomoIndex > singBoxIndex {
+		t.Fatalf("core order = %+v (mihomo=%d, sing-box=%d)", cores, mihomoIndex, singBoxIndex)
+	}
+}
+
+func TestTestProxyNodeLinkMissingCoreIsReported(t *testing.T) {
+	oldCandidates := nodeProxyCoreCandidates
+	nodeProxyCoreCandidates = func() []nodeProxyCore { return nil }
+	t.Cleanup(func() { nodeProxyCoreCandidates = oldCandidates })
+	result, err := (&ExternalNodes{}).TestProxy(context.Background(), ExternalProxyTestInput{
+		ProxyURL: "vless://11111111-1111-4111-8111-111111111111@v.example.com:443?security=tls&sni=v.example.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil || result.OK || !strings.Contains(result.Error, "缺少代理核心") {
+		t.Fatalf("proxy test result = %+v", result)
 	}
 }

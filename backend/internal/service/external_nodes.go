@@ -644,7 +644,9 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 	if in.HealthMode != "tcp" && in.HealthMode != "url" && in.HealthMode != "icmp" {
 		return externalNodeConfig{}, httpx.Invalid("健康检查方式只能是 tcp、url 或 icmp")
 	}
-	in.HealthURL, err = normalizeExternalURLField("健康检查地址", in.HealthURL, in.AllowPrivate, 512)
+	// URL 测速默认使用 Cloudflare 的 HTTP generate_204 地址；允许 HTTP，
+	// 内网目标仍在实际探测时由 allow_private 拦截。
+	in.HealthURL, err = normalizeExternalURLField("健康检查地址", in.HealthURL, true, 512)
 	if err != nil {
 		return externalNodeConfig{}, err
 	}
@@ -670,7 +672,7 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 			return externalNodeConfig{}, httpx.Invalid("填写 Cloudflare Zone ID 时需要同时填写 API Token")
 		}
 		if in.DDNSUpdateURL == "" && !tokenConfigured {
-			return externalNodeConfig{}, httpx.Invalid("启用 DDNS 时必须配置 Cloudflare Token + Zone 或更新地址")
+			return externalNodeConfig{}, httpx.Invalid("启用 DDNS 时必须配置 Cloudflare API Token 或更新地址（Zone ID 可留空自动查询）")
 		}
 	}
 	cfg, err := normalizeExternalConfig(in.Protocol, in.Host, in.Port, in.Config, in.Client.node())
@@ -738,7 +740,7 @@ func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeIn
 		return nil, httpx.Invalid("Cloudflare API Token 不正确")
 	}
 	if in.DDNSEnabled && token == "" && in.DDNSUpdateURL == "" {
-		return nil, httpx.Invalid("启用 DDNS 时必须配置 Cloudflare Token + Zone 或更新地址")
+		return nil, httpx.Invalid("启用 DDNS 时必须配置 Cloudflare API Token 或更新地址（Zone ID 可留空自动查询）")
 	}
 	if in.DDNSEnabled && token != "" && in.CFZoneID == "" && in.DDNSDomain != "" {
 		zone, zoneErr := s.lookupCloudflareZoneID(ctx, token, in.DDNSDomain)
@@ -1303,11 +1305,20 @@ func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) 
 	}
 	n.HealthLastCheckAt = &now
 	n.HealthLastLatencyMS = latency
+	configError := isExternalProbeConfigError(err)
 	if err != nil {
-		n.HealthFailCount++
-		n.HealthState = "retrying"
-		if n.HealthFailCount >= 3 {
-			n.HealthState, n.HealthAlert = "alert", true
+		if configError {
+			// Missing proxy cores / unsupported config are runtime configuration
+			// issues. Keep the node out of alarm and never trigger a DDNS IP change.
+			latency = 0
+			n.HealthLastLatencyMS = 0
+			n.HealthState, n.HealthAlert, n.HealthFailCount = "config_error", false, 0
+		} else {
+			n.HealthFailCount++
+			n.HealthState = "retrying"
+			if n.HealthFailCount >= 3 {
+				n.HealthState, n.HealthAlert = "alert", true
+			}
 		}
 		n.HealthLastError = truncateExternalError(err)
 	} else {
@@ -1322,7 +1333,7 @@ func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) 
 	}
 	// 只在连续失败达到 2 次时触发一次 DoH/DDNS 同步，避免网络抖动导致 IP
 	// 频繁切换；后续失败由周期同步和告警状态继续处理。
-	if err != nil && shouldResyncAfterHealthFailure(n) {
+	if err != nil && !configError && shouldResyncAfterHealthFailure(n) {
 		if syncErr := s.syncDDNSLocked(ctx, n); syncErr != nil {
 			slog.WarnContext(ctx, "外部节点连续健康检查失败后同步 DDNS 失败", "node", n.ID, "err", syncErr)
 		}
@@ -1330,7 +1341,7 @@ func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) 
 	return err
 }
 
-const defaultExternalHealthURL = "https://cp.cloudflare.com/generate_204"
+const defaultExternalHealthURL = "http://cp.cloudflare.com/generate_204"
 
 func normalizedExternalHealthMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
@@ -1344,14 +1355,7 @@ func normalizedExternalHealthMode(mode string) string {
 }
 
 func (s *ExternalNodes) probeExternalNode(ctx context.Context, n *ExternalNode, timeout time.Duration) error {
-	host := n.Host
-	if n.DDNSEnabled {
-		if n.DDNSLastIP != "" {
-			host = n.DDNSLastIP
-		} else if n.DDNSDomain != "" {
-			host = n.DDNSDomain
-		}
-	}
+	host := externalNodeProbeHost(n)
 	mode := normalizedExternalHealthMode(n.HealthMode)
 	if mode == "icmp" {
 		return probeExternalICMP(ctx, host, n.Port, n.AllowPrivate, timeout)
@@ -1365,28 +1369,113 @@ func (s *ExternalNodes) probeExternalNode(ctx context.Context, n *ExternalNode, 
 				if n.AllowPrivate {
 					scheme = "http"
 				}
-				target = scheme + "://" + net.JoinHostPort(host, strconv.Itoa(int(n.Port))) + "/"
-			} else {
-				target = defaultExternalHealthURL
+				return probeExternalURLDirect(ctx, scheme+"://"+net.JoinHostPort(host, strconv.Itoa(int(n.Port)))+"/", n.AllowPrivate)
 			}
+			target = defaultExternalHealthURL
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-		if err != nil {
-			return errors.New("健康检查请求创建失败")
-		}
-		req.Header.Set("User-Agent", "GoBoard-Health/1.0")
-		resp, err := externalHTTPClient(ctx, n.AllowPrivate).Do(req)
-		if err != nil {
-			return fmt.Errorf("健康检查失败：%w", sanitizeExternalHTTPError(err))
-		}
-		defer resp.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		if resp.StatusCode >= 200 && resp.StatusCode < 400 {
-			return nil
-		}
-		return fmt.Errorf("健康检查失败：HTTP %d", resp.StatusCode)
+		return externalURLProbe(ctx, n, host, target, timeout)
 	}
 	return probeExternalTCP(ctx, host, n.Port, n.AllowPrivate, timeout)
+}
+
+// externalNodeProbeHost picks the address the health check should use. For
+// dual-stack nodes prefer the last known IPv4, falling back to IPv6.
+func externalNodeProbeHost(n *ExternalNode) string {
+	host := n.Host
+	if !n.DDNSEnabled {
+		return host
+	}
+	switch n.DDNSRecordType {
+	case "v6":
+		if n.DDNSLastIPv6 != "" {
+			return n.DDNSLastIPv6
+		}
+	case "both":
+		if n.DDNSLastIP != "" {
+			return n.DDNSLastIP
+		}
+		if n.DDNSLastIPv6 != "" {
+			return n.DDNSLastIPv6
+		}
+	default:
+		if n.DDNSLastIP != "" {
+			return n.DDNSLastIP
+		}
+	}
+	if n.DDNSDomain != "" {
+		return n.DDNSDomain
+	}
+	return host
+}
+
+func externalNodeProbeInput(n *ExternalNode, host string) ExternalNodeInput {
+	cfg := n.Config
+	cfg.Port = int(n.Port)
+	return ExternalNodeInput{
+		Name:         n.Name,
+		Protocol:     n.Protocol,
+		Host:         host,
+		Port:         n.Port,
+		Config:       cfg,
+		Client:       n.Client,
+		AllowPrivate: n.AllowPrivate,
+	}
+}
+
+func probeExternalURLDirect(ctx context.Context, target string, allowPrivate bool) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return errors.New("健康检查请求创建失败")
+	}
+	req.Header.Set("User-Agent", "GoBoard-Health/1.0")
+	resp, err := externalHTTPClient(ctx, allowPrivate).Do(req)
+	if err != nil {
+		return fmt.Errorf("健康检查失败：%w", sanitizeExternalHTTPError(err))
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+		return nil
+	}
+	return fmt.Errorf("健康检查失败：HTTP %d", resp.StatusCode)
+}
+
+// externalURLProbe is replaceable in tests so URL health behavior can be
+// exercised without requiring a real mihomo / sing-box binary.
+var externalURLProbe = probeExternalURLThroughNode
+
+func probeExternalURLThroughNode(ctx context.Context, n *ExternalNode, host, target string, timeout time.Duration) error {
+	input := externalNodeProbeInput(n, host)
+	acqCtx, cancelAcquire := context.WithTimeout(ctx, nodeProxyBridgeStartTimeout+3*time.Second)
+	defer cancelAcquire()
+	local, err := defaultNodeProxyBridge.AcquireConfig(acqCtx, input)
+	if err != nil {
+		return newExternalProbeConfigError(fmt.Errorf("无法启动 URL 测速代理核心：%w", err))
+	}
+	client, err := newExternalProxyHTTPClient(ctx, local, timeout, false, n.AllowPrivate)
+	if err != nil {
+		return newExternalProbeConfigError(fmt.Errorf("无法创建 URL 测速客户端：%w", err))
+	}
+	defer client.CloseIdleConnections()
+	// 3xx 也视为节点可用；不跟随跳转，避免测速地址的跳转目标影响判断。
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return newExternalProbeConfigError(errors.New("URL 测速地址无效"))
+	}
+	req.Header.Set("User-Agent", "GoBoard-Health/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("URL 测速失败：%w", sanitizeExternalHTTPError(err))
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+		return nil
+	}
+	return fmt.Errorf("URL 测速失败：HTTP %d", resp.StatusCode)
 }
 
 func probeExternalTCP(ctx context.Context, host string, port int32, allowPrivate bool, timeout time.Duration) error {
