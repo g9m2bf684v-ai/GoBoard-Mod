@@ -85,9 +85,11 @@ MariaDB is detected and the install stops safely; an existing MySQL 8.0.19+ serv
 database are reused without dropping data. When Nginx or Caddy is already installed, that
 proxy is used; otherwise Caddy is installed by default. The generated
 `/etc/goboard/goboard.env` contains `GOBOARD_DSN` and (when RabbitMQ is enabled)
-`GOBOARD_AMQP_URL`. Installed systems open a 10-item systemd menu covering update,
-rollback, backup, restore/import, MySQL, RabbitMQ, Nginx/Caddy/SSL/OS updates, service
-control, connection information and S3/automatic-backup settings. Updates create a rollback
+`GOBOARD_AMQP_URL`. Installed systems open an 11-item systemd menu (plus `0) 退出`)
+covering update, rollback, backup, restore/import, MySQL, RabbitMQ, Nginx/Caddy/SSL/OS
+updates, service control, connection information, proxy-core management, and Staff /
+reverse-proxy domain authorization (with backup + validation + automatic restore).
+Updates create a rollback
 point (binary + web + `.env` + database), require the Release SHA-256 and automatically
 restore the previous version if the health check fails.
 

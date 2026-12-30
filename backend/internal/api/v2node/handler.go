@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vmihailenco/msgpack/v5"
@@ -27,9 +29,18 @@ const (
 	// maxNodeBody is the same order of magnitude as the source panel's node
 	// upload limit. Large user counts still fit, but a node cannot allocate
 	// unbounded memory.
-	maxNodeBody    = 64 << 20
-	maxMachineBody = 64 << 10
+	maxNodeBody = 64 << 20
+	// maxNodeReportBody matches the soga node report limit. Push/alive/audit
+	// reports contain bounded per-user rows, not the full user list.
+	maxNodeReportBody = 16 << 20
+	maxMachineBody    = 64 << 10
+	// nodeReportConcurrency mirrors soga: at most two reports per node/route
+	// are processed concurrently, with a short queue wait before 429.
+	nodeReportConcurrency = 2
 )
+
+// nodeReportWait is a variable so tests can shorten the queue wait.
+var nodeReportWait = 10 * time.Second
 
 // Backend is the subset of the v2node service used by the HTTP contract. It is
 // an interface so the protocol tests can exercise every header/payload rule
@@ -59,10 +70,18 @@ type Handler struct {
 	// Settings is optional for the protocol unit tests. Production wires the
 	// live settings store so auth flags take effect without a restart.
 	Settings settingsSource
+
+	mu    sync.Mutex
+	slots map[nodeReportKey]chan struct{}
+}
+
+type nodeReportKey struct {
+	serverID int64
+	route    string
 }
 
 func NewHandler(backend Backend, settings ...settingsSource) *Handler {
-	h := &Handler{Backend: backend}
+	h := &Handler{Backend: backend, slots: map[nodeReportKey]chan struct{}{}}
 	if len(settings) > 0 {
 		h.Settings = settings[0]
 	}
@@ -92,6 +111,49 @@ func fail(c *gin.Context, err error) {
 
 func limitBody(c *gin.Context, max int64) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, max)
+}
+
+// acquireReport bounds concurrent reports per node/action. The returned
+// function must be called when the request finishes.
+func (h *Handler) acquireReport(c *gin.Context, serverID int64, route string) (func(), bool) {
+	key := nodeReportKey{serverID: serverID, route: route}
+	h.mu.Lock()
+	slot := h.slots[key]
+	if slot == nil {
+		slot = make(chan struct{}, nodeReportConcurrency)
+		h.slots[key] = slot
+	}
+	h.mu.Unlock()
+	timer := time.NewTimer(nodeReportWait)
+	defer timer.Stop()
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, true
+	case <-timer.C:
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many requests"})
+		return nil, false
+	case <-c.Request.Context().Done():
+		c.Abort()
+		return nil, false
+	}
+}
+
+func isBodyTooLarge(err error) bool {
+	var maxErr *http.MaxBytesError
+	return errors.As(err, &maxErr)
+}
+
+func readNodeReportBody(c *gin.Context) ([]byte, bool) {
+	body, err := io.ReadAll(c.Request.Body)
+	if err == nil {
+		return body, true
+	}
+	if isBodyTooLarge(err) {
+		c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload too large"})
+		return nil, false
+	}
+	fail(c, v2.ErrBadData)
+	return nil, false
 }
 
 func queryNode(c *gin.Context) (int64, string) {
@@ -153,14 +215,19 @@ func (h *Handler) uniProxy(c *gin.Context) {
 		fail(c, v2.ErrUnauthorized)
 		return
 	}
-	limitBody(c, maxNodeBody)
+	action := strings.ToLower(c.Param("action"))
+	if action == "push" || action == "alive" || action == "audit" {
+		limitBody(c, maxNodeReportBody)
+	} else {
+		limitBody(c, maxNodeBody)
+	}
 	auth, ok := h.authenticateNode(c)
 	if !ok {
 		return
 	}
 	ctx := c.Request.Context()
 	server := auth.Server
-	switch strings.ToLower(c.Param("action")) {
+	switch action {
 	case "user":
 		users, err := h.Backend.Users(ctx, server)
 		if err != nil {
@@ -169,9 +236,13 @@ func (h *Handler) uniProxy(c *gin.Context) {
 		}
 		writeUsers(c, users)
 	case "push":
-		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
-			fail(c, v2.ErrBadData)
+		release, ok := h.acquireReport(c, server.ID, "push")
+		if !ok {
+			return
+		}
+		defer release()
+		body, ok := readNodeReportBody(c)
+		if !ok {
 			return
 		}
 		data, err := v2.ParseTraffic(body)
@@ -185,9 +256,13 @@ func (h *Handler) uniProxy(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, gin.H{"data": true})
 	case "alive":
-		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
-			fail(c, v2.ErrBadData)
+		release, ok := h.acquireReport(c, server.ID, "alive")
+		if !ok {
+			return
+		}
+		defer release()
+		body, ok := readNodeReportBody(c)
+		if !ok {
 			return
 		}
 		data, err := v2.ParseAlive(body)
@@ -228,12 +303,21 @@ func (h *Handler) uniProxy(c *gin.Context) {
 			fail(c, v2.ErrUnauthorized)
 			return
 		}
+		release, ok := h.acquireReport(c, server.ID, "audit")
+		if !ok {
+			return
+		}
+		defer release()
 		var in struct {
 			Records []v2.AuditRecord `json:"records"`
 		}
 		dec := json.NewDecoder(c.Request.Body)
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&in); err != nil {
+			if isBodyTooLarge(err) {
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload too large"})
+				return
+			}
 			fail(c, v2.ErrBadData)
 			return
 		}

@@ -98,7 +98,12 @@ func (s *ExternalNodes) BatchSetShow(ctx context.Context, ids []int64, show bool
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	s.invalidateSnapshot()
+	return n, nil
 }
 
 func (s *ExternalNodes) BatchSetNodeGroup(ctx context.Context, ids []int64, nodeGroupID *int64) (int64, error) {
@@ -124,7 +129,12 @@ func (s *ExternalNodes) BatchSetNodeGroup(ctx context.Context, ids []int64, node
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	s.invalidateSnapshot()
+	return n, nil
 }
 
 func validateExternalGroupList(ctx context.Context, s *ExternalNodes, ids []int64) ([]int64, error) {
@@ -180,7 +190,12 @@ func (s *ExternalNodes) BatchSetGroups(ctx context.Context, ids, groupIDs []int6
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	s.invalidateSnapshot()
+	return n, nil
 }
 
 func (s *ExternalNodes) BatchSetProxyURL(ctx context.Context, ids []int64, proxyURL string) (int64, error) {
@@ -198,7 +213,12 @@ func (s *ExternalNodes) BatchSetProxyURL(ctx context.Context, ids []int64, proxy
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	s.invalidateSnapshot()
+	return n, nil
 }
 
 func (s *ExternalNodes) BatchDelete(ctx context.Context, ids []int64) (int64, error) {
@@ -218,5 +238,6 @@ func (s *ExternalNodes) BatchDelete(ctx context.Context, ids []int64) (int64, er
 	for _, id := range ids {
 		s.locks.forget(id)
 	}
+	s.invalidateSnapshot()
 	return count, nil
 }

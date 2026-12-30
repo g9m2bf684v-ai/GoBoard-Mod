@@ -1,5 +1,7 @@
 import "@goboard/shared/globals.css"
 
+import { ErrorBoundary } from "@goboard/shared/components/error-boundary"
+
 import { I18n, type Messages } from "@goboard/shared/lib/i18n"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
@@ -28,6 +30,8 @@ const router = createBrowserRouter(
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <ErrorBoundary>
+      <RouterProvider router={router} />
+    </ErrorBoundary>
   </StrictMode>
 )

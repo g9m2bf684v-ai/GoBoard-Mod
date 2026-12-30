@@ -1001,10 +1001,13 @@ function ExternalSettingsModal({
       <NumberField
         label={t("默认健康检查周期（秒）")}
         name="health_interval_seconds"
-        min={15}
+        min={60}
         max={3600}
         defaultValue={settings.health_interval_seconds}
       />
+      <p className="text-xs text-muted-foreground sm:col-span-2">
+        {t("健康检查不会快于后台扫描周期，最小 60 秒。")}
+      </p>
       <NumberField
         label={t("操作超时（毫秒）")}
         name="timeout_millis"
@@ -1614,7 +1617,7 @@ function ExternalNodeModal({
           proxy_dns_url: values.text("proxy_dns_url"),
           proxy_url: values.text("proxy_url"),
           cf_api_token: values.raw("cf_api_token"),
-          cf_api_token_clear: false,
+          cf_api_token_clear: values.checked("cf_api_token_clear"),
           cf_zone_id: values.text("cf_zone_id"),
           ddns_record_type: values.text(
             "ddns_record_type"
@@ -1767,6 +1770,20 @@ function ExternalNodeModal({
           placeholder={t("编辑时留空则保留原 Token")}
           autoComplete="off"
         />
+        {node?.cf_api_token_set && (
+          <>
+            <CheckboxField
+              fieldClassName="sm:col-span-2"
+              label={t("清除已保存的 Cloudflare API Token")}
+              name="cf_api_token_clear"
+            />
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              {t(
+                "仅在勾选时删除已保存的 Token；不勾选且留空会保留原 Token。"
+              )}
+            </p>
+          </>
+        )}
         <InputField
           label={t("Cloudflare Zone ID (可选)")}
           name="cf_zone_id"
@@ -1804,10 +1821,13 @@ function ExternalNodeModal({
         <NumberField
           label={t("健康检查周期（秒）")}
           name="health_interval"
-          min={15}
+          min={60}
           max={3600}
           defaultValue={node?.health_interval ?? 60}
         />
+        <p className="text-xs text-muted-foreground sm:col-span-2">
+          {t("健康检查不会快于后台扫描周期，最小 60 秒。")}
+        </p>
         <SelectField
           label={t("检测方式")}
           name="health_mode"

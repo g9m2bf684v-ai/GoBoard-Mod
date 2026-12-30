@@ -121,7 +121,7 @@ function UserSummary({ user }: { user: User }) {
               ),
             ],
             [
-              t("在线设备"),
+              t("IP 在线"),
               `${I18n.number(user.online_devices)} / ${user.device_limit === null ? t("不限") : I18n.number(user.device_limit)}`,
             ],
             [t("注册时间"), <DateTimeText iso={user.created_at} />],

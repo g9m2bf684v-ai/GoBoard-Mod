@@ -251,9 +251,11 @@ function Overview({ user }: { user: UserDetail }) {
           value={Money.format(user.commission_balance)}
         />
         <StatCard
-          label={t("在线设备")}
+          label={t("IP 在线")}
           value={I18n.number(user.online_devices)}
-          total={Limit.devices(user.device_limit)}
+          total={Limit.devices(
+            user.effective_device_limit ?? user.device_limit
+          )}
         />
         <StatCard
           label={t("剩余流量")}

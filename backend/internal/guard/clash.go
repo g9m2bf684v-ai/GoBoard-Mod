@@ -9,6 +9,7 @@ import (
 
 	"goboard/internal/node"
 	"goboard/internal/store/db"
+	"goboard/internal/yamlcheck"
 )
 
 type clashDocument struct {
@@ -19,6 +20,12 @@ type clashDocument struct {
 // rows carry per-node fixed credentials in node.Client so the normal target
 // subscription renderers can output them without using the panel user's UUID.
 func ParseClash(content []byte) ([]db.Server, error) {
+	if len(content) > maxFetchBytes {
+		return nil, fmt.Errorf("外部 Clash 订阅超过 %d 字节", maxFetchBytes)
+	}
+	if err := yamlcheck.Check(content, maxFetchBytes, "外部 Clash 订阅"); err != nil {
+		return nil, err
+	}
 	var doc clashDocument
 	if err := yaml.Unmarshal(content, &doc); err != nil {
 		return nil, fmt.Errorf("解析外部 Clash 订阅失败: %w", err)

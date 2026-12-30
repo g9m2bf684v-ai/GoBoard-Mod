@@ -114,6 +114,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 		s := settings.Get().Server
 		return online.Intervals{Pull: time.Duration(s.PullInterval) * time.Second, Push: time.Duration(s.PushInterval) * time.Second}
 	})
+	devices.SetOnlineCounter(tracker.DeviceCounts)
 	resets := service.NewResets(s, settings)
 	jobs, logs := service.NewJobs(s), service.NewAdminLogs(s)
 	users := service.NewUsers(s, tracker)
@@ -189,6 +190,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	scheduler.Every(time.Hour, "清理任务记录", jobs.Purge)
 	scheduler.Every(time.Hour, "清理会话与验证码", accounts.PurgeExpired)
 	scheduler.Every(time.Hour, "释放会话过期的设备", devices.SweepExpiredSessions)
+	scheduler.Every(time.Hour, "释放长时间未活跃的设备", devices.SweepIdle)
 	scheduler.Every(time.Hour, "清理邮件发送日志", mailer.Purge)
 	scheduler.Every(time.Hour, "清理批量操作记录", batches.Purge)
 	scheduler.Every(time.Hour, "清理支付异常记录", payments.PurgeIssues)

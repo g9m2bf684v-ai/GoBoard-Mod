@@ -20,6 +20,7 @@ func TestExternalSettingsNormalize(t *testing.T) {
 	for _, bad := range []ExternalSettings{
 		{ScanIntervalSeconds: 30, HealthIntervalSeconds: 60, TimeoutMillis: 3000, MaxConcurrency: 4},
 		{ScanIntervalSeconds: 60, HealthIntervalSeconds: 10, TimeoutMillis: 3000, MaxConcurrency: 4},
+		{ScanIntervalSeconds: 60, HealthIntervalSeconds: 30, TimeoutMillis: 3000, MaxConcurrency: 4},
 		{ScanIntervalSeconds: 60, HealthIntervalSeconds: 60, TimeoutMillis: 100, MaxConcurrency: 4},
 		{ScanIntervalSeconds: 60, HealthIntervalSeconds: 60, TimeoutMillis: 3000, MaxConcurrency: 17},
 	} {
@@ -122,5 +123,23 @@ func TestClientSettingsNormalize(t *testing.T) {
 	}
 	if err := (&ClientSettings{OrderClientUA: "missing separator"}).normalize(); err == nil {
 		t.Fatal("invalid client UA rule accepted")
+	}
+}
+
+func TestAdminSessionScopeChanged(t *testing.T) {
+	base := defaultSettings()
+	same := *base
+	path := *base
+	path.Safe.AdminPath = "another-admin"
+	host := *base
+	host.Safe.AdminHost = "admin.example.com"
+	if adminSessionScopeChanged(base, &same) {
+		t.Fatal("unchanged settings must keep sessions")
+	}
+	if !adminSessionScopeChanged(base, &path) {
+		t.Fatal("AdminPath change must revoke other admin sessions")
+	}
+	if !adminSessionScopeChanged(base, &host) {
+		t.Fatal("AdminHost change must revoke other admin sessions")
 	}
 }

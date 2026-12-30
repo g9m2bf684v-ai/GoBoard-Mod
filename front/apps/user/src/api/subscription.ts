@@ -13,6 +13,7 @@ export interface Subscription {
   next_reset_at: string | null
   speed_limit: number | null
   device_limit: number | null
+  effective_device_limit: number
   online_devices: number
   balance: number
   // 站点没有设置网址时只有路径

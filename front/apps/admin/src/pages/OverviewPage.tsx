@@ -137,9 +137,7 @@ function Highlights({ data }: { data: Overview }) {
         icon={Users}
         label={t("在线用户")}
         value={I18n.number(data.online_user_count)}
-        hint={t("在线设备 {{number}}", {
-          number: I18n.number(data.online_device_count),
-        })}
+        hint={`${t("IP 在线")} ${I18n.number(data.online_device_count)}`}
       />
       <Highlight
         icon={Server}

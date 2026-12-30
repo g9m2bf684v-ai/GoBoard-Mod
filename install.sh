@@ -10,6 +10,9 @@ BIN_DIR=/usr/local/goboard
 CONF=/etc/goboard/goboard.env
 UNIT=/etc/systemd/system/goboard.service
 DOMAIN_FILE=/etc/goboard/domain
+AUTHORIZED_DOMAINS_FILE=${GOBOARD_AUTHORIZED_DOMAINS_FILE:-/etc/goboard/authorized-domains.tsv}
+CADDYFILE=${GOBOARD_CADDYFILE:-/etc/caddy/Caddyfile}
+DOMAIN_RE='^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
 BACKUP_DEFAULT=/usr/local/goboard/backups
 ROLLBACK_DIR=/usr/local/goboard/.rollback
 ROLLBACK_KEEP=5
@@ -2862,6 +2865,698 @@ MENU
     done
 }
 
+# ---------------------------------------------------------------------------
+# Staff / reverse-proxy domain authorization
+# ---------------------------------------------------------------------------
+
+trim_text() {
+    printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+is_valid_domain() {
+    local d=$1
+    [[ -n $d && ${#d} -le 253 && $d =~ $DOMAIN_RE ]] || return 1
+    [[ $d =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && return 1
+    return 0
+}
+
+valid_ipv4() {
+    local ip=$1 a b c d part
+    [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    IFS=. read -r a b c d <<<"$ip"
+    for part in "$a" "$b" "$c" "$d"; do
+        ((10#$part <= 255)) || return 1
+    done
+    return 0
+}
+
+valid_ip_or_cidr() {
+    local value=$1 ip prefix
+    [[ -n $value && $value =~ ^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$ ]] || return 1
+    ip=${value%%/*}
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$value" <<'PY'
+import ipaddress
+import sys
+
+try:
+    ipaddress.ip_network(sys.argv[1], strict=False)
+except ValueError:
+    raise SystemExit(1)
+PY
+        return $?
+    fi
+    if [[ $ip == *:* ]]; then
+        [[ $ip =~ ^[0-9A-Fa-f:]+$ && $ip == *:* ]] || return 1
+        if command -v getent >/dev/null 2>&1; then
+            getent ahostsv6 "$ip" >/dev/null 2>&1 || return 1
+        fi
+        if [[ $value == */* ]]; then
+            prefix=${value##*/}
+            ((10#$prefix <= 128)) || return 1
+        fi
+        return 0
+    fi
+    valid_ipv4 "$ip" || return 1
+    if [[ $value == */* ]]; then
+        prefix=${value##*/}
+        ((10#$prefix <= 32)) || return 1
+    fi
+    return 0
+}
+
+ask_domain() {
+    local __var=$1 __prompt=$2 __answer
+    require_tty
+    while true; do
+        read -rp "$__prompt: " __answer </dev/tty || die "已取消"
+        __answer=$(printf '%s' "$__answer" | tr '[:upper:]' '[:lower:]')
+        __answer=$(trim_text "$__answer")
+        if is_valid_domain "$__answer"; then
+            printf -v "$__var" %s "$__answer"
+            return 0
+        fi
+        echo "域名格式不正确，请重试。" >&2
+    done
+}
+
+backup_file() {
+    local file=$1 backup
+    [[ -f $file ]] || return 1
+    backup="${file}.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+    cp -a "$file" "$backup" || return 1
+    printf '%s' "$backup"
+}
+
+domain_marker_name() {
+    case $1 in
+        staff) printf '%s' GOBOARD_STAFF_DOMAIN ;;
+        reverse_proxy) printf '%s' GOBOARD_REVERSE_PROXY_DOMAIN ;;
+        *) return 1 ;;
+    esac
+}
+
+domain_marker_begin() {
+    printf '# BEGIN %s %s' "$(domain_marker_name "$1")" "$2"
+}
+
+domain_marker_end() {
+    printf '# END %s %s' "$(domain_marker_name "$1")" "$2"
+}
+
+proxy_validate() {
+    local kind=$1 log
+    case $kind in
+        caddy)
+            require_cmd caddy
+            log=/tmp/goboard-caddy-test.log
+            if ! caddy validate --config "$CADDYFILE" --adapter caddyfile >"$log" 2>&1; then
+                echo "Caddy 配置检查失败：" >&2
+                cat "$log" >&2
+                return 1
+            fi
+            ;;
+        nginx)
+            require_cmd nginx
+            log=/tmp/goboard-nginx-test.log
+            if ! nginx -t >"$log" 2>&1; then
+                echo "Nginx 配置检查失败：" >&2
+                cat "$log" >&2
+                return 1
+            fi
+            ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+
+proxy_reload() {
+    case $1 in
+        caddy) systemctl reload caddy >/dev/null 2>&1 || systemctl restart caddy >/dev/null 2>&1 ;;
+        nginx) systemctl reload nginx >/dev/null 2>&1 || nginx -s reload >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+caddy_domain_block() {
+    local type=$1 domain=$2 port=$3 email=${4:-} prefix
+    prefix=$(domain_marker_name "$type") || return 1
+    cat <<CADDY
+# BEGIN $prefix $domain
+$domain {
+    reverse_proxy 127.0.0.1:$port {
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+CADDY
+    if [[ -n $email ]]; then
+        printf '    tls %s\n' "$email"
+    fi
+    cat <<CADDY
+}
+# END $prefix $domain
+CADDY
+}
+
+caddy_append_domain_block() {
+    local file=$1 type=$2 domain=$3 port=$4 email=$5 tmp
+    [[ -f $file ]] || return 1
+    tmp=$(mktemp)
+    cat "$file" >"$tmp"
+    printf '\n' >>"$tmp"
+    caddy_domain_block "$type" "$domain" "$port" "$email" >>"$tmp"
+    cat "$tmp" >"$file"
+    rm -f "$tmp"
+}
+
+caddy_remove_domain_block() {
+    local file=$1 type=$2 domain=$3 begin end tmp
+    begin=$(domain_marker_begin "$type" "$domain")
+    end=$(domain_marker_end "$type" "$domain")
+    grep -Fqx -- "$begin" "$file" || return 1
+    tmp=$(mktemp)
+    if ! awk -v begin="$begin" -v end="$end" '
+        $0 == begin { skip = 1; next }
+        $0 == end { skip = 0; next }
+        !skip { print }
+    ' "$file" >"$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    cat "$tmp" >"$file"
+    rm -f "$tmp"
+}
+
+nginx_domain_path() {
+    local type=$1 domain=$2
+    if [[ -d /etc/nginx/conf.d ]]; then
+        printf '/etc/nginx/conf.d/goboard-%s-%s.conf' "$type" "$domain"
+    elif [[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]]; then
+        printf '/etc/nginx/sites-available/goboard-%s-%s.conf' "$type" "$domain"
+    else
+        return 1
+    fi
+}
+
+nginx_link_domain() {
+    local file=$1
+    if [[ $file == /etc/nginx/sites-available/* ]]; then
+        ln -sfn "$file" "/etc/nginx/sites-enabled/$(basename "$file")"
+    fi
+}
+
+nginx_unlink_domain() {
+    local file=$1
+    if [[ $file == /etc/nginx/sites-available/* ]]; then
+        rm -f "/etc/nginx/sites-enabled/$(basename "$file")"
+    fi
+}
+
+nginx_domain_block() {
+    local type=$1 domain=$2 port=$3 begin end
+    begin=$(domain_marker_begin "$type" "$domain")
+    end=$(domain_marker_end "$type" "$domain")
+    cat <<NGINX
+$begin
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $domain;
+    client_max_body_size 20m;
+    location / {
+        proxy_pass http://127.0.0.1:$port;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 75s;
+    }
+}
+$end
+NGINX
+}
+
+nginx_install_domain_block() {
+    local file=$1 type=$2 domain=$3 port=$4
+    install -d -m 755 "$(dirname "$file")"
+    nginx_domain_block "$type" "$domain" "$port" >"$file"
+}
+
+authorized_domain_exists() {
+    local value=$1
+    [[ -f $AUTHORIZED_DOMAINS_FILE ]] || return 1
+    awk -F '\t' -v value="$value" '$2 == value { found = 1 } END { exit !found }' "$AUTHORIZED_DOMAINS_FILE"
+}
+
+authorized_domain_add() {
+    local type=$1 domain=$2
+    install -d -m 755 "$(dirname "$AUTHORIZED_DOMAINS_FILE")"
+    printf '%s\t%s\t%s\n' "$type" "$domain" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$AUTHORIZED_DOMAINS_FILE"
+}
+
+authorized_domain_remove() {
+    local value=$1 tmp
+    [[ -f $AUTHORIZED_DOMAINS_FILE ]] || return 0
+    tmp=$(mktemp)
+    awk -F '\t' -v value="$value" '$2 != value' "$AUTHORIZED_DOMAINS_FILE" >"$tmp"
+    cat "$tmp" >"$AUTHORIZED_DOMAINS_FILE"
+    rm -f "$tmp"
+}
+
+warn_domain_dns() {
+    local domain=$1 addrs local_ips ip found=0
+    addrs=$(getent ahosts "$domain" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ' || true)
+    if [[ -z $addrs ]]; then
+        warn "域名 $domain 尚未解析到任何地址；DNS 生效前 Caddy/Certbot 可能无法签发证书。"
+        return 0
+    fi
+    local_ips=$(hostname -I 2>/dev/null || true)
+    for ip in $local_ips; do
+        if [[ " $addrs " == *" $ip "* ]]; then found=1; fi
+    done
+    if ((!found)); then
+        warn "域名 $domain 当前解析到：$addrs；本机地址：${local_ips:-未知}。若不是使用 CDN/反代，请先修正 DNS。"
+    fi
+}
+
+trusted_proxy_list() {
+    local raw entry
+    raw=$(env_value GOBOARD_TRUSTED_PROXIES)
+    [[ -n $raw ]] || raw="127.0.0.1,::1"
+    local IFS=,
+    for entry in $raw; do
+        entry=$(trim_text "$entry")
+        [[ -n $entry ]] && printf '%s\n' "$entry"
+    done
+}
+
+trusted_proxy_merge() {
+    local current=$1 value=$2 entry found=0 out=()
+    [[ -n $current ]] || current="127.0.0.1,::1"
+    local IFS=,
+    for entry in $current; do
+        entry=$(trim_text "$entry")
+        [[ -n $entry ]] || continue
+        [[ $entry == "$value" ]] && found=1
+        out+=("$entry")
+    done
+    ((found)) || out+=("$value")
+    printf '%s' "${out[*]}"
+}
+
+trusted_proxy_remove_value() {
+    local current=$1 value=$2 entry out=()
+    [[ -n $current ]] || current="127.0.0.1,::1"
+    local IFS=,
+    for entry in $current; do
+        entry=$(trim_text "$entry")
+        [[ -n $entry ]] || continue
+        [[ $entry == "$value" ]] && continue
+        out+=("$entry")
+    done
+    if ((${#out[@]} == 0)); then
+        out=("127.0.0.1" "::1")
+    fi
+    printf '%s' "${out[*]}"
+}
+
+trusted_proxy_add() {
+    local value=$1 current new backup
+    require_root
+    current_installed || die "尚未安装 GoBoard-Mod"
+    valid_ip_or_cidr "$value" || die "IP/CIDR 格式不正确：$value"
+    if grep -Fqx -- "$value" <<<"$(trusted_proxy_list)"; then
+        echo "$value 已在可信代理列表中。"
+        return 0
+    fi
+    current=$(env_value GOBOARD_TRUSTED_PROXIES)
+    new=$(trusted_proxy_merge "$current" "$value")
+    backup=$(backup_file "$CONF") || die "备份配置失败"
+    set_env_value "$CONF" GOBOARD_TRUSTED_PROXIES "'$new'"
+    if ! restart_service; then
+        cp -a "$backup" "$CONF"
+        restart_service >/dev/null 2>&1 || true
+        warn "重启失败，已恢复原 GOBOARD_TRUSTED_PROXIES 配置"
+        return 1
+    fi
+    echo "已添加可信代理 $value；当前配置：$new"
+}
+
+trusted_proxy_remove() {
+    local value=$1 current new backup
+    require_root
+    current_installed || die "尚未安装 GoBoard-Mod"
+    valid_ip_or_cidr "$value" || die "IP/CIDR 格式不正确：$value"
+    if ! grep -Fqx -- "$value" <<<"$(trusted_proxy_list)"; then
+        echo "$value 不在可信代理列表中。"
+        return 0
+    fi
+    current=$(env_value GOBOARD_TRUSTED_PROXIES)
+    new=$(trusted_proxy_remove_value "$current" "$value")
+    backup=$(backup_file "$CONF") || die "备份配置失败"
+    set_env_value "$CONF" GOBOARD_TRUSTED_PROXIES "'$new'"
+    if ! restart_service; then
+        cp -a "$backup" "$CONF"
+        restart_service >/dev/null 2>&1 || true
+        warn "重启失败，已恢复原 GOBOARD_TRUSTED_PROXIES 配置"
+        return 1
+    fi
+    echo "已移除可信代理 $value；当前配置：$new"
+}
+
+domain_config_add() {
+    local type=$1 domain=$2 proxy=$3 email=$4 backup conf
+    local port
+    port=$(panel_port)
+    case $proxy in
+        caddy)
+            [[ -f $CADDYFILE ]] || { warn "找不到 Caddyfile：$CADDYFILE"; return 1; }
+            if grep -Fqx -- "$(domain_marker_begin "$type" "$domain")" "$CADDYFILE"; then
+                warn "Caddy 中已存在该域名的授权块。"
+                return 1
+            fi
+            backup=$(backup_file "$CADDYFILE") || return 1
+            if ! caddy_append_domain_block "$CADDYFILE" "$type" "$domain" "$port" "$email"; then
+                cp -a "$backup" "$CADDYFILE" 2>/dev/null || true
+                warn "写入 Caddyfile 失败，已保留备份：$backup"
+                return 1
+            fi
+            if ! proxy_validate caddy; then
+                cp -a "$backup" "$CADDYFILE"
+                warn "已恢复 Caddyfile 备份：$backup"
+                return 1
+            fi
+            if ! proxy_reload caddy; then
+                cp -a "$backup" "$CADDYFILE"
+                proxy_reload caddy >/dev/null 2>&1 || true
+                warn "Caddy reload 失败；已恢复备份 $backup"
+                return 1
+            fi
+            ;;
+        nginx)
+            conf=$(nginx_domain_path "$type" "$domain") || { warn "找不到 Nginx 配置目录"; return 1; }
+            if [[ -e $conf ]]; then
+                warn "Nginx 中已存在该域名的授权文件：$conf"
+                return 1
+            fi
+            if ! nginx_install_domain_block "$conf" "$type" "$domain" "$port"; then
+                rm -f "$conf"
+                warn "写入 Nginx 配置失败。"
+                return 1
+            fi
+            nginx_link_domain "$conf" || true
+            if ! proxy_validate nginx; then
+                rm -f "$conf"
+                nginx_unlink_domain "$conf"
+                warn "Nginx 配置检查失败，已移除新文件。"
+                return 1
+            fi
+            if ! proxy_reload nginx; then
+                rm -f "$conf"
+                nginx_unlink_domain "$conf"
+                proxy_reload nginx >/dev/null 2>&1 || true
+                warn "Nginx reload 失败，已移除新文件。"
+                return 1
+            fi
+            if command -v certbot >/dev/null 2>&1; then
+                local -a args=(-d "$domain" --non-interactive --agree-tos --redirect --no-eff-email)
+                if [[ -n $email ]]; then
+                    args+=(-m "$email")
+                else
+                    args+=(--register-unsafely-without-email)
+                fi
+                if ! certbot --nginx "${args[@]}"; then
+                    warn "Certbot 未成功（可能 DNS 尚未指向本机或 80 端口未放行）；HTTP 反代已保留，可稍后重试：certbot --nginx -d $domain"
+                fi
+            else
+                warn "未检测到 certbot；已配置 Nginx HTTP 反代但未申请 SSL；请安装 certbot 后重试。"
+            fi
+            ;;
+        *)
+            warn "未检测到运行中的 Caddy/Nginx，无法写入反代配置。"
+            return 1
+            ;;
+    esac
+    authorized_domain_add "$type" "$domain"
+    echo "已授权 $domain（$type），反代目标 127.0.0.1:$port。"
+}
+
+domain_config_proxy() {
+    local type=$1 domain=$2 conf
+    if [[ -f $CADDYFILE ]] && grep -Fqx -- "$(domain_marker_begin "$type" "$domain")" "$CADDYFILE"; then
+        printf caddy
+        return 0
+    fi
+    if conf=$(nginx_domain_path "$type" "$domain" 2>/dev/null) && [[ -f $conf ]]; then
+        printf nginx
+        return 0
+    fi
+    detect_proxy
+}
+
+domain_config_remove() {
+    local type=$1 domain=$2 proxy=$3 backup conf
+    proxy=$(domain_config_proxy "$type" "$domain")
+    case $proxy in
+        caddy)
+            backup=$(backup_file "$CADDYFILE") || { warn "找不到 Caddyfile 或无法备份"; return 1; }
+            if ! caddy_remove_domain_block "$CADDYFILE" "$type" "$domain"; then
+                warn "Caddyfile 中找不到该域名的授权块。"
+                return 1
+            fi
+            if ! proxy_validate caddy; then
+                cp -a "$backup" "$CADDYFILE"
+                warn "已恢复 Caddyfile 备份：$backup"
+                return 1
+            fi
+            if ! proxy_reload caddy; then
+                cp -a "$backup" "$CADDYFILE"
+                proxy_reload caddy >/dev/null 2>&1 || true
+                warn "Caddy reload 失败；已恢复备份 $backup"
+                return 1
+            fi
+            ;;
+        nginx)
+            conf=$(nginx_domain_path "$type" "$domain") || { warn "找不到 Nginx 配置目录"; return 1; }
+            if [[ -f $conf ]]; then
+                backup=$(backup_file "$conf") || return 1
+                rm -f "$conf"
+                nginx_unlink_domain "$conf"
+                if ! proxy_validate nginx; then
+                    cp -a "$backup" "$conf"
+                    nginx_link_domain "$conf" || true
+                    warn "已恢复 Nginx 配置备份：$backup"
+                    return 1
+                fi
+                if ! proxy_reload nginx; then
+                    cp -a "$backup" "$conf"
+                    nginx_link_domain "$conf" || true
+                    proxy_reload nginx >/dev/null 2>&1 || true
+                    warn "Nginx reload 失败；已恢复备份 $backup"
+                    return 1
+                fi
+            else
+                warn "Nginx 中找不到该域名的授权文件；仅移除授权记录。"
+            fi
+            ;;
+        *)
+            warn "未检测到运行中的 Caddy/Nginx。"
+            return 1
+            ;;
+    esac
+    authorized_domain_remove "$domain"
+    echo "已移除域名授权：$domain"
+}
+
+domain_add_flow() {
+    local type=$1 label domain main_domain proxy email
+    require_root
+    case $type in
+        staff) label="Staff 域名（如 staff1.example.com）" ;;
+        reverse_proxy) label="Reverse Proxy 域名（如 panel2.example.com）" ;;
+        *) die "未知域名类型：$type" ;;
+    esac
+    ask_domain domain "$label"
+    main_domain=$(domain_value)
+    if [[ -n $main_domain && $(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]') == $(printf '%s' "$main_domain" | tr '[:upper:]' '[:lower:]') ]]; then
+        warn "不能授权主域名 $main_domain；请使用独立子域名。"
+        return 1
+    fi
+    if authorized_domain_exists "$domain"; then
+        warn "域名 $domain 已在授权列表中。"
+        return 1
+    fi
+    proxy=$(detect_proxy)
+    if [[ $proxy == none ]]; then
+        warn "未检测到运行中的 Caddy/Nginx，请先安装并启动其中之一。"
+        return 1
+    fi
+    email=${EMAIL:-}
+    if tty_available; then
+        read -rp "证书邮箱（可留空；Caddy 自动申请，Nginx 使用 Certbot）: " email </dev/tty || email=""
+        email=$(trim_text "$email")
+    fi
+    if [[ -n $email && ! $email =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]]; then
+        warn "证书邮箱格式不正确：$email"
+        return 1
+    fi
+    warn_domain_dns "$domain"
+    domain_config_add "$type" "$domain" "$proxy" "$email"
+}
+
+domain_list() {
+    local type domain created found=0
+    if [[ -f $AUTHORIZED_DOMAINS_FILE ]]; then
+        while IFS=$'\t' read -r type domain created; do
+            [[ -n $domain ]] || continue
+            printf '  [%s] %s  (%s)\n' "$type" "$domain" "${created:-未知时间}"
+            found=1
+        done < <(sort -t $'\t' -k1,1 -k2,2 "$AUTHORIZED_DOMAINS_FILE")
+    fi
+    if ((!found)); then
+        echo "没有通过本菜单授权的域名。"
+    fi
+    echo
+    echo "可信代理 IP/CIDR（GOBOARD_TRUSTED_PROXIES）："
+    local proxy_found=0 entry
+    while IFS= read -r entry; do
+        [[ -n $entry ]] || continue
+        printf '  %s\n' "$entry"
+        proxy_found=1
+    done < <(trusted_proxy_list)
+    if ((!proxy_found)); then echo "  （空）"; fi
+}
+
+domain_remove_menu() {
+    local -a types=() domains=() created=()
+    local type domain stamp choice i
+    require_root
+    require_tty
+    if [[ ! -f $AUTHORIZED_DOMAINS_FILE ]]; then
+        echo "没有通过本菜单授权的域名。"
+        return 0
+    fi
+    while IFS=$'\t' read -r type domain stamp; do
+        [[ -n $domain ]] || continue
+        types+=("$type")
+        domains+=("$domain")
+        created+=("${stamp:-}")
+    done < <(sort -t $'\t' -k1,1 -k2,2 "$AUTHORIZED_DOMAINS_FILE")
+    if ((${#domains[@]} == 0)); then
+        echo "没有通过本菜单授权的域名。"
+        return 0
+    fi
+    echo "已授权域名："
+    for i in "${!domains[@]}"; do
+        printf '  %d) [%s] %s\n' "$((i + 1))" "${types[$i]}" "${domains[$i]}"
+    done
+    read -rp "选择要移除的域名编号: " choice </dev/tty || return 0
+    [[ $choice =~ ^[0-9]+$ && $choice -ge 1 && $choice -le ${#domains[@]} ]] || { warn "选择无效"; return 1; }
+    i=$((choice - 1))
+    domain_config_remove "${types[$i]}" "${domains[$i]}"
+}
+
+trusted_proxy_remove_menu() {
+    local -a values=()
+    local value choice i
+    require_root
+    require_tty
+    while IFS= read -r value; do
+        [[ -n $value ]] && values+=("$value")
+    done < <(trusted_proxy_list)
+    if ((${#values[@]} == 0)); then
+        echo "可信代理列表为空。"
+        return 0
+    fi
+    echo "可信代理 IP/CIDR："
+    for i in "${!values[@]}"; do
+        printf '  %d) %s\n' "$((i + 1))" "${values[$i]}"
+    done
+    read -rp "选择要移除的编号: " choice </dev/tty || return 0
+    [[ $choice =~ ^[0-9]+$ && $choice -ge 1 && $choice -le ${#values[@]} ]] || { warn "选择无效"; return 1; }
+    i=$((choice - 1))
+    trusted_proxy_remove "${values[$i]}"
+}
+
+trusted_proxy_add_menu() {
+    local value
+    require_tty
+    while true; do
+        read -rp "可信代理 IP 或 CIDR（如 127.0.0.1、10.0.0.0/8、2001:db8::/32）: " value </dev/tty || return 0
+        value=$(trim_text "$value")
+        if valid_ip_or_cidr "$value"; then
+            break
+        fi
+        echo "IP/CIDR 格式不正确，请重试。" >&2
+    done
+    trusted_proxy_add "$value"
+}
+
+domain_proxy_menu() {
+    local choice
+    require_tty
+    while true; do
+        echo
+        echo "=== Reverse Proxy 域名 / 可信代理 ==="
+        cat <<'MENU'
+  1) 添加 Reverse Proxy 域名（自动反代 + SSL）
+  2) 添加可信代理 IP/CIDR（更新 GOBOARD_TRUSTED_PROXIES）
+  3) 移除可信代理 IP/CIDR
+  0) 返回
+MENU
+        read -rp "请选择: " choice </dev/tty || return 0
+        case $choice in
+            1) domain_add_flow reverse_proxy || true ;;
+            2) trusted_proxy_add_menu || true ;;
+            3) trusted_proxy_remove_menu || true ;;
+            0) return 0 ;;
+            *) echo "无效选择。" ;;
+        esac
+    done
+}
+
+domain_authorization_menu() {
+    local choice
+    require_tty
+    while true; do
+        echo
+        echo "=== 域名授权 / 反向代理（Staff / Reverse Proxy）==="
+        cat <<'MENU'
+  1) 添加 / 授权 Staff 域名（自动配置反向代理 + SSL）
+  2) 添加 / 授权 Reverse Proxy 域名 / 可信代理 IP
+  3) 查看已授权域名列表
+  4) 移除已授权域名
+  5) 重载 Caddy / Nginx 配置
+  0) 返回主菜单
+MENU
+        read -rp "请选择: " choice </dev/tty || return 0
+        case $choice in
+            1) domain_add_flow staff || true ;;
+            2) domain_proxy_menu ;;
+            3) domain_list ;;
+            4) domain_remove_menu || true ;;
+            5)
+                case $(detect_proxy) in
+                    caddy)
+                        if proxy_validate caddy && proxy_reload caddy; then echo "Caddy 已重载。"; fi
+                        ;;
+                    nginx)
+                        if proxy_validate nginx && proxy_reload nginx; then echo "Nginx 已重载。"; fi
+                        ;;
+                    *)
+                        warn "未检测到运行中的 Caddy/Nginx。"
+                        ;;
+                esac
+                ;;
+            0) return 0 ;;
+            *) echo "无效选择。" ;;
+        esac
+    done
+}
+
 menu() {
     local choice
     require_tty
@@ -2882,7 +3577,8 @@ menu() {
   8) 服务管理（启动/停止/重启/状态/日志/版本）
   9) 连接信息与路径
  10) 安装/更新代理核心（mihomo / sing-box）
- 11) 退出
+ 11) 域名授权 / 反向代理（Staff / Reverse Proxy）
+  0) 退出
 MENU
         read -rp "请选择: " choice </dev/tty || return 0
         case $choice in
@@ -2896,7 +3592,8 @@ MENU
             8) service_menu ;;
             9) connection_info ;;
             10) proxy_core_menu ;;
-            11) return 0 ;;
+            11) domain_authorization_menu ;;
+            0) return 0 ;;
             *) echo "无效选择。" ;;
         esac
     done

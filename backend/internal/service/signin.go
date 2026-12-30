@@ -368,7 +368,8 @@ func (a *Accounts) ResetPassword(ctx context.Context, in ResetPasswordInput, cli
 	if err != nil {
 		return err
 	}
-	return a.store.Tx(ctx, func(_ *sql.Tx, q *db.Queries) error {
+	var userID int64
+	err = a.store.Tx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		user, err := q.LockUserByEmail(ctx, email)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errInvalidCode
@@ -383,14 +384,23 @@ func (a *Accounts) ResetPassword(ctx context.Context, in ResetPasswordInput, cli
 		if err := consumeCode(ctx, q, CodeResetPassword, email, code); err != nil {
 			return err
 		}
-		if err := setPassword(ctx, q, user.ID, hash); err != nil || user.TelegramID == nil {
+		if err := setPassword(ctx, q, user.ID, hash); err != nil {
 			return err
+		}
+		userID = user.ID
+		if user.TelegramID == nil {
+			return nil
 		}
 		return a.mailer.Send(ctx, q, Mail{Template: MailNotify, To: user.Email, Vars: map[string]string{
 			"subject": "密码已重置",
 			"content": fmt.Sprintf("你的密码已重置，绑定的 Telegram 账号（ID：%d）已同时解除。\n需要继续使用机器人时，请登录网站，在“账号”页重新绑定。", *user.TelegramID),
 		}})
 	})
+	if err != nil {
+		return err
+	}
+	a.releaseUserDevicesAfterPasswordChange(ctx, userID)
+	return nil
 }
 
 // mailLinkPurpose 是邮件登录在发信限制中的用途

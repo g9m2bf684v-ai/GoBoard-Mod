@@ -198,11 +198,32 @@ The menu has ten top-level entries:
    component version table.
 9. Connection information and paths. No DB password or JWT secret is printed; open
    `/etc/goboard/goboard.env` yourself if you need those values.
-10. Exit.
+10. Install or update the proxy cores (`mihomo` / `sing-box`).
+11. Staff / reverse-proxy domain authorization:
+    - add/authorize a Staff domain (Caddy or Nginx block + automatic TLS; Nginx uses
+      Certbot);
+    - add a reverse-proxy domain or a trusted-proxy IP/CIDR (`GOBOARD_TRUSTED_PROXIES`);
+    - list/remove authorized domains and reload Caddy/Nginx;
+    - every edit is backed up and validated before reload, and the installer restores the
+      backup when validation fails.
+0. Exit (the old `11) 退出` entry moved to `0) 退出`).
 
 Dangerous menu actions require `[y/N]` confirmation. Each menu selection is guarded by
 the installer lock; `systemctl is-active` and the local health endpoint are checked after
 starts and updates.
+
+### Staff / reverse-proxy domains (menu 11)
+
+Menu `11) 域名授权 / 反向代理（Staff / Reverse Proxy）` writes a managed site block for a
+Staff or reverse-proxy subdomain. Caddy uses a `# BEGIN GOBOARD_STAFF_DOMAIN <domain>`
+(or `GOBOARD_REVERSE_PROXY_DOMAIN`) marker block and automatic TLS; Nginx writes a
+per-domain file under `conf.d` or `sites-available` and runs Certbot when available.
+Every change first copies the target config to `*.bak.<timestamp>`, validates it with
+`caddy validate` / `nginx -t`, and restores the backup on failure before reloading. The
+authorized list is stored in `/etc/goboard/authorized-domains.tsv`; the main domain is
+rejected so it cannot be overwritten. Trusted reverse-proxy IPs/CIDRs are stored in
+`GOBOARD_TRUSTED_PROXIES` in `/etc/goboard/goboard.env` and the service is restarted after
+the change. Re-running a failed change is safe because the original config is restored.
 
 ## Runtime dependencies checked from source
 
@@ -231,8 +252,10 @@ GOBOARD_AMQP_URL='amqp://<user>:<password>@127.0.0.1:5672/<vhost>'
 
 `GOBOARD_AMQP_URL` is written as an empty single-quoted value when RabbitMQ is disabled.
 `GOBOARD_JWT_SECRET` is generated or preserved, and `GOBOARD_LISTEN`, `GOBOARD_WEB_DIR`,
-`GOBOARD_BACKUP_DIR`, `GOBOARD_MYSQLDUMP`, `GOBOARD_MYSQL`, and `GOBOARD_DOMAIN` are also
-managed in the same file.
+`GOBOARD_BACKUP_DIR`, `GOBOARD_MYSQLDUMP`, `GOBOARD_MYSQL`, `GOBOARD_DOMAIN`, and
+`GOBOARD_TRUSTED_PROXIES` are also managed in the same file. The optional
+`GOBOARD_DEVICE_IDLE_TTL`, `GOBOARD_PROXY_BRIDGE_MAX_PROCS`, and
+`GOBOARD_PROXY_BRIDGE_IDLE_TTL` values override their defaults when set.
 
 ## Updates and rollback
 

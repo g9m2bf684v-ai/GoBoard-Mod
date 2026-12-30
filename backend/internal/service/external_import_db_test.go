@@ -107,10 +107,15 @@ func TestExternalNodeGroupCRUD(t *testing.T) {
 	if err != nil || len(groups) != 1 || groups[0].Name != "core" {
 		t.Fatalf("groups = %+v, %v", groups, err)
 	}
+	s.snapshotValid = true
 	created, err := s.SaveGroup(context.Background(), 0, "core", 1)
 	if err != nil || created.ID != 1 || created.Name != "core" {
 		t.Fatalf("created = %+v, %v", created, err)
 	}
+	if s.snapshotValid {
+		t.Fatal("SaveGroup did not invalidate the snapshot")
+	}
+	s.snapshotValid = true
 	updated, err := s.SaveGroup(context.Background(), 1, "renamed", 2)
 	if err != nil || updated.Name != "renamed" || updated.Sort != 2 {
 		t.Fatalf("updated = %+v, %v", updated, err)

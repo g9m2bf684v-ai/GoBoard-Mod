@@ -1942,5 +1942,14 @@
   "TLS": "TLS",
   "Reality": "Reality",
   "支持 socks5://、socks5h://、http://、https:// 以及受支持的节点链接（vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus://）。节点链接需要服务器安装 mihomo 或 sing-box。": "Hỗ trợ socks5://, socks5h://, http://, https:// và các liên kết node được hỗ trợ (vless://, vmess://, ss://, trojan://, hysteria2://, hy2://, tuic://, anytls://, naive+https://, mierus://). Liên kết node cần cài mihomo hoặc sing-box trên máy chủ.",
-  "URL 测速会启动 sing-box / mihomo，经节点自身转发 HTTP 请求；缺少代理核心时只报配置异常，不会更换 IP。": "Kiểm tra URL sẽ khởi chạy sing-box / mihomo và chuyển tiếp yêu cầu HTTP qua chính node. Thiếu proxy core sẽ chỉ báo lỗi cấu hình và không thay đổi IP DDNS."
+  "URL 测速会启动 sing-box / mihomo，经节点自身转发 HTTP 请求；缺少代理核心时只报配置异常，不会更换 IP。": "Kiểm tra URL sẽ khởi chạy sing-box / mihomo và chuyển tiếp yêu cầu HTTP qua chính node. Thiếu proxy core sẽ chỉ báo lỗi cấu hình và không thay đổi IP DDNS.",
+  "自动（TLS 节点默认 http）": "Tự động (node TLS mặc định http)",
+  "IP 在线": "IP trực tuyến",
+  "设备配额": "Hạn mức thiết bị",
+  "设备配额 {{value}} 台": "Hạn mức thiết bị: {{value}}",
+  "仅由面板执行设备配额（节点不限制在线 IP）": "Chỉ áp dụng hạn mức thiết bị ở bảng điều khiển (node không giới hạn IP trực tuyến)",
+  "开启后，面板仍按 v2_user_devices 执行设备配额，超出时下发 8 条提示节点；但向 soga/v2node 下发的 device_limit 为 0，节点不限制同一用户的在线 IP 数。关闭后节点按套餐设备上限限制在线 IP（同一 IP 经多个节点会去重，IPv4 与 IPv6 分别计数）。": "Khi bật, bảng điều khiển vẫn thực thi hạn mức thiết bị qua v2_user_devices và trả 8 node cảnh báo khi vượt hạn mức; nhưng device_limit gửi cho soga/v2node là 0, nên node không giới hạn số IP trực tuyến của một người dùng. Khi tắt, node giới hạn IP trực tuyến theo hạn mức thiết bị của gói (cùng một IP qua nhiều node được tính một lần; IPv4 và IPv6 được tính riêng).",
+  "健康检查不会快于后台扫描周期，最小 60 秒。": "Kiểm tra tình trạng không chạy nhanh hơn chu kỳ quét nền; tối thiểu 60 giây.",
+  "清除已保存的 Cloudflare API Token": "Xóa Cloudflare API Token đã lưu",
+  "仅在勾选时删除已保存的 Token；不勾选且留空会保留原 Token。": "Token đã lưu chỉ bị xóa khi tích chọn; để trống mà không tích sẽ giữ nguyên token cũ."
 }

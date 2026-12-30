@@ -76,15 +76,48 @@ func (s *Service) MachineList(ctx context.Context) ([]Machine, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	machineIDs := make([]int64, len(out))
 	for i := range out {
-		ids, err := s.machineNodeIDs(ctx, out[i].ID)
-		if err != nil {
-			return nil, err
+		machineIDs[i] = out[i].ID
+	}
+	nodeIDs, err := s.machineNodeIDsBatch(ctx, machineIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if ids, ok := nodeIDs[out[i].ID]; ok {
+			out[i].ServerIDs = ids
+		} else {
+			out[i].ServerIDs = []int64{}
 		}
-		out[i].ServerIDs = ids
 		out[i].Online = out[i].LastSeenAt != nil && s.timeNow().Sub(*out[i].LastSeenAt) <= s.machineWindow()
 	}
 	return out, nil
+}
+
+func (s *Service) machineNodeIDsBatch(ctx context.Context, machineIDs []int64) (map[int64][]int64, error) {
+	out := make(map[int64][]int64, len(machineIDs))
+	if len(machineIDs) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(machineIDs))
+	for i, id := range machineIDs {
+		args[i] = id
+	}
+	rows, err := s.store.DB.QueryContext(ctx,
+		`SELECT machine_id, server_id FROM v2node_node WHERE machine_id IN (`+placeholders(len(machineIDs))+`) ORDER BY machine_id, sort, server_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var machineID, serverID int64
+		if err := rows.Scan(&machineID, &serverID); err != nil {
+			return nil, err
+		}
+		out[machineID] = append(out[machineID], serverID)
+	}
+	return out, rows.Err()
 }
 
 func (s *Service) machineNodeIDs(ctx context.Context, machineID int64) ([]int64, error) {
@@ -112,6 +145,10 @@ func normalizeMachineInput(in MachineInput) (MachineInput, error) {
 	in.LogLevel = strings.TrimSpace(in.LogLevel)
 	if in.LogLevel == "" {
 		in.LogLevel = "info"
+	}
+	if in.LogLevel == "warn" {
+		// v2node 同时接受 warn 和 warning；面板统一存 warning。
+		in.LogLevel = "warning"
 	}
 	switch in.LogLevel {
 	case "debug", "info", "warning", "error", "none":
@@ -483,16 +520,7 @@ func clip(s string, max int) string {
 // sortMachines is reserved for the admin drag-sort API in phase 2C. It is
 // kept here so the schema and service do not need another migration later.
 func (s *Service) SortMachines(ctx context.Context, ids []int64) error {
-	err := s.store.Tx(ctx, func(tx *sql.Tx, _ *queryer) error {
-		for i, id := range ids {
-			if _, err := tx.ExecContext(ctx, `UPDATE node_machine SET sort = ? WHERE id = ?`, i+1, id); err != nil {
-				return err
-			}
-		}
-		return nil
+	return s.store.Tx(ctx, func(tx *sql.Tx, _ *queryer) error {
+		return batchUpdateSort(ctx, tx, "node_machine", "id", ids)
 	})
-	if err != nil {
-		return err
-	}
-	return nil
 }

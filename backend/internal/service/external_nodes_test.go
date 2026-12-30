@@ -122,6 +122,11 @@ func TestExternalNodeInputRejectsSSRFAndInvalidDDNS(t *testing.T) {
 	if _, err := s.normalizeInput(context.Background(), 0, &noEndpoint); err == nil {
 		t.Fatal("DDNS without token+zone or update URL must fail")
 	}
+	shortHealth := base
+	shortHealth.HealthInterval = 30
+	if _, err := s.normalizeInput(context.Background(), 0, &shortHealth); err == nil {
+		t.Fatal("health interval below 60s must fail")
+	}
 }
 
 // useDirectURLProbe keeps older health-probe tests focused on the HTTP status
@@ -269,6 +274,8 @@ func TestExternalNodeSaveCreateAndSimpleCRUD(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
 			AddRow(externalNodeTestRow(t, 1, "ext", nil, nil, true, false, "n.example.com")...))
 	s := NewExternalNodes(st, &SettingsStore{})
+	s.snapshotValid = true
+	s.snapshot = []ExternalNode{{Name: "cached"}}
 	created, err := s.Save(context.Background(), 0, input)
 	if err != nil {
 		t.Fatal(err)
@@ -276,15 +283,26 @@ func TestExternalNodeSaveCreateAndSimpleCRUD(t *testing.T) {
 	if created.ID != 1 || created.Name != "ext" || created.Client.FixedUsername != "u" {
 		t.Fatalf("created = %+v", created)
 	}
+	if s.snapshotValid {
+		t.Fatal("Save did not invalidate the subscription snapshot")
+	}
+	s.snapshotValid = true
 	mock.ExpectExec("UPDATE v2_server_external SET visible = \\? WHERE id = \\?").
 		WithArgs(true, int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := s.SetShow(context.Background(), 1, true); err != nil {
 		t.Fatal(err)
 	}
+	if s.snapshotValid {
+		t.Fatal("SetShow did not invalidate the snapshot")
+	}
+	s.snapshotValid = true
 	mock.ExpectExec(`DELETE FROM v2_server_external WHERE id = \?`).
 		WithArgs(int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := s.Delete(context.Background(), 1); err != nil {
 		t.Fatal(err)
+	}
+	if s.snapshotValid {
+		t.Fatal("Delete did not invalidate the snapshot")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -416,10 +434,14 @@ func TestExternalBatchUpdateSQL(t *testing.T) {
 	st, mock := newTestStore(t)
 	s := NewExternalNodes(st, &SettingsStore{})
 	ctx := context.Background()
+	s.snapshotValid = true
 	mock.ExpectExec(`UPDATE v2_server_external SET visible = \? WHERE id IN \(\?,\?\)`).
 		WithArgs(true, int64(1), int64(2)).WillReturnResult(sqlmock.NewResult(0, 2))
 	if n, err := s.BatchSetShow(ctx, []int64{1, 2}, true); err != nil || n != 2 {
 		t.Fatalf("BatchSetShow = %d, %v", n, err)
+	}
+	if s.snapshotValid {
+		t.Fatal("BatchSetShow did not invalidate the snapshot")
 	}
 	mock.ExpectExec(`UPDATE v2_server_external SET proxy_url = \? WHERE id IN \(\?,\?\)`).
 		WithArgs("socks5://proxy.example.com:1080", int64(1), int64(2)).
@@ -618,5 +640,94 @@ func TestExternalHealthURLAllowsCloudflareHTTP(t *testing.T) {
 	}
 	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 0, &input); err != nil {
 		t.Fatalf("HTTP generate_204 health URL: %v", err)
+	}
+}
+
+func TestExternalNodeSnapshotCacheAndInvalidation(t *testing.T) {
+	st, mock := newTestStore(t)
+	empty := func() *sqlmock.Rows { return sqlmock.NewRows(externalNodeTestColumns) }
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external ORDER BY sort, id`).WillReturnRows(empty())
+	s := NewExternalNodes(st, &SettingsStore{})
+	for i := 0; i < 2; i++ {
+		nodes, err := s.ServersForUser(context.Background(), &db.User{ID: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(nodes) != 0 {
+			t.Fatalf("nodes = %+v", nodes)
+		}
+	}
+	s.invalidateSnapshot()
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external ORDER BY sort, id`).WillReturnRows(empty())
+	if _, err := s.ServersForUser(context.Background(), &db.User{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalNodeSaveClearsCloudflareToken(t *testing.T) {
+	st, mock := newTestStore(t)
+	mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}).AddRow("existing-token"))
+	args := make([]driver.Value, 25)
+	for i := range args {
+		args[i] = sqlmock.AnyArg()
+	}
+	tokenArg := &captureSQLArg{}
+	args[15] = tokenArg
+	mock.ExpectExec(`(?s)UPDATE v2_server_external SET`).
+		WithArgs(args...).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
+			AddRow(externalNodeTestRow(t, 1, "ext", nil, nil, true, false, "n.example.com")...))
+	input := ExternalNodeInput{
+		Name: "ext", Protocol: node.Naive, Host: "n.example.com", Port: 443, Show: true, HealthEnabled: true,
+		Client:     externalClient{Client: node.Client{SNI: "n.example.com"}, FixedUsername: "u", FixedPassword: "p"},
+		CFAPIToken: "", CFAPITokenClear: true,
+	}
+	if _, err := NewExternalNodes(st, &SettingsStore{}).Save(context.Background(), 1, input); err != nil {
+		t.Fatal(err)
+	}
+	if tokenArg.value != "" {
+		t.Fatalf("saved token = %v, want empty", tokenArg.value)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalHealthDueHonors60SecondFloor(t *testing.T) {
+	last := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	n := &ExternalNode{HealthEnabled: true, HealthInterval: 30, HealthLastCheckAt: &last}
+	if externalHealthDue(n, last.Add(59*time.Second), 60) {
+		t.Fatal("health check under 60 seconds was due")
+	}
+	if !externalHealthDue(n, last.Add(60*time.Second), 60) {
+		t.Fatal("health check at 60 seconds was not due")
+	}
+}
+
+func TestExternalNodeSnapshotExpiresAfterTTL(t *testing.T) {
+	st, mock := newTestStore(t)
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	s := NewExternalNodes(st, &SettingsStore{})
+	s.now = func() time.Time { return now }
+	empty := func() *sqlmock.Rows { return sqlmock.NewRows(externalNodeTestColumns) }
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external ORDER BY sort, id`).WillReturnRows(empty())
+	if _, err := s.ServersForUser(context.Background(), &db.User{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(externalSnapshotTTL + time.Second)
+	mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external ORDER BY sort, id`).WillReturnRows(empty())
+	if _, err := s.ServersForUser(context.Background(), &db.User{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

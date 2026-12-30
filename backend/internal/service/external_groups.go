@@ -77,6 +77,9 @@ func (s *ExternalNodes) SaveGroup(ctx context.Context, id int64, name string, so
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, httpx.ErrNotFound
 	}
+	if err == nil {
+		s.invalidateSnapshot()
+	}
 	return &g, err
 }
 
@@ -99,5 +102,8 @@ func (s *ExternalNodes) DeleteGroup(ctx context.Context, id int64) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.invalidateSnapshot()
+	}
 	return err
 }

@@ -167,6 +167,11 @@ type ExternalNodes struct {
 	dohConfCache map[string]dohConfCacheEntry
 	zoneMu       sync.Mutex
 	zoneCache    map[string]zoneCacheEntry
+
+	snapshotMu    sync.RWMutex
+	snapshot      []ExternalNode
+	snapshotAt    time.Time
+	snapshotValid bool
 }
 
 // keyedLocks serializes work for one node without keeping a mutex entry for
@@ -653,8 +658,8 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 	if in.HealthInterval == 0 {
 		in.HealthInterval = 60
 	}
-	if in.HealthInterval < 15 || in.HealthInterval > 3600 {
-		return externalNodeConfig{}, httpx.Invalid("健康检查周期应在 15 到 3600 秒之间")
+	if in.HealthInterval < 60 || in.HealthInterval > 3600 {
+		return externalNodeConfig{}, httpx.Invalid("健康检查周期应在 60 到 3600 秒之间")
 	}
 	if in.HealthTimeoutMS == 0 {
 		in.HealthTimeoutMS = 3000
@@ -666,8 +671,8 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 		if in.DDNSDomain == "" || in.DDNSSourceDomain == "" {
 			return externalNodeConfig{}, httpx.Invalid("启用 DDNS 时必须填写 DDNS 域名与来源域名")
 		}
-		tokenConfigured := (in.CFAPIToken != "" && in.CFAPIToken != externalCFTokenMask) ||
-			(id > 0 && (in.CFAPIToken == "" || in.CFAPIToken == externalCFTokenMask))
+		tokenConfigured := !in.CFAPITokenClear && ((in.CFAPIToken != "" && in.CFAPIToken != externalCFTokenMask) ||
+			(id > 0 && (in.CFAPIToken == "" || in.CFAPIToken == externalCFTokenMask)))
 		if in.CFZoneID != "" && !tokenConfigured {
 			return externalNodeConfig{}, httpx.Invalid("填写 Cloudflare Zone ID 时需要同时填写 API Token")
 		}
@@ -782,6 +787,7 @@ func (s *ExternalNodes) saveTx(ctx context.Context, id int64, in *ExternalNodeIn
 			return nil, err
 		}
 	}
+	s.invalidateSnapshot()
 	return s.get(ctx, id)
 }
 
@@ -798,6 +804,7 @@ func (s *ExternalNodes) Delete(ctx context.Context, id int64) error {
 		return httpx.ErrNotFound
 	}
 	s.locks.forget(id)
+	s.invalidateSnapshot()
 	return nil
 }
 
@@ -819,7 +826,44 @@ func (s *ExternalNodes) SetShow(ctx context.Context, id int64, show bool) error 
 			return err
 		}
 	}
+	s.invalidateSnapshot()
 	return nil
+}
+
+// externalSnapshotTTL bounds how long subscription requests share a parsed
+// external-node snapshot. Admin mutations invalidate it immediately.
+const externalSnapshotTTL = 30 * time.Second
+
+func (s *ExternalNodes) invalidateSnapshot() {
+	s.snapshotMu.Lock()
+	s.snapshotValid = false
+	s.snapshot = nil
+	s.snapshotMu.Unlock()
+}
+
+func (s *ExternalNodes) snapshotNodes(ctx context.Context) ([]ExternalNode, error) {
+	now := s.now()
+	s.snapshotMu.RLock()
+	if s.snapshotValid && now.Sub(s.snapshotAt) < externalSnapshotTTL {
+		nodes := s.snapshot
+		s.snapshotMu.RUnlock()
+		return nodes, nil
+	}
+	s.snapshotMu.RUnlock()
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	now = s.now()
+	if s.snapshotValid && now.Sub(s.snapshotAt) < externalSnapshotTTL {
+		return s.snapshot, nil
+	}
+	nodes, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.snapshot = nodes
+	s.snapshotAt = now
+	s.snapshotValid = true
+	return nodes, nil
 }
 
 // ServersForUser returns enabled external nodes visible to a user's plan/group.
@@ -828,9 +872,12 @@ func (s *ExternalNodes) ServersForUser(ctx context.Context, user *db.User) ([]db
 	if user == nil {
 		return nil, nil
 	}
-	nodes, err := s.List(ctx)
+	nodes, err := s.snapshotNodes(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if len(nodes) == 0 {
+		return []db.Server{}, nil
 	}
 	var planID *int64 = user.PlanID
 	var groupID int64
@@ -873,7 +920,7 @@ func (s *ExternalNodes) externalCfg() ExternalSettings {
 	if cfg.ScanIntervalSeconds < 60 {
 		cfg.ScanIntervalSeconds = 60
 	}
-	if cfg.HealthIntervalSeconds < 15 {
+	if cfg.HealthIntervalSeconds < 60 {
 		cfg.HealthIntervalSeconds = 60
 	}
 	if cfg.TimeoutMillis < 500 {
@@ -907,10 +954,10 @@ func externalHealthDue(n *ExternalNode, now time.Time, fallback int32) bool {
 		return true
 	}
 	seconds := n.HealthInterval
-	if seconds < 15 {
+	if seconds < 60 {
 		seconds = fallback
 	}
-	if seconds < 15 {
+	if seconds < 60 {
 		seconds = 60
 	}
 	return now.Sub(*n.HealthLastCheckAt) >= time.Duration(seconds)*time.Second
@@ -1452,11 +1499,10 @@ func probeExternalURLThroughNode(ctx context.Context, n *ExternalNode, host, tar
 	if err != nil {
 		return newExternalProbeConfigError(fmt.Errorf("无法启动 URL 测速代理核心：%w", err))
 	}
-	client, err := newExternalProxyHTTPClient(ctx, local, timeout, false, n.AllowPrivate)
+	client, err := newExternalProxyHTTPClient(ctx, local, timeout, true, n.AllowPrivate)
 	if err != nil {
 		return newExternalProbeConfigError(fmt.Errorf("无法创建 URL 测速客户端：%w", err))
 	}
-	defer client.CloseIdleConnections()
 	// 3xx 也视为节点可用；不跟随跳转，避免测速地址的跳转目标影响判断。
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse

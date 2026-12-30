@@ -10,19 +10,15 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
-	"github.com/goccy/go-yaml/ast"
-	"github.com/goccy/go-yaml/lexer"
-	"github.com/goccy/go-yaml/parser"
-	"github.com/goccy/go-yaml/token"
 
 	"goboard/internal/httpx"
+	"goboard/internal/yamlcheck"
 )
 
 // 模板的嵌套与大小上限。YAML 解析器的内存随嵌套深度平方增长，因此在解析前先按记号限制；靠缩进的嵌套受模板大小限制，不会太深
 const (
-	maxDepth       = 32
-	maxYAMLSize    = 1 << 20
-	yamlNodeWeight = 16
+	maxDepth    = yamlcheck.MaxDepth
+	maxYAMLSize = 1 << 20
 )
 
 var (
@@ -35,91 +31,7 @@ var (
 
 // checkYAML 在解析前拒绝会耗尽内存的内容：过深的嵌套，以及展开后过大的别名。
 func checkYAML(content []byte) error {
-	depth, line, starts := 0, 0, 0
-	for _, t := range lexer.Tokenize(string(content)) {
-		if t.Position.Line != line {
-			line, starts = t.Position.Line, 0
-		}
-		switch t.Type {
-		case token.SequenceStartType, token.MappingStartType:
-			depth++
-		case token.SequenceEndType, token.MappingEndType:
-			depth--
-		case token.SequenceEntryType, token.MappingKeyType, token.AnchorType, token.TagType:
-			// 这几种记号可以在同一行中连续嵌套
-			starts++
-		}
-		if depth > maxDepth || starts > maxDepth {
-			return errTooDeep
-		}
-	}
-	file, err := parser.ParseBytes(content, 0)
-	if err != nil {
-		return yamlError(err)
-	}
-	size := yamlSize{}
-	for _, doc := range file.Docs {
-		if _, err := size.of(doc.Body); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// yamlSize 记录每个锚点展开后的大小。
-type yamlSize map[string]int
-
-// of 返回节点展开全部别名后的大小，不实际展开。
-func (s yamlSize) of(node ast.Node) (int, error) {
-	total := yamlNodeWeight
-	add := func(nodes ...ast.Node) error {
-		for _, n := range nodes {
-			size, err := s.of(n)
-			if err != nil {
-				return err
-			}
-			if total += size; total > maxYAMLSize {
-				return httpx.Invalid("模板展开别名后的内容过多")
-			}
-		}
-		return nil
-	}
-	var err error
-	switch n := node.(type) {
-	case nil:
-	case *ast.MappingNode:
-		for _, v := range n.Values {
-			if err := add(v); err != nil {
-				return 0, err
-			}
-		}
-	case *ast.MappingValueNode:
-		err = add(n.Key, n.Value)
-	case *ast.MappingKeyNode:
-		err = add(n.Value)
-	case *ast.SequenceNode:
-		err = add(n.Values...)
-	case *ast.TagNode:
-		err = add(n.Value)
-	case *ast.AnchorNode:
-		name := n.Name.String()
-		if _, ok := s[name]; ok {
-			return 0, httpx.Invalidf("模板中有重复的锚点：%s", name)
-		}
-		if err = add(n.Value); err == nil {
-			s[name] = total
-		}
-	case *ast.AliasNode:
-		name := n.Value.String()
-		size, ok := s[name]
-		if !ok {
-			return 0, httpx.Invalidf("模板引用了不存在的锚点：%s", name)
-		}
-		total += size
-	default:
-		total += len(n.GetToken().Value)
-	}
-	return total, err
+	return yamlcheck.Check(content, maxYAMLSize, "模板")
 }
 
 // inspect 拒绝嵌套过深的内容和含空字符的文字。空字符用于标出插入节点的位置，见 markNodes。

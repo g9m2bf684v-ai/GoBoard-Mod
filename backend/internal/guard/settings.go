@@ -133,8 +133,8 @@ func (s *Settings) Normalize() error {
 		}
 		r.TargetPlans = uniquePositive(r.TargetPlans)
 		r.TargetGroups = uniquePositive(r.TargetGroups)
-		r.TargetUsers = uniqueStrings(r.TargetUsers, 200)
-		r.UAWhitelist = uniqueStrings(r.UAWhitelist, 100)
+		r.TargetUsers = uniqueStrings(r.TargetUsers)
+		r.UAWhitelist = uniqueStrings(r.UAWhitelist)
 		r.UARuleIDs = uniquePositive(r.UARuleIDs)
 		if len(r.TargetUsers) > 200 || len(r.UAWhitelist) > 100 {
 			return httpx.Invalid("外部 Clash 规则列表过长")
@@ -224,7 +224,8 @@ func uniquePositive(in []int64) []int64 {
 	return out
 }
 
-func uniqueStrings(in []string, max int) []string {
+// uniqueStrings 去重但保留全部条目，调用方负责在超过上限时拒绝，避免静默截断规则。
+func uniqueStrings(in []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(in))
 	for _, v := range in {
@@ -234,9 +235,6 @@ func uniqueStrings(in []string, max int) []string {
 		}
 		seen[strings.ToLower(v)] = true
 		out = append(out, v)
-		if max > 0 && len(out) >= max {
-			break
-		}
 	}
 	return out
 }

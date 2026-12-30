@@ -1942,5 +1942,14 @@
   "TLS": "TLS",
   "Reality": "Reality",
   "支持 socks5://、socks5h://、http://、https:// 以及受支持的节点链接（vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus://）。节点链接需要服务器安装 mihomo 或 sing-box。": "Supports socks5://, socks5h://, http://, https:// and supported node links (vless://, vmess://, ss://, trojan://, hysteria2://, hy2://, tuic://, anytls://, naive+https://, mierus://). Node links require mihomo or sing-box on the server.",
-  "URL 测速会启动 sing-box / mihomo，经节点自身转发 HTTP 请求；缺少代理核心时只报配置异常，不会更换 IP。": "URL test starts sing-box / mihomo and forwards an HTTP request through the node itself. Missing proxy core is reported as a configuration error and never changes the DDNS IP."
+  "URL 测速会启动 sing-box / mihomo，经节点自身转发 HTTP 请求；缺少代理核心时只报配置异常，不会更换 IP。": "URL test starts sing-box / mihomo and forwards an HTTP request through the node itself. Missing proxy core is reported as a configuration error and never changes the DDNS IP.",
+  "自动（TLS 节点默认 http）": "Auto (TLS nodes default to http)",
+  "IP 在线": "Online IPs",
+  "设备配额": "Device quota",
+  "设备配额 {{value}} 台": "Device quota: {{value}}",
+  "仅由面板执行设备配额（节点不限制在线 IP）": "Enforce device quota in panel only (nodes do not limit online IPs)",
+  "开启后，面板仍按 v2_user_devices 执行设备配额，超出时下发 8 条提示节点；但向 soga/v2node 下发的 device_limit 为 0，节点不限制同一用户的在线 IP 数。关闭后节点按套餐设备上限限制在线 IP（同一 IP 经多个节点会去重，IPv4 与 IPv6 分别计数）。": "When enabled, the panel still enforces the device quota via v2_user_devices and returns the 8 warning nodes when exceeded; however, device_limit sent to soga/v2node is 0, so nodes do not limit the number of online IPs for a user. When disabled, nodes limit online IPs by the plan device limit (the same IP across multiple nodes is deduplicated; IPv4 and IPv6 count separately).",
+  "健康检查不会快于后台扫描周期，最小 60 秒。": "Health checks never run faster than the background scan interval; minimum 60 seconds.",
+  "清除已保存的 Cloudflare API Token": "Clear the saved Cloudflare API Token",
+  "仅在勾选时删除已保存的 Token；不勾选且留空会保留原 Token。": "The saved token is deleted only when checked; leaving the field blank without checking keeps the existing token."
 }

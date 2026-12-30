@@ -92,7 +92,7 @@ function descriptionTools(): MarkdownTool[] {
   const lines = [
     t("流量 {{value}} GB", { value: "{{transfer}}" }),
     t("限速 {{value}} Mbps", { value: "{{speed}}" }),
-    t("同时在线设备 {{value}} 台", { value: "{{devices}}" }),
+    t("设备配额 {{value}} 台", { value: "{{devices}}" }),
     t("流量重置：{{value}}", { value: "{{reset_method}}" }),
   ]
   return [

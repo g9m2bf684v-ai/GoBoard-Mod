@@ -360,7 +360,7 @@ function MachineForm({
         const input = {
           name: values.text("name"),
           server_ids: values.list("server_ids").map(Number).filter(Boolean),
-          log_level: values.text("log_level") as "error" | "warn" | "info" | "debug",
+          log_level: values.text("log_level") as "error" | "warning" | "info" | "debug" | "none",
           remark: values.text("remark"),
         }
         if (machine) {
@@ -374,9 +374,10 @@ function MachineForm({
       <InputField label={t("名称")} name="name" defaultValue={machine?.name} required />
       <SelectField label={t("日志级别")} name="log_level" defaultValue={machine?.log_level ?? "info"}>
         <option value="error">error</option>
-        <option value="warn">warn</option>
+        <option value="warning">warn</option>
         <option value="info">info</option>
         <option value="debug">debug</option>
+        <option value="none">none</option>
       </SelectField>
       <InputField
         fieldClassName="sm:col-span-2"
@@ -585,7 +586,7 @@ function NodeForm({
         await v2nodeApi.saveNodeSettings(id, {
           listen_ip: values.text("listen_ip") || "0.0.0.0",
           trusted_x_forwarded_for: values.list("trusted_x_forwarded_for").map((v) => v.trim()).filter(Boolean),
-          cert_mode: values.text("cert_mode") || "none",
+          cert_mode: values.text("cert_mode"),
           cert_file: values.text("cert_file"),
           key_file: values.text("key_file"),
           provider: values.text("provider"),
@@ -617,7 +618,8 @@ function NodeForm({
         name="listen_ip"
         defaultValue={view?.listen_ip || "0.0.0.0"}
       />
-      <SelectField label={t("证书模式")} name="cert_mode" defaultValue={view?.cert_mode || "none"}>
+      <SelectField label={t("证书模式")} name="cert_mode" defaultValue={view?.cert_mode || ""}>
+        <option value="">{t("自动（TLS 节点默认 http）")}</option>
         <option value="none">none</option>
         <option value="http">http</option>
         <option value="dns">dns</option>

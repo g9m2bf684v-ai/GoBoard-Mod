@@ -141,9 +141,8 @@ func (s *Service) Alive(ctx context.Context, server *db.Server, data map[int64][
 		}
 		items = append(items, service.AliveIP{ID: id, IPs: ips})
 	}
-	if len(items) == 0 {
-		return nil
-	}
+	// 空报告也要覆盖该节点的在线状态，与 soga 的 alive_ip 行为一致；否则节点上
+	// 所有用户断开后，面板要等 TTL 才能把旧 IP 清掉。
 	return s.nodes.SetAlive(ctx, server, items)
 }
 

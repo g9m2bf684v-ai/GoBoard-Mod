@@ -335,11 +335,6 @@ func (s *Service) Nodes(ctx context.Context) ([]NodeSummary, error) {
 // SortNodes persists the admin display order of v2node-enabled nodes.
 func (s *Service) SortNodes(ctx context.Context, ids []int64) error {
 	return s.store.Tx(ctx, func(tx *sql.Tx, _ *queryer) error {
-		for i, id := range ids {
-			if _, err := tx.ExecContext(ctx, `UPDATE v2node_node SET sort = ? WHERE server_id = ?`, i+1, id); err != nil {
-				return err
-			}
-		}
-		return nil
+		return batchUpdateSort(ctx, tx, "v2node_node", "server_id", ids)
 	})
 }

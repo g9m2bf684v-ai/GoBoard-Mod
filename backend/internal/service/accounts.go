@@ -199,10 +199,23 @@ func (a *Accounts) Login(ctx context.Context, aud auth.Audience, email, password
 	if user.Banned {
 		return nil, httpx.ErrAccountBanned
 	}
-	if a.loginsByUser.Take(strconv.FormatInt(user.ID, 10)) {
-		visitors.Refund(client.IP)
+	if err := a.reserveLoginSlot(user.ID, client.IP, visitors); err != nil {
+		return nil, err
 	}
 	return a.startSession(ctx, aud, &user, client)
+}
+
+// reserveLoginSlot applies the per-account successful-login limit. A valid
+// password can still loop hash/session creation, so the account is limited
+// independently while the IP visitor budget is refunded on success.
+func (a *Accounts) reserveLoginSlot(userID int64, ip string, visitors *ratelimit.Visitors) error {
+	loginKey := strconv.FormatInt(userID, 10)
+	if !a.loginsByUser.Take(loginKey) {
+		visitors.Refund(ip)
+		return httpx.RateLimited(a.loginsByUser.Wait(loginKey))
+	}
+	visitors.Refund(ip)
+	return nil
 }
 
 // ChangePassword 修改密码并注销该账号的全部会话，为当前设备建立新会话。unbind 表示同时解除绑定的 Telegram 账号。
@@ -261,12 +274,25 @@ func (a *Accounts) SetPassword(ctx context.Context, operator Actor, id int64, pa
 	if err != nil {
 		return err
 	}
-	return a.store.Tx(ctx, func(_ *sql.Tx, q *db.Queries) error {
+	if err := a.store.Tx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		if _, err := lockByAdmin(ctx, q, operator, id); err != nil {
 			return err
 		}
 		return setPassword(ctx, q, id, hash)
-	})
+	}); err != nil {
+		return err
+	}
+	a.releaseUserDevicesAfterPasswordChange(ctx, id)
+	return nil
+}
+
+func (a *Accounts) releaseUserDevicesAfterPasswordChange(ctx context.Context, userID int64) {
+	if a.Devices == nil || userID <= 0 {
+		return
+	}
+	if err := a.Devices.ReleaseUser(ctx, userID); err != nil {
+		slog.WarnContext(ctx, "改密后释放旧设备失败", "user_id", userID, "err", err)
+	}
 }
 
 // setPassword 更换不由本人在登录后修改的密码：账号可能已失控，因此注销全部会话并解除绑定的 Telegram 账号。

@@ -13,11 +13,34 @@
 - 超出名额的新设备拉订阅时只收到 8 条不可连接的提示节点，不会得到真实节点或用户 UUID。
 - 在设备管理页踢出设备会立即释放名额、清空 `cooldown_until`，并注销该设备在 MySQL
   `session` 表中的全部会话；用户自己删除设备记为主动退出，管理员踢出记为被踢出。
+- 每小时的清理任务释放两类设备：登录会话已过期的设备，以及 24 小时没有订阅请求、
+  且没有 `session_id` 的订阅设备。节点仍在上报该用户在线 IP 时空闲清理不会释放，
+  避免正在使用 VPN、但暂时没有刷新订阅的设备被误判为空闲。因空闲/会话过期释放的
+  设备可凭有效订阅令牌自动恢复（名额足够时）；用户主动退出和管理员踢出的设备仍需
+  重新登录。节点侧 `alive_ip` 的内存 TTL 为 5 分钟（或两倍上报间隔），只影响
+  在线 IP 统计，不等同于设备名额的 24 小时空闲窗口。
 - 登录始终成功，超限只会让后续订阅按提示节点处理；用户可在旧设备或 Web 上踢掉旧设备。
 - `X-Device-Id` / `X-Device-Name` / `X-Platform` 等显式字段会写入设备行。没有显式 ID
   时使用 `md5(设备名|UA|IP)`，与客户端上报方式一致的设备才能稳定识别。
 - 平台解析包含 macOS（使用 `deviceua` 的 UA 规则），界面展示的 `platform` 为
   `macos`/`ios`/`windows`/`android`/`linux` 等。
+- 空闲窗口可用环境变量 `GOBOARD_DEVICE_IDLE_TTL` 覆盖（Go duration，例如 `12h`；
+  纯数字按秒），不设置时为 24 小时。
+- 用户订阅接口同时返回原始 `device_limit` 与已计算的 `effective_device_limit`；
+  管理端用户列表/详情也用 `effective_device_limit` 展示。原始字段仍保留给编辑表单，
+  以兼容旧 API。
+
+### 设备配额（Panel）与在线 IP（Node）是两个独立机制
+
+| | 设备配额（Panel） | 在线 IP（Node） |
+|---|---|---|
+| 存储/计数 | `v2_user_devices` 行，按 `X-Device-Id`/`?device_id=`；无显式 ID 时用 `md5(device_name\|UA\|IP)` | `online.Tracker` 的 RAM，按 `(user, addr)`，同 IP 跨节点去重，IPv4/IPv6 分开 |
+| 执行点 | 拉订阅时 `CheckSubscription`；超限只下发 8 条提示节点 | 节点收到 `device_limit` 后按 `alive_ip` 限制；默认 `disable_node_device_limit=true` 时不执行 |
+| 释放/TTL | 用户/管理员踢出，或每小时 `SweepIdle`（默认 24 小时） | 节点上报 TTL，默认 `max(5 分钟, 2 × pushInterval)`；重启/多进程不共享；空闲窗口不是 5 分钟 |
+| UI 标签 | `device_limit` / `effective_device_limit`，设备配额 | `online_devices` 是当前在线 IP 数；设置项只控制是否把在线 IP 上限下发给节点 |
+
+关闭 `disable_node_device_limit` 只是恢复节点按在线 IP 上限执行，**不会关闭面板的
+设备配额**。反之，面板踢出设备也不会切断节点上已经建立的代理连接。
 
 用户接口：
 

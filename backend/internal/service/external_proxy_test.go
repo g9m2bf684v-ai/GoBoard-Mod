@@ -387,12 +387,57 @@ func TestTestProxyNodeLinkMissingCoreIsReported(t *testing.T) {
 	nodeProxyCoreCandidates = func() []nodeProxyCore { return nil }
 	t.Cleanup(func() { nodeProxyCoreCandidates = oldCandidates })
 	result, err := (&ExternalNodes{}).TestProxy(context.Background(), ExternalProxyTestInput{
-		ProxyURL: "vless://11111111-1111-4111-8111-111111111111@v.example.com:443?security=tls&sni=v.example.com",
+		ProxyURL: "vless://11111111-1111-4111-8111-111111111111@93.184.216.34:443?security=tls&sni=v.example.com",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result == nil || result.OK || !strings.Contains(result.Error, "缺少代理核心") {
 		t.Fatalf("proxy test result = %+v", result)
+	}
+}
+
+func TestExternalProxyRejectsPrivateHostWithoutAllowPrivate(t *testing.T) {
+	if _, err := newExternalProxyTransport(context.Background(), "http://127.0.0.1:18080", time.Second, false, false); err == nil {
+		t.Fatal("private proxy host was accepted without allow_private")
+	}
+	s := &ExternalNodes{}
+	if _, err := s.TestProxy(context.Background(), ExternalProxyTestInput{ProxyURL: "http://127.0.0.1:1"}); err == nil {
+		t.Fatal("TestProxy accepted a private proxy host without allow_private")
+	}
+}
+
+func TestExternalProxyTransportIsReused(t *testing.T) {
+	a, err := getExternalProxyTransport(context.Background(), "http://127.0.0.1:18081", time.Second, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := getExternalProxyTransport(context.Background(), "http://127.0.0.1:18081", time.Second, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != b {
+		t.Fatal("proxy transport was rebuilt for the same proxy and policy")
+	}
+}
+
+func TestProxyBridgeLimitEnvParsing(t *testing.T) {
+	if got := proxyBridgeMaxProcessesFromEnv(""); got != defaultProxyBridgeMaxProcs {
+		t.Fatalf("default max = %d", got)
+	}
+	if got := proxyBridgeMaxProcessesFromEnv("12"); got != 12 {
+		t.Fatalf("max = %d", got)
+	}
+	if got := proxyBridgeMaxProcessesFromEnv("-1"); got != defaultProxyBridgeMaxProcs {
+		t.Fatalf("invalid max = %d", got)
+	}
+	if got := proxyBridgeIdleTTLFromEnv(""); got != defaultProxyBridgeIdle {
+		t.Fatalf("default idle = %s", got)
+	}
+	if got := proxyBridgeIdleTTLFromEnv("45s"); got != 45*time.Second {
+		t.Fatalf("idle = %s", got)
+	}
+	if got := proxyBridgeIdleTTLFromEnv("120"); got != 120*time.Second {
+		t.Fatalf("idle seconds = %s", got)
 	}
 }

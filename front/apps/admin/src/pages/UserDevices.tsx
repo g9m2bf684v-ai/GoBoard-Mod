@@ -35,7 +35,7 @@ export function UserDevices({ id }: { id: number }) {
         {(list) => (
           <>
             <p className="mb-3 text-sm text-muted-foreground">
-              {t("设备 {{active}} / {{limit}}", {
+              {t("设备配额")} {t("设备 {{active}} / {{limit}}", {
                 active: list.active_devices,
                 limit: list.device_limit || "∞",
               })}

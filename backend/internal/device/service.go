@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"goboard/internal/httpx"
@@ -25,14 +28,44 @@ const (
 	maxDeviceIDLen = 191
 )
 
+// deviceIdleTimeout 是订阅设备没有活跃请求后释放名额的时长。节点仍在报告该用户
+// 在线 IP 时不会释放（见 SweepIdle），避免正在使用 VPN、但客户端还没刷新订阅的设备
+// 被误判为空闲。默认与旧面板 1.0.63+ 的 24 小时空闲窗口一致。
+const defaultDeviceIdleTimeout = 24 * time.Hour
+
+var deviceIdleTimeout = deviceIdleTimeoutFromEnv(os.Getenv("GOBOARD_DEVICE_IDLE_TTL"))
+
+func deviceIdleTimeoutFromEnv(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return defaultDeviceIdleTimeout
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d
+	}
+	if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	return defaultDeviceIdleTimeout
+}
+
 // Service 管理设备表和配额。并发登记在用户行 FOR UPDATE 下串行化。
 type Service struct {
 	store *store.Store
 	now   func() time.Time
+	// online 返回节点此刻仍在线的用户 IP 数；为 nil 时无法判断节点活跃。
+	online func() map[int64]int
 }
 
 // New 创建设备服务。now 为 nil 时使用系统时间。
 func New(s *store.Store) *Service { return &Service{store: s, now: time.Now} }
+
+// SetOnlineCounter 注入节点在线 IP 计数，供空闲清理跳过仍有连接的用户。
+func (s *Service) SetOnlineCounter(fn func() map[int64]int) {
+	if s != nil {
+		s.online = fn
+	}
+}
 
 // Decision 是订阅接口的结果。Blocked 为 true 时调用方下发 8 条设备超限提示节点。
 type Decision struct {
@@ -133,13 +166,16 @@ func (s *Service) BindLogin(ctx context.Context, userID, sessionID int64, client
 	})
 }
 
-// CheckSubscription 判断当前设备是否能拿到真实订阅。浏览器不登记设备；已踢出/
-// 主动退出的设备不会自动复活，只有重新登录才可能占用空闲名额。
+// CheckSubscription 判断当前设备是否能拿到真实订阅。浏览器不登记设备。
+// 因空闲超时或会话过期被释放的设备可以凭订阅令牌自动恢复；用户主动退出和管理员
+// 踢出的设备仍必须重新登录。
 func (s *Service) CheckSubscription(ctx context.Context, userID int64, ident Identity, ip, ua string) (Decision, error) {
 	if s == nil || s.store == nil || userID <= 0 {
 		return Decision{}, nil
 	}
-	if ident.Browser {
+	// 纯浏览器（没有显式设备标识）不登记，避免用户被自己的设备管理页挡住。
+	// App/Electron 等显式上报设备 ID 的请求即使 UA 像浏览器也按设备处理。
+	if ident.Browser && !ident.Explicit {
 		limit, err := s.limitFor(ctx, userID)
 		return Decision{Blocked: true, Limit: limit}, err
 	}
@@ -163,7 +199,25 @@ func (s *Service) CheckSubscription(ctx context.Context, userID int64, ident Ide
 		now := s.now().UTC().Truncate(time.Second)
 		if found {
 			if row.Status != StatusOnline {
-				out.Blocked = true
+				// 空闲释放（含登录会话自然过期）的行不占用名额，名额仍够时恢复。
+				// 主动退出和管理员踢出保留阻断，必须重新登录。
+				if row.Status != StatusLogout || !row.LogoutType.Valid || row.LogoutType.String != logoutIdle {
+					out.Blocked = true
+					return nil
+				}
+				if limit > 0 {
+					active, err := countActive(ctx, tx, userID, now)
+					if err != nil {
+						return err
+					}
+					if active >= limit {
+						out.Blocked = true
+						return nil
+					}
+				}
+				if err := reviveDevice(ctx, tx, row.ID, now, ident, service.Client{UserAgent: ua, IP: ip}, 0, logoutIdle); err != nil {
+					return err
+				}
 				return nil
 			}
 			// 心跳只刷新最近活跃，不创建/复活名额。
@@ -186,6 +240,53 @@ func (s *Service) CheckSubscription(ctx context.Context, userID int64, ident Ide
 		return err
 	})
 	return out, err
+}
+
+// EffectiveLimit returns the quota used by enforcement: user override, then
+// plan fallback, then 0 (unlimited). The raw user field is intentionally kept
+// separately for admin editing and backwards-compatible API fields.
+func (s *Service) EffectiveLimit(ctx context.Context, userID int64) (int64, error) {
+	if s == nil || s.store == nil || userID <= 0 {
+		return 0, nil
+	}
+	return s.limitFor(ctx, userID)
+}
+
+// EffectiveLimits resolves many users at once for list pages.
+func (s *Service) EffectiveLimits(ctx context.Context, userIDs []int64) (map[int64]int64, error) {
+	out := map[int64]int64{}
+	if s == nil || s.store == nil || len(userIDs) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(userIDs); start += 500 {
+		end := min(start+500, len(userIDs))
+		chunk := userIDs[start:end]
+		placeholders := "?" + strings.Repeat(",?", len(chunk)-1)
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.store.DB.QueryContext(ctx,
+			`SELECT u.id, COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, limit int64
+			if err := rows.Scan(&id, &limit); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = limit
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) limitFor(ctx context.Context, userID int64) (int64, error) {
@@ -256,19 +357,20 @@ type deviceRow struct {
 	SessionID     sql.NullInt64
 	CooldownUntil sql.NullTime
 	LogoutAt      sql.NullTime
+	LogoutType    sql.NullString
 	LoginAt       sql.NullTime
 	LastActiveAt  sql.NullTime
 }
 
 func findDevice(ctx context.Context, tx *sql.Tx, userID int64, deviceID string, forUpdate bool) (deviceRow, bool, error) {
-	q := `SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, login_at, last_active_at
+	q := `SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, logout_type, login_at, last_active_at
 	      FROM v2_user_devices WHERE user_id = ? AND device_id = ?`
 	if forUpdate {
 		q += ` FOR UPDATE`
 	}
 	var d deviceRow
 	err := tx.QueryRowContext(ctx, q, userID, deviceID).Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.Status,
-		&d.SessionID, &d.CooldownUntil, &d.LogoutAt, &d.LoginAt, &d.LastActiveAt)
+		&d.SessionID, &d.CooldownUntil, &d.LogoutAt, &d.LogoutType, &d.LoginAt, &d.LastActiveAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return deviceRow{}, false, nil
 	}
@@ -668,6 +770,57 @@ func (s *Service) managedBy(ctx context.Context, staffID, userID int64) (bool, e
 	return inviter.Valid && inviter.Int64 == staffID && !isAdmin && !isStaff, nil
 }
 
+// SweepIdle 释放长时间没有订阅请求的订阅设备。节点仍有该用户在线 IP 时保留，
+// 因为客户端只需要偶尔刷新订阅，连接中的流量不会经过面板 API。更新带条件，
+// 与刚到达的订阅请求竞争时不会把刚刷新过的设备关掉。
+func (s *Service) SweepIdle(ctx context.Context) error {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	cutoff := s.now().UTC().Add(-deviceIdleTimeout).Truncate(time.Second)
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT id, user_id FROM v2_user_devices
+		WHERE status IN (0, 1) AND session_id IS NULL
+		  AND COALESCE(last_active_at, created_at) <= ?
+		ORDER BY id LIMIT 10000`, cutoff)
+	if err != nil {
+		return err
+	}
+	var online map[int64]int
+	if s.online != nil {
+		online = s.online()
+	}
+	var ids []int64
+	for rows.Next() {
+		var id, userID int64
+		if err := rows.Scan(&id, &userID); err != nil {
+			rows.Close()
+			return err
+		}
+		if online[userID] > 0 {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	now := s.now().UTC().Truncate(time.Second)
+	for _, id := range ids {
+		if _, err := s.store.DB.ExecContext(ctx, `UPDATE v2_user_devices SET status = ?, session_id = NULL,
+			logout_at = ?, logout_type = ?, cooldown_until = NULL, updated_at = ?
+			WHERE id = ? AND status IN (0, 1) AND session_id IS NULL
+			  AND COALESCE(last_active_at, created_at) <= ?`,
+			StatusLogout, now, logoutIdle, now, id, cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SweepExpiredSessions 释放登录会话已自然过期的设备。订阅设备（没有 session_id）
 // 不会被清理；用户主动退出和踢出设备已经由会话/设备接口即时处理。
 func (s *Service) SweepExpiredSessions(ctx context.Context) error {
@@ -691,6 +844,10 @@ func (s *Service) SweepExpiredSessions(ctx context.Context) error {
 				return err
 			}
 			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
 		}
 		if err := rows.Close(); err != nil {
 			return err

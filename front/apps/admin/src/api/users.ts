@@ -23,6 +23,7 @@ export interface User {
   next_reset_at: string | null
   speed_limit: number | null
   device_limit: number | null
+  effective_device_limit: number | null
   balance: number
   commission_balance: number
   banned: boolean

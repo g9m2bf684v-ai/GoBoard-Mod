@@ -6,7 +6,10 @@ import (
 	"errors"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"goboard/internal/httpx"
 	"goboard/internal/online"
@@ -38,13 +41,22 @@ type Service struct {
 	nodes    *service.Nodes
 	tracker  *online.Tracker
 	now      func() time.Time
+
+	usersMu     sync.Mutex
+	usersCache  map[string]userCacheEntry
+	usersFlight singleflight.Group
 }
 
 func New(s *store.Store, settings *service.SettingsStore, nodes *service.Nodes, tracker *online.Tracker) *Service {
 	return &Service{store: s, settings: settings, nodes: nodes, tracker: tracker, now: time.Now}
 }
 
-func (s *Service) timeNow() time.Time { return s.now().UTC() }
+func (s *Service) timeNow() time.Time {
+	if s.now == nil {
+		return time.Now().UTC()
+	}
+	return s.now().UTC()
+}
 
 // NodeToken returns the current node-scoped token for the admin UI. The raw
 // shared node key is never returned.
@@ -181,10 +193,17 @@ func splitHostPortNode(raw string) string {
 	return raw
 }
 
+// maxAliveIPsPerUser 与 soga 的 IPList 解码上限一致，避免一个节点用超大
+// alive 列表占满在线状态内存。
+const maxAliveIPsPerUser = 256
+
 func parseAliveIPs(items []string) []netip.Addr {
-	out := make([]netip.Addr, 0, len(items))
-	seen := make(map[netip.Addr]struct{}, len(items))
+	out := make([]netip.Addr, 0, min(len(items), maxAliveIPsPerUser))
+	seen := make(map[netip.Addr]struct{}, min(len(items), maxAliveIPsPerUser))
 	for _, raw := range items {
+		if len(out) >= maxAliveIPsPerUser {
+			break
+		}
 		ip, err := netip.ParseAddr(splitHostPortNode(raw))
 		if err != nil {
 			continue

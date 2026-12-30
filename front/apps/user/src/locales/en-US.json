@@ -1,5 +1,6 @@
 {
   "IP": "IP",
+  "IP 在线": "Online IPs",
   "Telegram 讨论群": "Telegram group",
   "Telegram 账号 ID": "Telegram account ID",
   "{{code}} 的二维码": "QR code for {{code}}",
@@ -429,6 +430,7 @@
   "设备数增加 {{count}} 台_one": "{{count}} extra device",
   "设备数增加 {{count}} 台_other": "{{count}} extra devices",
   "设备管理": "Device management",
+  "设备配额": "Device quota",
   "访问 {{count}} 次": "Visits: {{count}}",
   "语言": "Language",
   "语言加载失败，请稍后重试": "Could not load the language. Please try again later.",

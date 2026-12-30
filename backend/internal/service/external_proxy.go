@@ -15,6 +15,8 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -141,13 +143,10 @@ func ensureExternalURLPublic(ctx context.Context, target *url.URL, allowPrivate 
 	return nil
 }
 
-func newExternalProxyHTTPClient(ctx context.Context, proxyURL string, timeout time.Duration, insecureTLS, allowPrivate bool) (*http.Client, error) {
-	transport, err := newExternalProxyTransport(ctx, proxyURL, timeout, allowPrivate)
+func newExternalProxyHTTPClient(ctx context.Context, proxyURL string, timeout time.Duration, allowPrivateProxy, allowPrivateTarget bool) (*http.Client, error) {
+	transport, err := getExternalProxyTransport(ctx, proxyURL, timeout, allowPrivateProxy, allowPrivateTarget)
 	if err != nil {
 		return nil, err
-	}
-	if insecureTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // admin-configured DoH endpoint
 	}
 	client := &http.Client{
 		Timeout:   timeout,
@@ -162,16 +161,123 @@ func newExternalProxyHTTPClient(ctx context.Context, proxyURL string, timeout ti
 			if req.URL.User != nil {
 				return errors.New("不支持的重定向认证")
 			}
-			return ensureExternalURLPublic(req.Context(), req.URL, allowPrivate)
+			return ensureExternalURLPublic(req.Context(), req.URL, allowPrivateTarget)
 		},
 	}
 	return client, nil
 }
 
-func newExternalProxyTransport(ctx context.Context, proxyURL string, timeout time.Duration, allowPrivate bool) (*http.Transport, error) {
+// externalProxyTransportCache reuses transports for the same proxy and policy.
+// Node-link proxies are not cached because their local SOCKS bridge can be
+// restarted on a new port when it becomes idle.
+const maxCachedProxyTransports = 32
+
+type externalProxyTransportKey struct {
+	proxy              string
+	timeout            time.Duration
+	allowPrivateProxy  bool
+	allowPrivateTarget bool
+}
+
+type externalProxyTransportEntry struct {
+	transport *http.Transport
+	lastUsed  time.Time
+}
+
+var externalProxyTransports = struct {
+	mu      sync.Mutex
+	entries map[externalProxyTransportKey]*externalProxyTransportEntry
+}{entries: map[externalProxyTransportKey]*externalProxyTransportEntry{}}
+
+func getExternalProxyTransport(ctx context.Context, proxyURL string, timeout time.Duration, allowPrivateProxy, allowPrivateTarget bool) (*http.Transport, error) {
+	normalized, err := normalizeProxyAddress(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	if isNodeLinkProxy(normalized) {
+		return newExternalProxyTransport(ctx, normalized, timeout, allowPrivateProxy, allowPrivateTarget)
+	}
+	key := externalProxyTransportKey{proxy: normalized, timeout: timeout, allowPrivateProxy: allowPrivateProxy, allowPrivateTarget: allowPrivateTarget}
+	now := time.Now()
+	externalProxyTransports.mu.Lock()
+	if entry := externalProxyTransports.entries[key]; entry != nil {
+		entry.lastUsed = now
+		transport := entry.transport
+		externalProxyTransports.mu.Unlock()
+		return transport, nil
+	}
+	externalProxyTransports.mu.Unlock()
+	transport, err := newExternalProxyTransport(ctx, normalized, timeout, allowPrivateProxy, allowPrivateTarget)
+	if err != nil {
+		return nil, err
+	}
+	externalProxyTransports.mu.Lock()
+	defer externalProxyTransports.mu.Unlock()
+	if entry := externalProxyTransports.entries[key]; entry != nil {
+		transport.CloseIdleConnections()
+		entry.lastUsed = now
+		return entry.transport, nil
+	}
+	for len(externalProxyTransports.entries) >= maxCachedProxyTransports {
+		var oldestKey externalProxyTransportKey
+		var oldest *externalProxyTransportEntry
+		for k, entry := range externalProxyTransports.entries {
+			if oldest == nil || entry.lastUsed.Before(oldest.lastUsed) {
+				oldestKey, oldest = k, entry
+			}
+		}
+		if oldest == nil {
+			break
+		}
+		oldest.transport.CloseIdleConnections()
+		delete(externalProxyTransports.entries, oldestKey)
+	}
+	externalProxyTransports.entries[key] = &externalProxyTransportEntry{transport: transport, lastUsed: now}
+	return transport, nil
+}
+
+func newExternalDialer(timeout time.Duration, allowPrivate bool) *net.Dialer {
 	dialer := &net.Dialer{Timeout: timeout}
+	if allowPrivate {
+		return dialer
+	}
+	dialer.Control = func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !publicnet.Allowed(addr.Unmap()) {
+			return publicnet.ErrPrivate
+		}
+		return nil
+	}
+	return dialer
+}
+
+// ensureProxyAddressAllowed rejects a private HTTP/SOCKS proxy host or node-link
+// target unless the caller explicitly enables private access.
+func ensureProxyAddressAllowed(ctx context.Context, proxyURL string, allowPrivate bool) error {
+	if allowPrivate || strings.TrimSpace(proxyURL) == "" {
+		return nil
+	}
+	if isNodeLinkProxy(proxyURL) {
+		input, err := parseExternalLink(proxyURL)
+		if err != nil {
+			return err
+		}
+		return ensureExternalHostPublic(ctx, input.Host, false)
+	}
+	u, err := url.Parse(proxyURL)
+	if err != nil || u.Hostname() == "" {
+		return errors.New("代理地址格式无效")
+	}
+	return ensureExternalHostPublic(ctx, u.Hostname(), false)
+}
+
+func newExternalProxyTransport(ctx context.Context, proxyURL string, timeout time.Duration, allowPrivateProxy, allowPrivateTarget bool) (*http.Transport, error) {
 	if strings.TrimSpace(proxyURL) == "" {
-		if allowPrivate {
+		if allowPrivateTarget {
 			base, ok := http.DefaultTransport.(*http.Transport)
 			if !ok {
 				base = &http.Transport{}
@@ -179,7 +285,7 @@ func newExternalProxyTransport(ctx context.Context, proxyURL string, timeout tim
 				base = base.Clone()
 			}
 			base.Proxy = nil
-			base.DialContext = dialer.DialContext
+			base.DialContext = newExternalDialer(timeout, true).DialContext
 			return base, nil
 		}
 		return publicnet.NewTransport(), nil
@@ -188,21 +294,28 @@ func newExternalProxyTransport(ctx context.Context, proxyURL string, timeout tim
 	if err != nil {
 		return nil, err
 	}
+	if err := ensureProxyAddressAllowed(ctx, normalized, allowPrivateProxy); err != nil {
+		return nil, err
+	}
 	if isNodeLinkProxy(normalized) {
 		local, err := acquireNodeLinkProxy(ctx, normalized)
 		if err != nil {
 			return nil, err
 		}
 		normalized = local
+		// The local bridge always listens on loopback; the original node host
+		// was already checked above and the target still obeys allowPrivateTarget.
+		allowPrivateProxy = true
 	}
 	u, err := url.Parse(normalized)
 	if err != nil || u.Hostname() == "" {
 		return nil, errors.New("代理地址格式无效")
 	}
+	proxyDialer := newExternalDialer(timeout, allowPrivateProxy)
 	if strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https") {
 		transport := &http.Transport{
 			Proxy:                 http.ProxyURL(u),
-			DialContext:           dialer.DialContext,
+			DialContext:           proxyDialer.DialContext,
 			ForceAttemptHTTP2:     true,
 			TLSHandshakeTimeout:   timeout,
 			ResponseHeaderTimeout: time.Minute,
@@ -211,7 +324,7 @@ func newExternalProxyTransport(ctx context.Context, proxyURL string, timeout tim
 		return transport, nil
 	}
 	if strings.EqualFold(u.Scheme, "socks5") || strings.EqualFold(u.Scheme, "socks5h") {
-		d, err := xproxy.FromURL(u, dialer)
+		d, err := xproxy.FromURL(u, proxyDialer)
 		if err != nil {
 			return nil, fmt.Errorf("无法创建 SOCKS5 dialer：%w", err)
 		}
@@ -222,7 +335,7 @@ func newExternalProxyTransport(ctx context.Context, proxyURL string, timeout tim
 			IdleConnTimeout:     time.Minute,
 		}
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if !allowPrivate {
+			if !allowPrivateTarget {
 				host, _, err := net.SplitHostPort(addr)
 				if err != nil {
 					return nil, err
@@ -282,11 +395,10 @@ func lookupExternalDoH(ctx context.Context, endpoint, proxyURL, host string, qty
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, externalDoHTimeout)
 	defer cancel()
-	client, err := newExternalProxyHTTPClient(reqCtx, proxyURL, externalDoHTimeout, true, allowPrivate)
+	client, err := newExternalProxyHTTPClient(reqCtx, proxyURL, externalDoHTimeout, allowPrivate, allowPrivate)
 	if err != nil {
 		return nil, err
 	}
-	defer client.CloseIdleConnections()
 
 	var failures []string
 	if ips, err := lookupExternalDoHJSON(reqCtx, client, base, host, qtype); err == nil && len(ips) > 0 {
@@ -466,6 +578,9 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 	if err != nil {
 		return nil, err
 	}
+	if err := ensureProxyAddressAllowed(ctx, proxyURL, input.AllowPrivate); err != nil {
+		return nil, err
+	}
 	dohURL := strings.TrimSpace(input.ProxyDNSURL)
 	if dohURL != "" {
 		if _, err := normalizeDoHURL(dohURL, input.AllowPrivate); err != nil {
@@ -494,7 +609,7 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 		}
 		return &ExternalProxyTestResult{OK: true, LatencyMS: latency, IP: ip}, nil
 	}
-	conn, proxyErr, dialErr := dialExternalTargetViaProxy(probeCtx, proxyURL, externalProxyControlTarget, externalProxyDialTimeout)
+	conn, proxyErr, dialErr := dialExternalTargetViaProxy(probeCtx, proxyURL, externalProxyControlTarget, externalProxyDialTimeout, input.AllowPrivate)
 	latency := time.Since(start).Milliseconds()
 	if conn != nil {
 		_ = conn.Close()
@@ -509,7 +624,7 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 	return &ExternalProxyTestResult{OK: true, LatencyMS: latency}, nil
 }
 
-func dialExternalTargetViaProxy(ctx context.Context, proxyURL, target string, timeout time.Duration) (net.Conn, bool, error) {
+func dialExternalTargetViaProxy(ctx context.Context, proxyURL, target string, timeout time.Duration, allowPrivate bool) (net.Conn, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -522,12 +637,15 @@ func dialExternalTargetViaProxy(ctx context.Context, proxyURL, target string, ti
 	if err != nil {
 		return nil, true, err
 	}
+	if err := ensureProxyAddressAllowed(ctx, normalized, allowPrivate); err != nil {
+		return nil, true, err
+	}
 	if isNodeLinkProxy(normalized) {
 		local, err := acquireNodeLinkProxy(ctx, normalized)
 		if err != nil {
 			return nil, true, err
 		}
-		conn, err := dialExternalSOCKS5(ctx, local, target, timeout)
+		conn, err := dialExternalSOCKS5(ctx, local, target, timeout, true)
 		return conn, err != nil, err
 	}
 	u, err := url.Parse(normalized)
@@ -536,16 +654,16 @@ func dialExternalTargetViaProxy(ctx context.Context, proxyURL, target string, ti
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "socks5", "socks5h":
-		conn, err := dialExternalSOCKS5(ctx, u, target, timeout)
+		conn, err := dialExternalSOCKS5(ctx, u, target, timeout, allowPrivate)
 		return conn, err != nil, err
 	case "http", "https":
-		return dialExternalHTTPProxy(ctx, u, target, timeout)
+		return dialExternalHTTPProxy(ctx, u, target, timeout, allowPrivate)
 	default:
 		return nil, true, errors.New("不支持的代理协议")
 	}
 }
 
-func dialExternalSOCKS5(ctx context.Context, proxyURL any, target string, timeout time.Duration) (net.Conn, error) {
+func dialExternalSOCKS5(ctx context.Context, proxyURL any, target string, timeout time.Duration, allowPrivate bool) (net.Conn, error) {
 	var u *url.URL
 	switch value := proxyURL.(type) {
 	case string:
@@ -559,7 +677,7 @@ func dialExternalSOCKS5(ctx context.Context, proxyURL any, target string, timeou
 	default:
 		return nil, errors.New("SOCKS5 代理地址格式无效")
 	}
-	d, err := xproxy.FromURL(u, &net.Dialer{Timeout: timeout})
+	d, err := xproxy.FromURL(u, newExternalDialer(timeout, allowPrivate))
 	if err != nil {
 		return nil, fmt.Errorf("无法创建 SOCKS5 dialer：%w", err)
 	}
@@ -571,7 +689,7 @@ func dialExternalSOCKS5(ctx context.Context, proxyURL any, target string, timeou
 	return d.Dial("tcp", target)
 }
 
-func dialExternalHTTPProxy(ctx context.Context, u *url.URL, target string, timeout time.Duration) (net.Conn, bool, error) {
+func dialExternalHTTPProxy(ctx context.Context, u *url.URL, target string, timeout time.Duration, allowPrivate bool) (net.Conn, bool, error) {
 	proxyAddr := u.Host
 	if u.Port() == "" {
 		if strings.EqualFold(u.Scheme, "https") {
@@ -584,11 +702,12 @@ func dialExternalHTTPProxy(ctx context.Context, u *url.URL, target string, timeo
 	defer cancel()
 	var conn net.Conn
 	var err error
+	dialer := newExternalDialer(timeout, allowPrivate)
 	if strings.EqualFold(u.Scheme, "https") {
-		d := tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout}, Config: &tls.Config{ServerName: u.Hostname()}}
+		d := tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: u.Hostname()}}
 		conn, err = d.DialContext(pctx, "tcp", proxyAddr)
 	} else {
-		conn, err = (&net.Dialer{Timeout: timeout}).DialContext(pctx, "tcp", proxyAddr)
+		conn, err = dialer.DialContext(pctx, "tcp", proxyAddr)
 	}
 	if err != nil {
 		return nil, true, fmt.Errorf("无法连接 HTTP 代理：%w", err)

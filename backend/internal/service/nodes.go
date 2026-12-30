@@ -169,12 +169,12 @@ func (n *Nodes) loadUsers(ctx context.Context, server *db.Server, groupIDs []int
 		args[i] = id
 	}
 	rows, err := n.store.DB.QueryContext(ctx, `
-		SELECT id, uuid, COALESCE(speed_limit, 0), COALESCE(device_limit, 0)
-		FROM user
-		WHERE plan_id IN (SELECT id FROM plan WHERE group_id IN (`+placeholders(len(args))+`))
-		  AND NOT banned AND upload + download < traffic_limit
-		  AND (expired_at IS NULL OR expired_at > UTC_TIMESTAMP())
-		ORDER BY id`, args...)
+		SELECT u.id, u.uuid, COALESCE(u.speed_limit, 0), COALESCE(u.device_limit, p.device_limit, 0)
+		FROM user u LEFT JOIN plan p ON p.id = u.plan_id
+		WHERE u.plan_id IN (SELECT id FROM plan WHERE group_id IN (`+placeholders(len(args))+`))
+		  AND NOT u.banned AND u.upload + u.download < u.traffic_limit
+		  AND (u.expired_at IS NULL OR u.expired_at > UTC_TIMESTAMP())
+		ORDER BY u.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -465,9 +465,15 @@ func (n *Nodes) SetAlive(ctx context.Context, server *db.Server, items []AliveIP
 	}
 	alive := map[int64][]netip.Addr{}
 	for _, item := range items {
-		if allowed[item.ID] && len(item.IPs) > 0 {
-			alive[item.ID] = item.IPs
+		if !allowed[item.ID] || len(item.IPs) == 0 {
+			continue
 		}
+		ips := item.IPs
+		// 兼容直接构造的调用方（v2node）；列表上限与 soga 的 IPList 解码一致。
+		if len(ips) > maxIPsPerUser {
+			ips = ips[:maxIPsPerUser]
+		}
+		alive[item.ID] = ips
 	}
 	n.tracker.SetAlive(server.ID, alive)
 	n.lastOnline.record(slices.Collect(maps.Keys(alive)), func(id int64) int64 { return id })

@@ -12,7 +12,7 @@ import { I18n, t } from "@goboard/shared/lib/i18n"
 import { Selections, type Selection } from "@goboard/shared/lib/list-state"
 import { Money } from "@goboard/shared/lib/money"
 import { ReturnPath } from "@goboard/shared/lib/return-path"
-import { Traffic } from "@goboard/shared/lib/units"
+import { Limit, Traffic } from "@goboard/shared/lib/units"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -268,12 +268,16 @@ export function UsersPage() {
                     ),
                 },
                 {
-                  header: t("在线设备"),
+                  header: t("IP 在线"),
                   key: "online_devices",
                   sortable: true,
                   cell: (user) => (
                     <span className="inline-block min-w-16">
-                      {`${I18n.number(user.online_devices)} / ${user.device_limit === null ? t("不限") : I18n.number(user.device_limit)}`}
+                      {`${I18n.number(user.online_devices)} / ${
+                        user.effective_device_limit === null
+                          ? t("不限")
+                          : Limit.devices(user.effective_device_limit)
+                      }`}
                     </span>
                   ),
                 },
@@ -446,7 +450,7 @@ export function UsersPage() {
                               : `${t("剩余")} ${Traffic.format(remaining)}`}
                           </span>
                           <span>
-                            {t("在线设备")}{" "}
+                            {t("IP 在线")}{" "}
                             {I18n.number(user.online_devices)}
                           </span>
                         </>

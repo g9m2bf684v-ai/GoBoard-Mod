@@ -2,6 +2,8 @@ package guard
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -238,5 +240,27 @@ func TestParseClashALPNString(t *testing.T) {
 	}
 	if got := nodes[0].Client.ALPN; len(got) != 2 || got[0] != "h2" || got[1] != "http/1.1" {
 		t.Fatalf("ALPN = %v", got)
+	}
+}
+
+func TestParseClashRejectsAliasBomb(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("proxies: []\n")
+	b.WriteString("a0: &a0 [1,1,1,1,1,1,1,1,1,1]\n")
+	for i := 1; i <= 8; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [", i, i)
+		for j := 0; j < 10; j++ {
+			fmt.Fprintf(&b, "*a%d,", i-1)
+		}
+		b.WriteString("]\n")
+	}
+	start := time.Now()
+	if _, err := ParseClash([]byte(b.String())); err == nil {
+		t.Fatal("YAML alias bomb was accepted")
+	} else if !strings.Contains(err.Error(), "展开别名后的内容过多") && !strings.Contains(err.Error(), "嵌套层级过多") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("alias bomb check took %s", elapsed)
 	}
 }

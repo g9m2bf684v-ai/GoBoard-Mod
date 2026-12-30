@@ -37,8 +37,8 @@ func TestCheckSubscriptionBlocksNewDeviceAtLimit(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id = ?`)).WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"limit"}).AddRow(int64(1)))
-	mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
-		WithArgs(int64(7), ident.ID).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "login_at", "last_active_at"}))
+	mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, logout_type, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
+		WithArgs(int64(7), ident.ID).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "logout_type", "login_at", "last_active_at"}))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COUNT(*) FROM v2_user_devices WHERE user_id = ? AND (status IN (0, 1) OR (cooldown_until IS NOT NULL AND cooldown_until > ?))`)).
 		WithArgs(int64(7), now).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(1)))
 	mock.ExpectCommit()
@@ -64,9 +64,9 @@ func TestCheckSubscriptionAllowsRegisteredDeviceEvenAtLimit(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id = ?`)).WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"limit"}).AddRow(int64(1)))
-	mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
-		WithArgs(int64(7), ident.ID).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "login_at", "last_active_at"}).
-		AddRow(int64(3), int64(7), "MacBook", "macos", int64(1), nil, nil, nil, nil, nil))
+	mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, logout_type, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
+		WithArgs(int64(7), ident.ID).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "logout_type", "login_at", "last_active_at"}).
+		AddRow(int64(3), int64(7), "MacBook", "macos", int64(1), nil, nil, nil, nil, nil, nil))
 	mock.ExpectExec(`UPDATE v2_user_devices SET last_active_at = \? WHERE id = \?`).WithArgs(now, int64(3)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -131,8 +131,8 @@ func TestBindLoginRegistersNewDeviceUnderLock(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id = ?`)).WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"limit"}).AddRow(int64(2)))
-	mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
-		WithArgs(int64(7), "device-login-1234").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "login_at", "last_active_at"}))
+	mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, logout_type, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
+		WithArgs(int64(7), "device-login-1234").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "logout_type", "login_at", "last_active_at"}))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COUNT(*) FROM v2_user_devices WHERE user_id = ? AND (status IN (0, 1) OR (cooldown_until IS NOT NULL AND cooldown_until > ?))`)).
 		WithArgs(int64(7), now).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(0)))
 	mock.ExpectExec(`(?s)INSERT INTO v2_user_devices.*`).
@@ -195,5 +195,152 @@ func TestSweepExpiredSessionsReleasesDevices(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCheckSubscriptionRevivesIdleDevice(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	ident := Identity{ID: "device-12345678", Name: "MacBook", Platform: "macos"}
+	now := svc.now()
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM user WHERE id = ? FOR UPDATE`)).WithArgs(int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id = ?`)).WithArgs(int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"limit"}).AddRow(int64(1)))
+	mock.ExpectQuery(`(?s)`+regexp.QuoteMeta(`SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, logout_type, login_at, last_active_at`)).
+		WithArgs(int64(7), ident.ID).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "logout_type", "login_at", "last_active_at"}).
+		AddRow(int64(4), int64(7), "MacBook", "macos", int64(StatusLogout), nil, nil, now, "idle", now, now))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COUNT(*) FROM v2_user_devices WHERE user_id = ? AND (status IN (0, 1) OR (cooldown_until IS NOT NULL AND cooldown_until > ?))`)).
+		WithArgs(int64(7), now).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(0)))
+	mock.ExpectExec(`(?s)UPDATE v2_user_devices SET status = 1, session_id = NULLIF\(\?, 0\), name = \?, platform = \?`).
+		WithArgs(int64(0), "MacBook", "macos", "ClashX/1.0", "203.0.113.5", now, now, now, int64(4)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	decision, err := svc.CheckSubscription(context.Background(), 7, ident, "203.0.113.5", "ClashX/1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Blocked {
+		t.Fatalf("idle device should revive, got %+v", decision)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckSubscriptionDoesNotReviveManualLogout(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	ident := Identity{ID: "device-12345678", Name: "MacBook", Platform: "macos"}
+	now := svc.now()
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM user WHERE id = ? FOR UPDATE`)).WithArgs(int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id = ?`)).WithArgs(int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"limit"}).AddRow(int64(1)))
+	mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, logout_type, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
+		WithArgs(int64(7), ident.ID).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "logout_type", "login_at", "last_active_at"}).
+		AddRow(int64(4), int64(7), "MacBook", "macos", int64(StatusLogout), nil, nil, now, "manual", now, now))
+	mock.ExpectCommit()
+
+	decision, err := svc.CheckSubscription(context.Background(), 7, ident, "203.0.113.5", "ClashX/1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !decision.Blocked {
+		t.Fatalf("manual logout must stay blocked, got %+v", decision)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSweepIdleSkipsUsersStillOnlineAtNodes(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	now := svc.now()
+	cutoff := now.Add(-deviceIdleTimeout)
+	svc.online = func() map[int64]int { return map[int64]int{5: 2} }
+
+	mock.ExpectQuery(`(?s)SELECT id, user_id FROM v2_user_devices\s+WHERE status IN \(0, 1\) AND session_id IS NULL`).
+		WithArgs(cutoff).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id"}).AddRow(int64(1), int64(5)).AddRow(int64(2), int64(6)))
+	mock.ExpectExec(`(?s)UPDATE v2_user_devices SET status = \?, session_id = NULL,\s+logout_at = \?, logout_type = \?, cooldown_until = NULL, updated_at = \?`).
+		WithArgs(StatusLogout, now, logoutIdle, now, int64(2), cutoff).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := svc.SweepIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckSubscriptionRegistersExplicitDeviceEvenWithBrowserUA(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	ident := Identity{ID: "electron-device-01", Name: "Desktop", Platform: "windows", Explicit: true, Browser: true}
+	now := svc.now()
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM user WHERE id = ? FOR UPDATE`)).WithArgs(int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id = ?`)).WithArgs(int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"limit"}).AddRow(int64(1)))
+	mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, logout_type, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
+		WithArgs(int64(7), ident.ID).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "logout_type", "login_at", "last_active_at"}))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COUNT(*) FROM v2_user_devices WHERE user_id = ? AND (status IN (0, 1) OR (cooldown_until IS NOT NULL AND cooldown_until > ?))`)).
+		WithArgs(int64(7), now).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(0)))
+	mock.ExpectExec(`(?s)INSERT INTO v2_user_devices.*`).
+		WithArgs(int64(7), ident.ID, int64(0), "Desktop", "windows", "Mozilla/5.0 Electron/30", "203.0.113.5", "subscription", now, now).
+		WillReturnResult(sqlmock.NewResult(60, 1))
+	mock.ExpectCommit()
+
+	decision, err := svc.CheckSubscription(context.Background(), 7, ident, "203.0.113.5", "Mozilla/5.0 Electron/30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Blocked {
+		t.Fatalf("explicit device must be registered, got %+v", decision)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeviceIdleTTLEnvParsing(t *testing.T) {
+	if got := deviceIdleTimeoutFromEnv(""); got != defaultDeviceIdleTimeout {
+		t.Fatalf("default idle = %s", got)
+	}
+	if got := deviceIdleTimeoutFromEnv("2h"); got != 2*time.Hour {
+		t.Fatalf("idle = %s", got)
+	}
+	if got := deviceIdleTimeoutFromEnv("3600"); got != time.Hour {
+		t.Fatalf("idle seconds = %s", got)
+	}
+}
+
+func TestEffectiveLimitUsesPlanFallback(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id = ?`)).
+		WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows([]string{"limit"}).AddRow(int64(5)))
+	limit, err := svc.EffectiveLimit(context.Background(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit != 5 {
+		t.Fatalf("limit = %d", limit)
+	}
+}
+
+func TestEffectiveLimitsBatch(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT u.id, COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id IN (?,?)`)).
+		WithArgs(int64(7), int64(8)).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "limit"}).AddRow(int64(7), int64(5)).AddRow(int64(8), int64(0)))
+	limits, err := svc.EffectiveLimits(context.Background(), []int64{7, 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limits[7] != 5 || limits[8] != 0 {
+		t.Fatalf("limits = %+v", limits)
 	}
 }

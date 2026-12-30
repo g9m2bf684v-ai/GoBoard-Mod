@@ -25,12 +25,44 @@ import (
 )
 
 const (
-	nodeProxyBridgeIdle         = 12 * time.Minute
 	nodeProxyBridgeSweepEvery   = time.Minute
 	nodeProxyBridgeStartTimeout = 15 * time.Second
-	nodeProxyBridgeMaxProcesses = 16
 	nodeProxyBridgeLogMax       = 4096
+	defaultProxyBridgeIdle      = 3 * time.Minute
+	defaultProxyBridgeMaxProcs  = 6
 )
+
+// Override the bridge memory/process budget without changing the default.
+var (
+	nodeProxyBridgeIdle         = proxyBridgeIdleTTLFromEnv(os.Getenv("GOBOARD_PROXY_BRIDGE_IDLE_TTL"))
+	nodeProxyBridgeMaxProcesses = proxyBridgeMaxProcessesFromEnv(os.Getenv("GOBOARD_PROXY_BRIDGE_MAX_PROCS"))
+)
+
+func proxyBridgeMaxProcessesFromEnv(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return defaultProxyBridgeMaxProcs
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return defaultProxyBridgeMaxProcs
+	}
+	return n
+}
+
+func proxyBridgeIdleTTLFromEnv(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return defaultProxyBridgeIdle
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d
+	}
+	if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	return defaultProxyBridgeIdle
+}
 
 type nodeProxyBridgeLog struct {
 	mu  sync.Mutex

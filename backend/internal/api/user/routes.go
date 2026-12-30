@@ -104,19 +104,20 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 }
 
 type subscription struct {
-	Status        service.UserStatus `json:"status"`
-	PlanID        *int64             `json:"plan_id"`
-	PlanName      *string            `json:"plan_name"`
-	DisplayName   string             `json:"display_name"`
-	Upload        int64              `json:"upload"`
-	Download      int64              `json:"download"`
-	TrafficLimit  int64              `json:"traffic_limit"`
-	ExpiredAt     *time.Time         `json:"expired_at"`
-	NextResetAt   *time.Time         `json:"next_reset_at"`
-	SpeedLimit    *int32             `json:"speed_limit"`
-	DeviceLimit   *int32             `json:"device_limit"`
-	OnlineDevices int                `json:"online_devices"`
-	Balance       int64              `json:"balance"`
+	Status               service.UserStatus `json:"status"`
+	PlanID               *int64             `json:"plan_id"`
+	PlanName             *string            `json:"plan_name"`
+	DisplayName          string             `json:"display_name"`
+	Upload               int64              `json:"upload"`
+	Download             int64              `json:"download"`
+	TrafficLimit         int64              `json:"traffic_limit"`
+	ExpiredAt            *time.Time         `json:"expired_at"`
+	NextResetAt          *time.Time         `json:"next_reset_at"`
+	SpeedLimit           *int32             `json:"speed_limit"`
+	DeviceLimit          *int32             `json:"device_limit"`
+	EffectiveDeviceLimit int64              `json:"effective_device_limit"`
+	OnlineDevices        int                `json:"online_devices"`
+	Balance              int64              `json:"balance"`
 	// SubscribeURL 是完整地址；没有设置网址时只有路径，由前端补上当前域名
 	SubscribeURL string `json:"subscribe_url"`
 }
@@ -127,10 +128,20 @@ func (h *Handler) subscription(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	effective := int64(0)
+	if h.Devices != nil {
+		effective, err = h.Devices.EffectiveLimit(c.Request.Context(), u.ID)
+		if err != nil {
+			return nil, err
+		}
+	} else if u.DeviceLimit != nil {
+		effective = int64(*u.DeviceLimit)
+	}
 	out := subscription{
 		Status: service.StatusOf(u, time.Now()), PlanID: u.PlanID, Upload: u.Upload, Download: u.Download, TrafficLimit: u.TrafficLimit,
 		ExpiredAt: u.ExpiredAt, NextResetAt: u.NextResetAt, SpeedLimit: u.SpeedLimit, DeviceLimit: u.DeviceLimit,
-		OnlineDevices: h.Tracker.Devices(u.ID), Balance: u.Balance, SubscribeURL: h.subscribeURL(u.SubscribeToken), DisplayName: name,
+		EffectiveDeviceLimit: effective,
+		OnlineDevices:        h.Tracker.Devices(u.ID), Balance: u.Balance, SubscribeURL: h.subscribeURL(u.SubscribeToken), DisplayName: name,
 	}
 	if name != "" {
 		out.PlanName = &name

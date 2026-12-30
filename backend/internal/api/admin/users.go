@@ -14,38 +14,45 @@ import (
 )
 
 type user struct {
-	ID                int64              `json:"id"`
-	Version           int32              `json:"version"`
-	Email             string             `json:"email"`
-	PlanID            *int64             `json:"plan_id"`
-	PlanName          *string            `json:"plan_name"`
-	GroupName         *string            `json:"group_name"`
-	Upload            int64              `json:"upload"`
-	Download          int64              `json:"download"`
-	TrafficLimit      int64              `json:"traffic_limit"`
-	ExpiredAt         *time.Time         `json:"expired_at"`
-	NextResetAt       *time.Time         `json:"next_reset_at"`
-	SpeedLimit        *int32             `json:"speed_limit"`
-	DeviceLimit       *int32             `json:"device_limit"`
-	Balance           int64              `json:"balance"`
-	CommissionBalance int64              `json:"commission_balance"`
-	Banned            bool               `json:"banned"`
-	IsAdmin           bool               `json:"is_admin"`
-	Status            service.UserStatus `json:"status"`
-	OnlineDevices     int                `json:"online_devices"`
-	Remarks           string             `json:"remarks"`
-	LastLoginAt       *time.Time         `json:"last_login_at"`
-	LastOnlineAt      *time.Time         `json:"last_online_at"`
-	CreatedAt         time.Time          `json:"created_at"`
+	ID                   int64              `json:"id"`
+	Version              int32              `json:"version"`
+	Email                string             `json:"email"`
+	PlanID               *int64             `json:"plan_id"`
+	PlanName             *string            `json:"plan_name"`
+	GroupName            *string            `json:"group_name"`
+	Upload               int64              `json:"upload"`
+	Download             int64              `json:"download"`
+	TrafficLimit         int64              `json:"traffic_limit"`
+	ExpiredAt            *time.Time         `json:"expired_at"`
+	NextResetAt          *time.Time         `json:"next_reset_at"`
+	SpeedLimit           *int32             `json:"speed_limit"`
+	DeviceLimit          *int32             `json:"device_limit"`
+	EffectiveDeviceLimit *int64             `json:"effective_device_limit"`
+	Balance              int64              `json:"balance"`
+	CommissionBalance    int64              `json:"commission_balance"`
+	Banned               bool               `json:"banned"`
+	IsAdmin              bool               `json:"is_admin"`
+	Status               service.UserStatus `json:"status"`
+	OnlineDevices        int                `json:"online_devices"`
+	Remarks              string             `json:"remarks"`
+	LastLoginAt          *time.Time         `json:"last_login_at"`
+	LastOnlineAt         *time.Time         `json:"last_online_at"`
+	CreatedAt            time.Time          `json:"created_at"`
 }
 
 func (h *Handler) newUser(row *db.UsersWithPlanRow) user {
+	return h.newUserWithDevices(row, h.Tracker.Devices(row.User.ID))
+}
+
+// newUserWithDevices 接收预先算好的在线数，列表页一次遍历在线状态后复用，避免每个用户
+// 都重新扫描全部节点和在线 IP。
+func (h *Handler) newUserWithDevices(row *db.UsersWithPlanRow, onlineDevices int) user {
 	u := &row.User
 	out := user{
 		ID: u.ID, Version: u.Version, Email: u.Email, PlanID: u.PlanID, Upload: u.Upload, Download: u.Download, TrafficLimit: u.TrafficLimit,
 		ExpiredAt: u.ExpiredAt, NextResetAt: u.NextResetAt, SpeedLimit: u.SpeedLimit, DeviceLimit: u.DeviceLimit,
 		Balance: u.Balance, CommissionBalance: u.CommissionBalance, Banned: u.Banned, IsAdmin: u.IsAdmin,
-		Status: service.StatusOf(u, time.Now()), OnlineDevices: h.Tracker.Devices(u.ID), Remarks: u.Remarks,
+		Status: service.StatusOf(u, time.Now()), OnlineDevices: onlineDevices, Remarks: u.Remarks,
 		LastLoginAt: u.LastLoginAt, LastOnlineAt: u.LastOnlineAt, CreatedAt: u.CreatedAt,
 	}
 	if u.PlanID != nil {
@@ -79,8 +86,16 @@ func (h *Handler) userByID(c *gin.Context, id int64) (any, error) {
 		return nil, err
 	}
 	u := &d.User
+	out := h.newUser(&d.UsersWithPlanRow)
+	if h.Devices != nil {
+		limit, limitErr := h.Devices.EffectiveLimit(c.Request.Context(), id)
+		if limitErr != nil {
+			return nil, limitErr
+		}
+		out.EffectiveDeviceLimit = &limit
+	}
 	return userDetail{
-		user: h.newUser(&d.UsersWithPlanRow), UUID: u.Uuid, Discount: u.Discount, CommissionMode: service.CommissionMode(u.CommissionMode),
+		user: out, UUID: u.Uuid, Discount: u.Discount, CommissionMode: service.CommissionMode(u.CommissionMode),
 		CommissionRate: u.CommissionRate, InviterID: u.InviterID, InviterEmail: d.InviterEmail, InviteeCount: d.InviteeCount,
 		TelegramID: u.TelegramID, RemindExpire: u.RemindExpire, RemindTraffic: u.RemindTraffic, LastResetAt: u.LastResetAt,
 		ResetCount: u.ResetCount, SubscribeURL: h.Settings.Get().SubscribeURL(u.SubscribeToken), IsStaff: d.IsStaff, PubID: d.PubID,
@@ -130,8 +145,25 @@ func (h *Handler) listUsers(c *gin.Context) (any, error) {
 		return nil, err
 	}
 	items := make([]user, len(rows))
+	counts := h.Tracker.DeviceCounts()
+	ids := make([]int64, len(rows))
 	for i := range rows {
-		items[i] = h.newUser(&rows[i])
+		ids[i] = rows[i].User.ID
+	}
+	limits := map[int64]int64{}
+	if h.Devices != nil {
+		resolved, limitErr := h.Devices.EffectiveLimits(c.Request.Context(), ids)
+		if limitErr != nil {
+			return nil, limitErr
+		}
+		limits = resolved
+	}
+	for i := range rows {
+		items[i] = h.newUserWithDevices(&rows[i], counts[rows[i].User.ID])
+		if h.Devices != nil {
+			limit := limits[rows[i].User.ID]
+			items[i].EffectiveDeviceLimit = &limit
+		}
 	}
 	return httpx.List[user]{Items: items, Total: total}, nil
 }

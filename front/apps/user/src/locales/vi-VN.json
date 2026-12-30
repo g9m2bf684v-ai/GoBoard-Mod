@@ -1,5 +1,6 @@
 {
   "IP": "IP",
+  "IP 在线": "IP trực tuyến",
   "Telegram 讨论群": "Nhóm Telegram",
   "Telegram 账号 ID": "ID tài khoản Telegram",
   "{{code}} 的二维码": "Mã QR của {{code}}",
@@ -419,6 +420,7 @@
   "设备数": "Số thiết bị",
   "设备数增加 {{count}} 台": "Thêm {{count}} thiết bị",
   "设备管理": "Quản lý thiết bị",
+  "设备配额": "Hạn mức thiết bị",
   "访问 {{count}} 次": "{{count}} lượt truy cập",
   "语言": "Ngôn ngữ",
   "语言加载失败，请稍后重试": "Không tải được ngôn ngữ. Vui lòng thử lại sau.",

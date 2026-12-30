@@ -73,6 +73,7 @@ export class Limit {
   }
 
   static devices(count: number | null): string {
-    return count === null ? t("不限") : t("{{count}} 台", { count })
+    // 节点契约和面板都把 0 当作不限；旧数据可能仍存着 0。
+    return count === null || count <= 0 ? t("不限") : t("{{count}} 台", { count })
   }
 }

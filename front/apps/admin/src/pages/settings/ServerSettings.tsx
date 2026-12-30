@@ -94,12 +94,12 @@ export function ServerSettings(props: GroupProps<"server">) {
         <Section title={t("设备限制")}>
           <SwitchField
             fieldClassName="sm:col-span-2"
-            label={t("仅由面板执行设备数量限制")}
+            label={t("仅由面板执行设备配额（节点不限制在线 IP）")}
             {...fields.checked("disable_node_device_limit")}
           />
           <p className="text-sm text-muted-foreground sm:col-span-2">
             {t(
-              "开启后，节点仍接收用户列表，但 device_limit 下发为 0；由面板的 v2_user_devices 计数并通过 8 条提示节点引导用户到设备管理。关闭则恢复向节点下发套餐设备上限。"
+              "开启后，面板仍按 v2_user_devices 执行设备配额，超出时下发 8 条提示节点；但向 soga/v2node 下发的 device_limit 为 0，节点不限制同一用户的在线 IP 数。关闭后节点按套餐设备上限限制在线 IP（同一 IP 经多个节点会去重，IPv4 与 IPv6 分别计数）。"
             )}
           </p>
         </Section>

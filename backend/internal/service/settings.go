@@ -362,7 +362,7 @@ func (s *ExternalSettings) normalize() error {
 	}
 	if err := firstError(
 		inRange("外部节点扫描周期", int64(s.ScanIntervalSeconds), 60, 86400),
-		inRange("外部节点健康检查周期", int64(s.HealthIntervalSeconds), 15, 3600),
+		inRange("外部节点健康检查周期", int64(s.HealthIntervalSeconds), 60, 3600),
 		inRange("外部节点超时时间", int64(s.TimeoutMillis), 500, 30000),
 		inRange("外部节点并发数", int64(s.MaxConcurrency), 1, 16),
 	); err != nil {
@@ -758,8 +758,8 @@ func (s *SafeSettings) CaptchaSiteKey() string {
 // apiPaths 是后端接口和静态文件占用的第一段路径。
 var apiPaths = []string{"api", "node", "healthz", "assets", "admin", "staff"}
 
-// userPages 是用户端页面的第一段路径，与 front/apps/user/src/App.tsx 一致，由测试检查。
-var userPages = []string{"", "login", "logout", "register", "forgot-password", "mail-login", "servers", "account", "notices", "knowledge", "tickets", "plans", "orders", "invites", "gift-cards", "traffic"}
+// userPages 是用户端页面的第一段路径，与 front/apps/user/src/App.tsx 的路由保持一致。
+var userPages = []string{"", "login", "logout", "register", "forgot-password", "mail-login", "servers", "account", "notices", "knowledge", "tickets", "plans", "orders", "invites", "gift-cards", "traffic", "devices"}
 
 // IsUserPage 判断第一段路径是否属于用户端页面。
 func IsUserPage(first string) bool { return slices.Contains(userPages, first) }
@@ -1219,14 +1219,23 @@ func (s *SettingsStore) ResetAdminAccess(ctx context.Context) error {
 	return s.Update(ctx, "safe", json.RawMessage(`{"admin_path":"","admin_host":"","site_host_only":false}`))
 }
 
+// adminSessionScopeChanged reports whether the admin origin/path scope changed.
+// Both a host change and a path change leave old browser storage or old URLs
+// usable by custom HTML, so both must revoke other admin sessions.
+func adminSessionScopeChanged(old, next *Settings) bool {
+	hostChanged := next.Safe.AdminHost != "" && next.Safe.AdminHost != old.Safe.AdminHost
+	pathChanged := next.Safe.AdminPath != old.Safe.AdminPath
+	return hostChanged || pathChanged
+}
+
 // UpdateBy 由管理员 operator 修改一组设置，check 是额外的检查，参数是修改前后的全部设置。
-// 更换后台域名时注销其他后台会话：原域名的浏览器存储里留有登录令牌，自定义 HTML 仍能读到。
+// 更换后台域名或后台路径时注销其他后台会话：旧地址/旧域名的浏览器存储里仍留有登录令牌。
 func (s *SettingsStore) UpdateBy(ctx context.Context, operator Actor, name string, raw json.RawMessage, check func(old, next *Settings) error) error {
 	return s.update(ctx, name, raw, check, func(q *db.Queries, old, next *Settings) error {
 		if err := operator.confirm(ctx, q); err != nil {
 			return err
 		}
-		if next.Safe.AdminHost == "" || next.Safe.AdminHost == old.Safe.AdminHost {
+		if !adminSessionScopeChanged(old, next) {
 			return nil
 		}
 		return q.DeleteOtherAdminSessions(ctx, operator.SessionID)

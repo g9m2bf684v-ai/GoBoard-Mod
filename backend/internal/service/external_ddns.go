@@ -162,11 +162,10 @@ func fetchExternalDoHConf(ctx context.Context, confURL, proxyURL string, allowPr
 	if err := ensureExternalURLPublic(ctx, parsed, allowPrivate); err != nil {
 		return "", err
 	}
-	client, err := newExternalProxyHTTPClient(ctx, proxyURL, externalDoHConfTimeout, false, allowPrivate)
+	client, err := newExternalProxyHTTPClient(ctx, proxyURL, externalDoHConfTimeout, allowPrivate, allowPrivate)
 	if err != nil {
 		return "", err
 	}
-	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, confURL, nil)
 	if err != nil {
 		return "", errors.New("请求创建失败")

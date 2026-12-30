@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vmihailenco/msgpack/v5"
@@ -17,6 +19,7 @@ import (
 )
 
 type fakeBackend struct {
+	mu           sync.Mutex
 	server       *db.Server
 	machine      *v2.Machine
 	users        []v2.User
@@ -37,8 +40,10 @@ type fakeBackend struct {
 }
 
 func (f *fakeBackend) AuthenticateNode(_ context.Context, id int64, typ, token, _ string) (*v2.NodeAuth, error) {
+	f.mu.Lock()
 	f.seenAuth = true
 	f.seenNodeID, f.seenNodeType, f.seenToken = id, typ, token
+	f.mu.Unlock()
 	if f.failAuth {
 		return nil, v2.ErrUnauthorized
 	}
@@ -356,5 +361,62 @@ func TestAuditRulesAndReport(t *testing.T) {
 	}
 	if w := request(t, r, http.MethodPost, base, `{"records":[{"user_id":2,"unknown":1}]}`, nil); w.Code != http.StatusBadRequest {
 		t.Fatalf("unknown audit field = %d", w.Code)
+	}
+}
+
+func TestUniProxyRejectsOversizedReport(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	big := strings.Repeat("x", int(maxNodeReportBody)+1)
+	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, big, nil)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413, body=%s", w.Code, w.Body.String())
+	}
+}
+
+type blockingPushBackend struct {
+	*fakeBackend
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingPushBackend) Push(context.Context, *db.Server, map[int64][2]int64) error {
+	b.started <- struct{}{}
+	<-b.release
+	return nil
+}
+
+func TestUniProxyBoundsConcurrentReports(t *testing.T) {
+	oldWait := nodeReportWait
+	nodeReportWait = 50 * time.Millisecond
+	t.Cleanup(func() { nodeReportWait = oldWait })
+
+	b := &blockingPushBackend{fakeBackend: newFake(), started: make(chan struct{}, 2), release: make(chan struct{})}
+	r := testRouter(t, b)
+	var wg sync.WaitGroup
+	for i := 0; i < nodeReportConcurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			request(t, r, http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, "{}", nil)
+		}()
+	}
+	<-b.started
+	<-b.started
+	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, "{}", nil)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429, body=%s", w.Code, w.Body.String())
+	}
+	close(b.release)
+	wg.Wait()
+}
+
+func TestUniProxyAuditRejectsOversizedReport(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	big := strings.Repeat(" ", int(maxNodeReportBody)+1)
+	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/audit"+nodeQuery, big, nil)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413, body=%s", w.Code, w.Body.String())
 	}
 }

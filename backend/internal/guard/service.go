@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"goboard/internal/publicnet"
 	"goboard/internal/store"
 	"goboard/internal/store/db"
@@ -30,6 +32,8 @@ const (
 	maxCacheItems          = 64
 	maxExternalClashNodes  = 500
 	maxExternalClashCached = 5000
+	fetchFailureBase       = 30 * time.Second
+	fetchFailureMax        = 2 * time.Minute
 )
 
 // Service owns the in-memory external Clash cache and merges/filters nodes per
@@ -38,8 +42,10 @@ type Service struct {
 	store *store.Store
 	now   func() time.Time
 
-	mu    sync.Mutex
-	cache map[string]cacheEntry
+	mu       sync.Mutex
+	cache    map[string]cacheEntry
+	failures map[string]cacheFailure
+	fetch    singleflight.Group
 
 	client  *http.Client
 	resolve func(context.Context, string) ([]netip.Addr, error)
@@ -55,6 +61,11 @@ type cacheEntry struct {
 	nodes  []db.Server
 	expiry time.Time
 	stored time.Time
+}
+
+type cacheFailure struct {
+	attempts int
+	until    time.Time
 }
 
 func New(s *store.Store) *Service {
@@ -75,7 +86,7 @@ func New(s *store.Store) *Service {
 
 func newService(s *store.Store, resolve func(context.Context, string) ([]netip.Addr, error)) *Service {
 	svc := &Service{
-		store: s, now: time.Now, cache: map[string]cacheEntry{},
+		store: s, now: time.Now, cache: map[string]cacheEntry{}, failures: map[string]cacheFailure{},
 		dohCache: map[string]dohCacheEntry{}, dohFailures: map[string]time.Time{},
 		dohPending: map[string]bool{}, dohSem: make(chan struct{}, dohWarmWorkers),
 		resolve: resolve,
@@ -153,6 +164,43 @@ func (s *Service) TestClash(ctx context.Context, rule ExternalClashRule) (int, [
 func (s *Service) ClearCache() {
 	s.mu.Lock()
 	s.cache = map[string]cacheEntry{}
+	s.failures = map[string]cacheFailure{}
+	s.mu.Unlock()
+}
+
+func (s *Service) cachedEntry(key string) (cacheEntry, bool) {
+	s.mu.Lock()
+	entry, ok := s.cache[key]
+	s.mu.Unlock()
+	return entry, ok
+}
+
+func (s *Service) fetchBackoffActive(key string, now time.Time) bool {
+	s.mu.Lock()
+	failure, ok := s.failures[key]
+	s.mu.Unlock()
+	return ok && now.Before(failure.until)
+}
+
+func (s *Service) recordFetchFailure(key string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	failure := s.failures[key]
+	failure.attempts++
+	delay := fetchFailureBase
+	for i := 1; i < failure.attempts && delay < fetchFailureMax; i++ {
+		delay *= 2
+	}
+	if delay > fetchFailureMax {
+		delay = fetchFailureMax
+	}
+	failure.until = now.Add(delay)
+	s.failures[key] = failure
+}
+
+func (s *Service) clearFetchFailure(key string) {
+	s.mu.Lock()
+	delete(s.failures, key)
 	s.mu.Unlock()
 }
 
@@ -170,17 +218,43 @@ func (s *Service) fetchClash(ctx context.Context, rule ExternalClashRule) ([]db.
 		return nil, err
 	}
 	key := cacheKey(rawURL, fetchUA)
-	now := s.now()
-	s.mu.Lock()
-	entry, ok := s.cache[key]
-	s.mu.Unlock()
-	if ok && now.Before(entry.expiry) {
+	if entry, ok := s.cachedEntry(key); ok && s.now().Before(entry.expiry) {
 		s.warmNodesDoH(entry.nodes, doh)
 		return cloneServers(entry.nodes), nil
 	}
+	if s.fetchBackoffActive(key, s.now()) {
+		if entry, ok := s.cachedEntry(key); ok {
+			s.warmNodesDoH(entry.nodes, doh)
+			return cloneServers(entry.nodes), nil
+		}
+		return nil, errors.New("外部 Clash 源暂时不可用，请稍后重试")
+	}
+	value, err, _ := s.fetch.Do(key, func() (any, error) {
+		return s.refreshClash(ctx, key, rawURL, fetchUA, doh, rule.CacheMinutes)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return value.([]db.Server), nil
+}
+
+func (s *Service) refreshClash(ctx context.Context, key, rawURL, fetchUA, doh string, cacheMinutes int32) ([]db.Server, error) {
+	now := s.now()
+	if entry, ok := s.cachedEntry(key); ok && now.Before(entry.expiry) {
+		s.warmNodesDoH(entry.nodes, doh)
+		return cloneServers(entry.nodes), nil
+	}
+	if s.fetchBackoffActive(key, now) {
+		if entry, ok := s.cachedEntry(key); ok {
+			s.warmNodesDoH(entry.nodes, doh)
+			return cloneServers(entry.nodes), nil
+		}
+		return nil, errors.New("外部 Clash 源暂时不可用，请稍后重试")
+	}
 	nodes, err := s.fetchAndParse(ctx, rawURL, fetchUA)
 	if err != nil {
-		if ok {
+		s.recordFetchFailure(key, s.now())
+		if entry, ok := s.cachedEntry(key); ok {
 			host := ""
 			if u, parseErr := url.Parse(rawURL); parseErr == nil {
 				host = u.Host
@@ -191,8 +265,9 @@ func (s *Service) fetchClash(ctx context.Context, rule ExternalClashRule) ([]db.
 		}
 		return nil, err
 	}
+	s.clearFetchFailure(key)
 	s.warmNodesDoH(nodes, doh)
-	ttl := time.Duration(rule.CacheMinutes) * time.Minute
+	ttl := time.Duration(cacheMinutes) * time.Minute
 	if ttl <= 0 {
 		ttl = 30 * time.Minute
 	}
