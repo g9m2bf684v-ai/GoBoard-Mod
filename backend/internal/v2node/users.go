@@ -137,10 +137,29 @@ func (s *Service) markPulled(server *db.Server) {
 
 // AliveList returns the current distinct-IP count per user from the online
 // tracker. This is the same data that powers GoBoard's online device count;
-// v2node uses it as its alive list instead of keeping a second counter.
-func (s *Service) AliveList(context.Context, *db.Server) (map[int64]int, error) {
+// v2node uses it as its alive list instead of keeping a second counter. Only
+// users visible to this node's permission groups are returned, so the report
+// cannot be used to infer online activity of another group's users.
+func (s *Service) AliveList(ctx context.Context, server *db.Server) (map[int64]int, error) {
 	if s.tracker == nil {
 		return map[int64]int{}, nil
 	}
-	return s.tracker.DeviceCounts(), nil
+	counts := s.tracker.DeviceCounts()
+	if len(counts) == 0 || server == nil {
+		return counts, nil
+	}
+	users, err := s.Users(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[int64]struct{}, len(users))
+	for _, u := range users {
+		visible[u.ID] = struct{}{}
+	}
+	for id := range counts {
+		if _, ok := visible[id]; !ok {
+			delete(counts, id)
+		}
+	}
+	return counts, nil
 }

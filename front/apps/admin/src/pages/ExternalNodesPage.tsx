@@ -784,7 +784,9 @@ function ExternalMonitorTab({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 items-start gap-1">
             <p className="min-w-0 text-sm text-muted-foreground">
-              {t("按节点周期同步 DDNS 并执行轻量健康检查。")}
+              {t(
+                "按节点周期（默认 15 秒）使用 URL 测速 / ICMP / TCP 探测；双栈节点同时检查 IPv4 / IPv6，任一可用即在线；连续失败 2 次才触发同步 DoH，缺少代理核心等配置错误不会换 IP。"
+              )}
             </p>
             <HelpHint label={t("说明")}>
               {t(
@@ -859,6 +861,17 @@ function ExternalMonitorTab({
                       {recordTypeLabel(node.ddns_record_type)}
                     </Badge>
                   )}
+                  {node.health_fail_count > 0 &&
+                    node.health_state !== "online" && (
+                      <span className="text-xs text-amber-600 dark:text-amber-400">
+                        {t("已连续失败 {{count}} 次", {
+                          count: node.health_fail_count,
+                        })}
+                        {node.health_next_retry_at
+                          ? ` · ${t("下次重试")} ${formatRetryAt(node.health_next_retry_at)}`
+                          : ""}
+                      </span>
+                    )}
                 </span>
               </button>
             ),
@@ -994,19 +1007,19 @@ function ExternalSettingsModal({
       <NumberField
         label={t("扫描周期（秒）")}
         name="scan_interval_seconds"
-        min={60}
+        min={15}
         max={86400}
         defaultValue={settings.scan_interval_seconds}
       />
       <NumberField
         label={t("默认健康检查周期（秒）")}
         name="health_interval_seconds"
-        min={60}
+        min={15}
         max={3600}
         defaultValue={settings.health_interval_seconds}
       />
       <p className="text-xs text-muted-foreground sm:col-span-2">
-        {t("健康检查不会快于后台扫描周期，最小 60 秒。")}
+        {t("健康检查不会快于后台扫描周期，最小 15 秒。")}
       </p>
       <NumberField
         label={t("操作超时（毫秒）")}
@@ -1088,10 +1101,17 @@ function recordTypeLabel(type: string) {
     case "v6":
       return "IPv6"
     case "both":
-      return "IPv4 + IPv6"
+      return "Dual"
     default:
       return type.toUpperCase()
   }
+}
+
+function formatRetryAt(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return "—"
+  const pad = (value: number) => String(value).padStart(2, "0")
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 function isOnline(node: ExternalNode) {
@@ -1107,7 +1127,8 @@ function isAlert(node: ExternalNode) {
     node.health_enabled &&
     (node.health_alert ||
       node.health_state === "alert" ||
-      node.health_state === "retrying")
+      node.health_state === "retrying" ||
+      node.health_state === "config_error")
   )
 }
 
@@ -1119,6 +1140,10 @@ function monitorStatus(node: ExternalNode, checking: boolean) {
     return { tone: "warning" as const, label: t("检查中") }
   if (node.health_state === "config_error")
     return { tone: "warning" as const, label: t("配置异常") }
+  if (node.health_state === "alert" || node.health_alert)
+    return { tone: "danger" as const, label: t("异常") }
+  if (node.health_state === "retrying")
+    return { tone: "warning" as const, label: t("重试中") }
   if (isAlert(node)) return { tone: "danger" as const, label: t("异常") }
   if (isOnline(node)) return { tone: "good" as const, label: t("在线") }
   return {
@@ -1821,12 +1846,12 @@ function ExternalNodeModal({
         <NumberField
           label={t("健康检查周期（秒）")}
           name="health_interval"
-          min={60}
+          min={15}
           max={3600}
-          defaultValue={node?.health_interval ?? 60}
+          defaultValue={node?.health_interval ?? 15}
         />
         <p className="text-xs text-muted-foreground sm:col-span-2">
-          {t("健康检查不会快于后台扫描周期，最小 60 秒。")}
+          {t("健康检查不会快于后台扫描周期，最小 15 秒。")}
         </p>
         <SelectField
           label={t("检测方式")}

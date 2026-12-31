@@ -82,6 +82,47 @@ The enrollment dialog renders the standard
 `wget -N <script> && bash install.sh --panel <panel> --code <code>` command, using
 the configured user site URL when present and otherwise the current browser origin.
 
+The server detail modal (**节点详情 → 对接配置 → 服务端**) also offers `v2node`
+next to GoBoardNode and soga. That panel generates the single-node install
+command and a `config.json` equivalent:
+
+```json
+{
+  "Log": { "Level": "warning", "Output": "", "Access": "none" },
+  "Nodes": [
+    {
+      "ApiHost": "https://panel.example.com",
+      "NodeID": 42,
+      "NodeType": "v2node",
+      "ApiKey": "<node_token>",
+      "Timeout": 15
+    }
+  ]
+}
+```
+
+`ApiHost` drops the soga `/node/` suffix, `NodeID` is the GoBoard `server.id`,
+and `ApiKey` is the per-node v2node HMAC token (masked on screen, real value
+when copied). `NodeType` is informational: the v2node client always sends
+`node_type=v2node`, and the field is ignored by its config loader.
+
+## Routes
+
+`/api/v2/server/config` also carries the node's v2node route list, derived from
+the same ordered GoBoard route rules used by soga:
+
+- `block` rules become `block` / `block_ip` / `block_port`, with soga match
+  prefixes converted to xray router syntax (`domain:`, `ip:`, `port:`);
+- `dns` rules become `dns` actions for each configured DNS address;
+- `proxy` rules become `route` / `route_ip` with an xray outbound JSON generated
+  for SOCKS, HTTP, Shadowsocks, Trojan, VMess, VLESS and AnyTLS outbounds;
+- `direct` rules are omitted because v2node's default outbound is direct.
+
+Hysteria2 outbounds and port-only proxy rules are skipped rather than emitted
+as an invalid core config. The audit rule endpoint remains the source for
+v2node's `audit` rules; GoBoard route `block` rules are also mirrored into the
+route list.
+
 ## Node API
 
 | Method | Path |
@@ -119,6 +160,10 @@ lists are accepted.
 ```json
 {"12": [1024, 2048], "13": [0, 4096]}
 ```
+
+`push` is streamed and bounded: negative, fractional or out-of-`BIGINT`
+values, oversized bodies and over-limit reports are rejected with `400`/`413`.
+The alive list itself is capped at 256 IPs per user.
 
 `alive` accepts the map form:
 
@@ -158,7 +203,7 @@ Soga's existing `/audit_rules` and `AddAuditEvents` flow is unchanged.
 | AnyTLS | supported |
 | Mieru | supported for v2node builds that support Mieru |
 | Shadowsocks legacy | supported |
-| Shadowsocks 2022 | **rejected** until key derivation is reconciled |
+| Shadowsocks 2022 | supported through `ss2022_mode=v2node` |
 | SOCKS5 | rejected (not a v2node protocol) |
 | TUIC | supported (v2node core 1.0.94+ and soga node) |
 | Hysteria 1 | soga node uses `version=1`; not exposed to v2node |

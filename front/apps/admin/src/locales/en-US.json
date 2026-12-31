@@ -1994,5 +1994,16 @@
   "空闲": "Idle",
   "踢出全部": "Kick all",
   "该用户全部设备会立即下线，设备名额全部释放。": "All devices for this user will go offline immediately and all device slots will be released.",
-  "已踢出该用户全部设备": "All devices for this user were kicked"
+  "已踢出该用户全部设备": "All devices for this user were kicked",
+  "v2node 密钥包含控制字符": "The v2node key contains control characters.",
+  "v2node 的 ApiHost 会自动去掉 /node/ 后缀，节点编号使用面板中的节点 ID，ApiKey 使用该节点的 v2node 密钥。": "The v2node ApiHost automatically strips the /node/ suffix. NodeID uses the panel's server ID and ApiKey uses this server's v2node token.",
+  "v2node 节点尚未生成密钥，请先在 机器 页面启用 v2node。": "No v2node key has been generated for this server. Enable v2node on the Machines page first.",
+  "v2node 节点编号无效": "Invalid v2node node ID.",
+  "下次重试": "Next retry",
+  "健康检查不会快于后台扫描周期，最小 15 秒。": "Health checks cannot run faster than the background scan interval; minimum 15 seconds.",
+  "已连续失败 {{count}} 次": "Failed {{count}} times in a row",
+  "按节点周期（默认 15 秒）使用 URL 测速 / ICMP / TCP 探测；双栈节点同时检查 IPv4 / IPv6，任一可用即在线；连续失败 2 次才触发同步 DoH，缺少代理核心等配置错误不会换 IP。": "Every node interval (15 seconds by default), probe with URL test / ICMP / TCP. Dual-stack nodes check IPv4 and IPv6 in parallel; either one succeeding means online. DoH is synced only after 2 consecutive failures; configuration errors such as a missing proxy core never change the IP.",
+  "请先在 机器 页面为节点启用 v2node。": "Enable v2node for this server on the Machines page first.",
+  "请填写“面板地址”": "Enter the panel address.",
+  "重试中": "Retrying"
 }

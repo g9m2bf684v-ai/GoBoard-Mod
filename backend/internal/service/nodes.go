@@ -312,6 +312,14 @@ func (n *Nodes) WhiteList(ctx context.Context, server *db.Server) (*Payload, err
 	return encodePayload(list)
 }
 
+// V2NodeRoutes returns the node's routing rules in the v2node/xray shape.
+func (n *Nodes) V2NodeRoutes(ctx context.Context, server *db.Server) ([]any, error) {
+	if n.routes == nil {
+		return []any{}, nil
+	}
+	return n.routes.v2nodeRoutes(ctx, server)
+}
+
 // Routes 返回该节点的直连、代理与 DNS 规则，包含出站的密钥。
 func (n *Nodes) Routes(ctx context.Context, server *db.Server) (*Payload, error) {
 	routes, err := n.routes.nodeRoutes(ctx, server)

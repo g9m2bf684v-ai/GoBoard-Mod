@@ -12,9 +12,10 @@ import (
 )
 
 // Config builds the v2node /api/v2/server/config body for one node. It maps
-// GoBoard's typed soga config to the gvboard v2node contract. Protocols not
-// implemented by the v2node mod (socks5, TUIC, Naive, AmneziaWG) are rejected
-// while enabling the node, not silently emitted with missing fields.
+// GoBoard's typed soga config to the gvboard v2node contract. Protocols the
+// v2node core cannot run (socks5, Hysteria 1, NaiveProxy, SSR, WireGuard,
+// AmneziaWG) are rejected while enabling the node, not silently emitted with
+// missing fields. TUIC is supported by the v2node core and is emitted here.
 func (s *Service) Config(ctx context.Context, server *db.Server) (*NodeConfig, error) {
 	settings, err := s.nodeSettingsRow(ctx, server.ID)
 	if err != nil {
@@ -24,10 +25,22 @@ func (s *Service) Config(ctx context.Context, server *db.Server) (*NodeConfig, e
 		return nil, err
 	}
 	out, err := buildNodeConfig(server, settings, s.settings.Get().Server.PushInterval, s.settings.Get().Server.PullInterval)
-	if err == nil && s.tracker != nil {
+	if err != nil {
+		return nil, err
+	}
+	if s.nodes != nil {
+		routes, routeErr := s.nodes.V2NodeRoutes(ctx, server)
+		if routeErr != nil {
+			return nil, routeErr
+		}
+		if len(routes) > 0 {
+			out.Routes = routes
+		}
+	}
+	if s.tracker != nil {
 		s.tracker.Pulled(server.ID)
 	}
-	return out, err
+	return out, nil
 }
 
 func buildNodeConfig(server *db.Server, settings *NodeSettings, pushInterval, pullInterval int32) (*NodeConfig, error) {

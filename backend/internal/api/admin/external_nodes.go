@@ -11,6 +11,10 @@ func (h *Handler) listExternalNodes(c *gin.Context) (any, error) {
 	return h.ExternalNodes.List(c.Request.Context())
 }
 
+func (h *Handler) healthExternalNodes(c *gin.Context) (any, error) {
+	return h.ExternalNodes.HealthItems(c.Request.Context(), c.Query("filter"))
+}
+
 func (h *Handler) getExternalNode(c *gin.Context) (any, error) {
 	id, err := httpx.ID(c)
 	if err != nil {

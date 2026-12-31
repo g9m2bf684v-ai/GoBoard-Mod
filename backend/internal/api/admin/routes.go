@@ -255,6 +255,7 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.POST("/subscribe-templates/:name/preview", httpx.Handler(h.previewSubscribeTemplate).Gin)
 
 	private.GET("/external-nodes", httpx.Handler(h.listExternalNodes).Gin)
+	private.GET("/external-nodes/ddns-health", httpx.Handler(h.healthExternalNodes).Gin)
 	private.POST("/external-nodes/import", httpx.Handler(h.importExternalNodes).Gin)
 	private.POST("/external-nodes/batch-sync-doh", httpx.Handler(h.batchSyncExternalNodes).Gin)
 	private.POST("/external-nodes/batch-show", httpx.Handler(h.batchShowExternalNodes).Gin)
@@ -273,7 +274,9 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.DELETE("/external-nodes/:id", httpx.Handler(h.deleteExternalNode).Gin)
 	private.POST("/external-nodes/:id/show", httpx.Handler(h.showExternalNode).Gin)
 	private.POST("/external-nodes/:id/sync", httpx.Handler(h.syncExternalNode).Gin)
+	private.POST("/external-nodes/:id/doh-sync", httpx.Handler(h.syncExternalNode).Gin)
 	private.POST("/external-nodes/:id/health", httpx.Handler(h.healthExternalNode).Gin)
+	private.POST("/external-nodes/:id/health-check", httpx.Handler(h.healthExternalNode).Gin)
 	private.GET("/legacy-themes", httpx.Handler(h.listLegacyThemes).Gin)
 	private.PUT("/legacy-themes/active", httpx.Handler(h.activateLegacyTheme).Gin)
 	private.PUT("/legacy-themes/:id/config", httpx.Handler(h.saveLegacyThemeConfig).Gin)

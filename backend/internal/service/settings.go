@@ -349,10 +349,10 @@ type ExternalSettings struct {
 
 func (s *ExternalSettings) normalize() error {
 	if s.ScanIntervalSeconds == 0 {
-		s.ScanIntervalSeconds = 60
+		s.ScanIntervalSeconds = 15
 	}
 	if s.HealthIntervalSeconds == 0 {
-		s.HealthIntervalSeconds = 60
+		s.HealthIntervalSeconds = 15
 	}
 	if s.TimeoutMillis == 0 {
 		s.TimeoutMillis = 3000
@@ -361,8 +361,8 @@ func (s *ExternalSettings) normalize() error {
 		s.MaxConcurrency = 4
 	}
 	if err := firstError(
-		inRange("外部节点扫描周期", int64(s.ScanIntervalSeconds), 60, 86400),
-		inRange("外部节点健康检查周期", int64(s.HealthIntervalSeconds), 60, 3600),
+		inRange("外部节点扫描周期", int64(s.ScanIntervalSeconds), 15, 86400),
+		inRange("外部节点健康检查周期", int64(s.HealthIntervalSeconds), 15, 3600),
 		inRange("外部节点超时时间", int64(s.TimeoutMillis), 500, 30000),
 		inRange("外部节点并发数", int64(s.MaxConcurrency), 1, 16),
 	); err != nil {
@@ -451,7 +451,7 @@ func defaultSettings() *Settings {
 		Appearance:  AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", AllowCustomTheme: true, ExternalOrigins: []string{}},
 		Plugins:     PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
 		LegacyTheme: LegacyThemeSettings{Configs: map[string]map[string]any{}},
-		External:    ExternalSettings{Enabled: true, ScanIntervalSeconds: 60, HealthIntervalSeconds: 60, TimeoutMillis: 3000, MaxConcurrency: 4},
+		External:    ExternalSettings{Enabled: true, ScanIntervalSeconds: 15, HealthIntervalSeconds: 15, TimeoutMillis: 3000, MaxConcurrency: 4},
 		Client:      ClientSettings{Downloads: []ClientDownload{}},
 		Backup:      BackupSettings{Time: "03:30", Keep: 7},
 	}

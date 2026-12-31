@@ -14,15 +14,15 @@ func TestExternalSettingsNormalize(t *testing.T) {
 	if err := cfg.normalize(); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ScanIntervalSeconds != 60 || cfg.HealthIntervalSeconds != 60 || cfg.TimeoutMillis != 3000 || cfg.MaxConcurrency != 4 {
+	if cfg.ScanIntervalSeconds != 15 || cfg.HealthIntervalSeconds != 15 || cfg.TimeoutMillis != 3000 || cfg.MaxConcurrency != 4 {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	for _, bad := range []ExternalSettings{
-		{ScanIntervalSeconds: 30, HealthIntervalSeconds: 60, TimeoutMillis: 3000, MaxConcurrency: 4},
-		{ScanIntervalSeconds: 60, HealthIntervalSeconds: 10, TimeoutMillis: 3000, MaxConcurrency: 4},
-		{ScanIntervalSeconds: 60, HealthIntervalSeconds: 30, TimeoutMillis: 3000, MaxConcurrency: 4},
-		{ScanIntervalSeconds: 60, HealthIntervalSeconds: 60, TimeoutMillis: 100, MaxConcurrency: 4},
-		{ScanIntervalSeconds: 60, HealthIntervalSeconds: 60, TimeoutMillis: 3000, MaxConcurrency: 17},
+		{ScanIntervalSeconds: 10, HealthIntervalSeconds: 15, TimeoutMillis: 3000, MaxConcurrency: 4},
+		{ScanIntervalSeconds: 15, HealthIntervalSeconds: 10, TimeoutMillis: 3000, MaxConcurrency: 4},
+		{ScanIntervalSeconds: 15, HealthIntervalSeconds: 14, TimeoutMillis: 3000, MaxConcurrency: 4},
+		{ScanIntervalSeconds: 15, HealthIntervalSeconds: 15, TimeoutMillis: 100, MaxConcurrency: 4},
+		{ScanIntervalSeconds: 15, HealthIntervalSeconds: 15, TimeoutMillis: 3000, MaxConcurrency: 17},
 	} {
 		if err := bad.normalize(); err == nil {
 			t.Errorf("invalid external settings accepted: %+v", bad)

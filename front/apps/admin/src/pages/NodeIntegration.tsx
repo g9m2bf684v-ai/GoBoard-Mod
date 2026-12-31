@@ -13,10 +13,12 @@ import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 
 import type { ServerDetail } from "../api/servers"
+import type { NodeSettingsView } from "../api/v2node"
 import { GoBoardNodeConfig } from "../goboard-node-config"
 import { SogaConfig, type CertFields, type CertMode } from "../soga-config"
+import { V2NodeConfig } from "../v2node-config"
 
-type Program = "goboard-node" | "soga"
+type Program = "goboard-node" | "soga" | "v2node"
 
 const certModes: Record<CertMode, string> = {
   none: msg("不设置"),
@@ -37,10 +39,14 @@ const code = {
 export function NodeIntegration({
   siteUrl,
   server,
+  v2node,
+  installScriptURL,
   onResetConfigToken,
 }: {
   siteUrl: string
   server: ServerDetail
+  v2node?: NodeSettingsView
+  installScriptURL?: string
   onResetConfigToken: () => Promise<void>
 }) {
   // 早期的 Trojan 节点没有 tls_type，它们使用 TLS
@@ -68,7 +74,10 @@ export function NodeIntegration({
   const [confirming, setConfirming] = useState(false)
 
   const panel = { panelUrl: url, key: server.api_key ?? "" }
-  const configs: Record<Program, GoBoardNodeConfig | SogaConfig> = {
+  const configs: Record<
+    Program,
+    GoBoardNodeConfig | SogaConfig | V2NodeConfig
+  > = {
     "goboard-node": GoBoardNodeConfig.forServer({
       ...panel,
       server,
@@ -84,16 +93,26 @@ export function NodeIntegration({
     })
       .withLicense(license)
       .withCert(cert),
+    v2node: V2NodeConfig.forServer({
+      panelUrl: url,
+      serverID: server.id,
+      key: v2node?.node_token ?? "",
+      installScriptURL: installScriptURL ?? "",
+    }),
   }
   const config = configs[program]
-  // GoBoardNode 只能使用证书文件
+  // GoBoardNode 只能使用证书文件；v2node 的证书由机器页面的节点设置下发。
   const certModeOf: Record<Program, CertMode> = {
     "goboard-node": usesTls ? "file" : "none",
     soga: cert.mode,
+    v2node: "none",
   }
   const certMode = certModeOf[program]
   const shown = visible ? config : config.masked()
-  const { problem } = config
+  const problem =
+    program === "v2node" && !v2node?.enabled
+      ? t("请先在 机器 页面为节点启用 v2node。")
+      : config.problem
   const bindCert = (name: Exclude<keyof CertFields, "mode">) => ({
     ...code,
     value: cert[name],
@@ -119,7 +138,15 @@ export function NodeIntegration({
           {supported ? "GoBoardNode" : t("GoBoardNode（不支持该节点的配置）")}
         </option>
         <option value="soga">soga</option>
+        <option value="v2node">v2node</option>
       </SelectField>
+      {program === "v2node" && (
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "v2node 的 ApiHost 会自动去掉 /node/ 后缀，节点编号使用面板中的节点 ID，ApiKey 使用该节点的 v2node 密钥。"
+          )}
+        </p>
+      )}
       <InputField
         label={t("面板地址")}
         type="url"
@@ -150,7 +177,7 @@ export function NodeIntegration({
           </SelectField>
         </>
       )}
-      {usesTls && (
+      {usesTls && program !== "v2node" && (
         <p className="text-sm text-muted-foreground">
           {t("节点使用 TLS，需要设置证书。")}
         </p>

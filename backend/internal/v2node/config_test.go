@@ -191,3 +191,25 @@ func TestBuildTUICConfig(t *testing.T) {
 		t.Fatalf("TUIC config = %+v tls=%+v", got, got.TLSSettings)
 	}
 }
+
+func TestBuildTrojanConfig(t *testing.T) {
+	server := testServer(node.Trojan, node.Config{
+		Port: 443, StreamType: node.StreamWS, TLSType: node.TLS, Path: "/trojan",
+	})
+	server.Client.SNI = "trojan.example.com"
+	settings := &NodeSettings{ListenIP: "0.0.0.0", CertMode: "http"}
+	got, err := buildNodeConfig(server, settings, 60, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Protocol != "trojan" || got.TLS != 1 || got.ServerPort != 443 || got.Network != "ws" {
+		t.Fatalf("Trojan config = %+v", got)
+	}
+	if got.TLSSettings.ServerName != "trojan.example.com" || got.TLSSettings.CertMode != "http" {
+		t.Fatalf("Trojan tls = %+v", got.TLSSettings)
+	}
+	ns, ok := got.NetworkSettings.(map[string]any)
+	if !ok || ns["path"] != "/trojan" {
+		t.Fatalf("Trojan network settings = %#v", got.NetworkSettings)
+	}
+}

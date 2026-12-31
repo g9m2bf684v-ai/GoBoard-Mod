@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -101,7 +100,7 @@ func fail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, v2.ErrUnauthorized):
 		c.AbortWithStatus(http.StatusNotFound)
-	case errors.Is(err, v2.ErrBadData):
+	case errors.Is(err, v2.ErrBadData), errors.Is(err, service.ErrInvalidReport):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid data"})
 	default:
 		slog.ErrorContext(c.Request.Context(), "v2node 接口处理失败", "route", c.FullPath(), "err", err)
@@ -143,17 +142,12 @@ func isBodyTooLarge(err error) bool {
 	return errors.As(err, &maxErr)
 }
 
-func readNodeReportBody(c *gin.Context) ([]byte, bool) {
-	body, err := io.ReadAll(c.Request.Body)
-	if err == nil {
-		return body, true
-	}
+func reportBodyError(c *gin.Context, err error) {
 	if isBodyTooLarge(err) {
 		c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload too large"})
-		return nil, false
+		return
 	}
-	fail(c, v2.ErrBadData)
-	return nil, false
+	fail(c, err)
 }
 
 func queryNode(c *gin.Context) (int64, string) {
@@ -216,13 +210,20 @@ func (h *Handler) uniProxy(c *gin.Context) {
 		return
 	}
 	action := strings.ToLower(c.Param("action"))
+	limit := int64(maxNodeBody)
 	if action == "push" || action == "alive" || action == "audit" {
-		limitBody(c, maxNodeReportBody)
-	} else {
-		limitBody(c, maxNodeBody)
+		limit = maxNodeReportBody
 	}
+	limitBody(c, limit)
 	auth, ok := h.authenticateNode(c)
 	if !ok {
+		return
+	}
+	// MaxBytesReader only reports 413 after the limit is crossed. A malformed
+	// oversized body can fail JSON parsing before that, so honour a declared
+	// Content-Length first without buffering the request.
+	if c.Request.ContentLength > limit {
+		c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload too large"})
 		return
 	}
 	ctx := c.Request.Context()
@@ -241,13 +242,9 @@ func (h *Handler) uniProxy(c *gin.Context) {
 			return
 		}
 		defer release()
-		body, ok := readNodeReportBody(c)
-		if !ok {
-			return
-		}
-		data, err := v2.ParseTraffic(body)
+		data, err := v2.ParseTrafficReader(c.Request.Body)
 		if err != nil {
-			fail(c, err)
+			reportBodyError(c, err)
 			return
 		}
 		if err := h.Backend.Push(ctx, server, data); err != nil {
@@ -261,13 +258,9 @@ func (h *Handler) uniProxy(c *gin.Context) {
 			return
 		}
 		defer release()
-		body, ok := readNodeReportBody(c)
-		if !ok {
-			return
-		}
-		data, err := v2.ParseAlive(body)
+		data, err := v2.ParseAliveReader(c.Request.Body)
 		if err != nil {
-			fail(c, err)
+			reportBodyError(c, err)
 			return
 		}
 		if err := h.Backend.Alive(ctx, server, data); err != nil {

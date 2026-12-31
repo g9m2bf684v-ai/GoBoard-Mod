@@ -148,6 +148,7 @@ type ExternalNode struct {
 	HealthLastCheckAt   *time.Time `json:"health_last_check_at"`
 	HealthLastLatencyMS int32      `json:"health_last_latency_ms"`
 	HealthLastError     string     `json:"health_last_error"`
+	HealthNextRetryAt   *time.Time `json:"health_next_retry_at"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -231,13 +232,14 @@ var externalNodeColumns = `id, name, group_ids, plan_ids, config, visible, node_
 	cf_api_token, cf_zone_id, ddns_record_type, ddns_interval,
 	ddns_last_ip, ddns_last_ipv6, ddns_last_sync_at, ddns_last_error,
 	health_enabled, health_mode, health_url, health_interval, health_timeout_ms, health_state, health_alert,
-	health_fail_count, health_last_check_at, health_last_latency_ms, health_last_error, created_at, updated_at`
+	health_fail_count, health_last_check_at, health_last_latency_ms, health_last_error,
+	health_next_retry_at, created_at, updated_at`
 
 func scanExternalNode(row interface{ Scan(...any) error }) (*ExternalNode, error) {
 	var n ExternalNode
 	var groupsJSON, plansJSON, configJSON []byte
 	var cfToken string
-	var ddnsLast, healthLast sql.NullTime
+	var ddnsLast, healthLast, healthNext sql.NullTime
 	if err := row.Scan(
 		&n.ID, &n.Name, &groupsJSON, &plansJSON, &configJSON, &n.Show, &n.NodeGroupID, &n.Sort, &n.AllowPrivate,
 		&n.DDNSEnabled, &n.DDNSDomain, &n.DDNSSourceDomain, &n.DDNSUpdateURL,
@@ -245,7 +247,7 @@ func scanExternalNode(row interface{ Scan(...any) error }) (*ExternalNode, error
 		&n.DDNSRecordType, &n.DDNSInterval, &n.DDNSLastIP, &n.DDNSLastIPv6, &ddnsLast, &n.DDNSLastError,
 		&n.HealthEnabled, &n.HealthMode, &n.HealthURL, &n.HealthInterval, &n.HealthTimeoutMS,
 		&n.HealthState, &n.HealthAlert, &n.HealthFailCount, &healthLast, &n.HealthLastLatencyMS, &n.HealthLastError,
-		&n.CreatedAt, &n.UpdatedAt,
+		&healthNext, &n.CreatedAt, &n.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -277,6 +279,10 @@ func scanExternalNode(row interface{ Scan(...any) error }) (*ExternalNode, error
 	if healthLast.Valid {
 		t := healthLast.Time
 		n.HealthLastCheckAt = &t
+	}
+	if healthNext.Valid {
+		t := healthNext.Time
+		n.HealthNextRetryAt = &t
 	}
 	return &n, nil
 }
@@ -656,10 +662,10 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 		return externalNodeConfig{}, err
 	}
 	if in.HealthInterval == 0 {
-		in.HealthInterval = 60
+		in.HealthInterval = 15
 	}
-	if in.HealthInterval < 60 || in.HealthInterval > 3600 {
-		return externalNodeConfig{}, httpx.Invalid("健康检查周期应在 60 到 3600 秒之间")
+	if in.HealthInterval < 15 || in.HealthInterval > 3600 {
+		return externalNodeConfig{}, httpx.Invalid("健康检查周期应在 15 到 3600 秒之间")
 	}
 	if in.HealthTimeoutMS == 0 {
 		in.HealthTimeoutMS = 3000
@@ -917,11 +923,11 @@ var cloudflareAPIBase = "https://api.cloudflare.com/client/v4"
 
 func (s *ExternalNodes) externalCfg() ExternalSettings {
 	cfg := s.settings.Get().External
-	if cfg.ScanIntervalSeconds < 60 {
-		cfg.ScanIntervalSeconds = 60
+	if cfg.ScanIntervalSeconds < 15 {
+		cfg.ScanIntervalSeconds = 15
 	}
-	if cfg.HealthIntervalSeconds < 60 {
-		cfg.HealthIntervalSeconds = 60
+	if cfg.HealthIntervalSeconds < 15 {
+		cfg.HealthIntervalSeconds = 15
 	}
 	if cfg.TimeoutMillis < 500 {
 		cfg.TimeoutMillis = 3000
@@ -954,11 +960,11 @@ func externalHealthDue(n *ExternalNode, now time.Time, fallback int32) bool {
 		return true
 	}
 	seconds := n.HealthInterval
-	if seconds < 60 {
+	if seconds < 15 {
 		seconds = fallback
 	}
-	if seconds < 60 {
-		seconds = 60
+	if seconds < 15 {
+		seconds = 15
 	}
 	return now.Sub(*n.HealthLastCheckAt) >= time.Duration(seconds)*time.Second
 }
@@ -1344,12 +1350,7 @@ func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) 
 	}
 	opCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	start := time.Now()
-	err := s.probeExternalNode(opCtx, n, timeout)
-	latency := int32(time.Since(start).Milliseconds())
-	if latency < 1 {
-		latency = 1
-	}
+	latency, err := s.probeExternalHealth(opCtx, n, timeout)
 	n.HealthLastCheckAt = &now
 	n.HealthLastLatencyMS = latency
 	configError := isExternalProbeConfigError(err)
@@ -1360,21 +1361,31 @@ func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) 
 			latency = 0
 			n.HealthLastLatencyMS = 0
 			n.HealthState, n.HealthAlert, n.HealthFailCount = "config_error", false, 0
+			n.HealthNextRetryAt = nil
 		} else {
 			n.HealthFailCount++
 			n.HealthState = "retrying"
 			if n.HealthFailCount >= 3 {
 				n.HealthState, n.HealthAlert = "alert", true
 			}
+			seconds := n.HealthInterval
+			if seconds < 15 {
+				seconds = cfg.HealthIntervalSeconds
+			}
+			if seconds < 15 {
+				seconds = 15
+			}
+			next := now.Add(time.Duration(seconds) * time.Second)
+			n.HealthNextRetryAt = &next
 		}
 		n.HealthLastError = truncateExternalError(err)
 	} else {
-		n.HealthState, n.HealthAlert, n.HealthFailCount, n.HealthLastError = "online", false, 0, ""
+		n.HealthState, n.HealthAlert, n.HealthFailCount, n.HealthLastError, n.HealthNextRetryAt = "online", false, 0, "", nil
 	}
 	_, updateErr := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
 		health_state = ?, health_alert = ?, health_fail_count = ?, health_last_check_at = ?,
-		health_last_latency_ms = ?, health_last_error = ? WHERE id = ?`,
-		n.HealthState, n.HealthAlert, n.HealthFailCount, now, latency, n.HealthLastError, n.ID)
+		health_last_latency_ms = ?, health_last_error = ?, health_next_retry_at = ? WHERE id = ?`,
+		n.HealthState, n.HealthAlert, n.HealthFailCount, now, latency, n.HealthLastError, n.HealthNextRetryAt, n.ID)
 	if updateErr != nil && err == nil {
 		return updateErr
 	}
@@ -1402,7 +1413,12 @@ func normalizedExternalHealthMode(mode string) string {
 }
 
 func (s *ExternalNodes) probeExternalNode(ctx context.Context, n *ExternalNode, timeout time.Duration) error {
-	host := externalNodeProbeHost(n)
+	return s.probeExternalNodeHost(ctx, n, externalNodeProbeHost(n), timeout)
+}
+
+// probeExternalNodeHost runs one probe against an explicit host. The
+// dual-stack monitor calls it once per address family with the same timeout.
+func (s *ExternalNodes) probeExternalNodeHost(ctx context.Context, n *ExternalNode, host string, timeout time.Duration) error {
 	mode := normalizedExternalHealthMode(n.HealthMode)
 	if mode == "icmp" {
 		return probeExternalICMP(ctx, host, n.Port, n.AllowPrivate, timeout)

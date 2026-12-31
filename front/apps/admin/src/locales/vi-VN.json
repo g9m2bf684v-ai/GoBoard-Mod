@@ -1994,5 +1994,16 @@
   "空闲": "Nhàn rỗi",
   "踢出全部": "Kick tất cả",
   "该用户全部设备会立即下线，设备名额全部释放。": "Tất cả thiết bị của người dùng này sẽ ngoại tuyến ngay và toàn bộ slot thiết bị sẽ được giải phóng.",
-  "已踢出该用户全部设备": "Đã kick tất cả thiết bị của người dùng này"
+  "已踢出该用户全部设备": "Đã kick tất cả thiết bị của người dùng này",
+  "v2node 密钥包含控制字符": "Khóa v2node chứa ký tự điều khiển.",
+  "v2node 的 ApiHost 会自动去掉 /node/ 后缀，节点编号使用面板中的节点 ID，ApiKey 使用该节点的 v2node 密钥。": "ApiHost của v2node sẽ tự động bỏ hậu tố /node/; mã nút dùng ID nút trong bảng điều khiển và ApiKey dùng khóa v2node của nút này.",
+  "v2node 节点尚未生成密钥，请先在 机器 页面启用 v2node。": "Nút v2node chưa có khóa. Hãy bật v2node cho nút trong trang Máy trước.",
+  "v2node 节点编号无效": "Mã nút v2node không hợp lệ.",
+  "下次重试": "Lần thử lại tiếp theo",
+  "健康检查不会快于后台扫描周期，最小 15 秒。": "Kiểm tra sức khỏe không thể nhanh hơn chu kỳ quét nền; tối thiểu 15 giây.",
+  "已连续失败 {{count}} 次": "Đã thất bại liên tiếp {{count}} lần",
+  "按节点周期（默认 15 秒）使用 URL 测速 / ICMP / TCP 探测；双栈节点同时检查 IPv4 / IPv6，任一可用即在线；连续失败 2 次才触发同步 DoH，缺少代理核心等配置错误不会换 IP。": "Theo chu kỳ từng nút (mặc định 15 giây), dùng URL / ICMP / TCP để dò; nút dual-stack kiểm tra song song IPv4 và IPv6, chỉ cần một bên sống là trực tuyến; chỉ đồng bộ DoH sau 2 lần thất bại liên tiếp, lỗi cấu hình như thiếu lõi proxy sẽ không đổi IP.",
+  "请先在 机器 页面为节点启用 v2node。": "Hãy bật v2node cho nút trong trang Máy trước.",
+  "请填写“面板地址”": "Hãy nhập địa chỉ bảng điều khiển.",
+  "重试中": "Đang thử lại"
 }

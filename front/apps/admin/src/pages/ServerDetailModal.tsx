@@ -9,6 +9,7 @@ import type { ReactNode } from "react"
 
 import { serversApi, type ServerDetail } from "../api/servers"
 import { settingsApi } from "../api/settings"
+import { v2nodeApi } from "../api/v2node"
 import { LoadChart } from "./LoadChart"
 import { NodeIntegration } from "./NodeIntegration"
 import {
@@ -33,20 +34,31 @@ export function ServerDetailModal({
       serversApi.get(id, signal),
       settingsApi.get(signal),
     ])
-    return { server, siteUrl: settings.site.site_url }
+    const v2node =
+      server.parent_id === null
+        ? await v2nodeApi.nodeSettings(id, signal)
+        : undefined
+    return {
+      server,
+      siteUrl: settings.site.site_url,
+      installScriptURL: settings.server.node_install_script_url,
+      v2node,
+    }
   })
 
   return (
     <Modal title={t("节点详情")} className="max-w-4xl" onClose={onClose}>
       <ModalBody>
         <QueryView query={query}>
-          {({ server, siteUrl }) => (
+          {({ server, siteUrl, installScriptURL, v2node }) => (
             <div className="grid gap-6 md:grid-cols-2">
               <Status server={server} />
               {server.parent_id === null ? (
                 <NodeIntegration
                   siteUrl={siteUrl}
                   server={server}
+                  v2node={v2node}
+                  installScriptURL={installScriptURL}
                   onResetConfigToken={async () => {
                     await serversApi.resetConfigToken(id)
                     query.reload()

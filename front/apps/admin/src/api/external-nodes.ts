@@ -41,6 +41,7 @@ export interface ExternalNode {
   health_last_check_at: string | null
   health_last_latency_ms: number
   health_last_error: string
+  health_next_retry_at: string | null
   created_at: string
   updated_at: string
 }

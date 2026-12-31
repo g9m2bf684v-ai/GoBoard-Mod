@@ -535,3 +535,214 @@ func (r *Routes) ruleByID(ctx context.Context, id int64) (*RouteRule, error) {
 	}
 	return nil, httpx.ErrNotFound
 }
+
+// v2nodeRoute is the route shape consumed by the v2node core. The id is
+// informational; match/action/action_value are the executable parts.
+type v2nodeRoute struct {
+	ID          int64    `json:"id"`
+	Match       []string `json:"match"`
+	Action      string   `json:"action"`
+	ActionValue *string  `json:"action_value,omitempty"`
+}
+
+// splitV2NodeMatches converts soga's match strings into the fields used by
+// xray's router. Domain rules already use the same prefixes as xray
+// (domain/full/regexp/geosite); IP and port rules move to their own action.
+func splitV2NodeMatches(matches []string) (domains, ips, ports []string) {
+	for _, match := range matches {
+		kind, value, ok := strings.Cut(match, ":")
+		if !ok {
+			// soga treats a bare rule as a domain match; xray needs the prefix.
+			domains = append(domains, "domain:"+match)
+			continue
+		}
+		switch kind {
+		case "ip":
+			ips = append(ips, value)
+		case "geoip":
+			ips = append(ips, match)
+		case "port":
+			ports = append(ports, value)
+		case "domain", "full", "regexp", "geosite":
+			domains = append(domains, match)
+		default:
+			// Unknown kinds are rejected by route normalization; skipping keeps
+			// one malformed legacy rule from breaking the whole node config.
+		}
+	}
+	return domains, ips, ports
+}
+
+// v2nodeRoutes builds the routes block for /api/v2/server/config from the
+// same ordered rules that feed soga. Routes marked direct are unnecessary
+// because v2node's default outbound is direct. Block, DNS and supported proxy
+// outbounds are emitted.
+func (r *Routes) v2nodeRoutes(ctx context.Context, server *db.Server) ([]any, error) {
+	rules, outbounds, err := r.rulesWithOutbounds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []any{}
+	for i := range rules {
+		rule := &rules[i]
+		if !rule.appliesTo(server) {
+			continue
+		}
+		domains, ips, ports := splitV2NodeMatches(rule.Matches)
+		switch rule.Action {
+		case RouteBlock:
+			if len(domains) > 0 {
+				out = append(out, v2nodeRoute{ID: rule.ID, Match: domains, Action: "block"})
+			}
+			if len(ips) > 0 {
+				out = append(out, v2nodeRoute{ID: rule.ID, Match: ips, Action: "block_ip"})
+			}
+			if len(ports) > 0 {
+				out = append(out, v2nodeRoute{ID: rule.ID, Match: ports, Action: "block_port"})
+			}
+		case RouteDNS:
+			if len(domains) == 0 {
+				continue
+			}
+			for _, address := range strings.Split(rule.DNS, ",") {
+				address = strings.TrimSpace(address)
+				if address == "" {
+					continue
+				}
+				value := address
+				out = append(out, v2nodeRoute{ID: rule.ID, Match: domains, Action: "dns", ActionValue: &value})
+			}
+		case RouteProxy:
+			if rule.OutboundID == nil {
+				continue
+			}
+			outbound := outbounds[*rule.OutboundID]
+			if outbound == nil {
+				continue
+			}
+			value, ok := v2nodeOutboundJSON(outbound)
+			if !ok {
+				continue
+			}
+			if len(domains) > 0 {
+				out = append(out, v2nodeRoute{ID: rule.ID, Match: domains, Action: "route", ActionValue: &value})
+			}
+			if len(ips) > 0 {
+				out = append(out, v2nodeRoute{ID: rule.ID, Match: ips, Action: "route_ip", ActionValue: &value})
+			}
+		case RouteDirect:
+			// Direct is the default outbound in v2node.
+		}
+	}
+	return out, nil
+}
+
+// v2nodeOutboundJSON converts a GoBoard Outbound into the xray outbound JSON
+// expected by v2node's "route" action. Types the v2node core cannot execute
+// are skipped rather than emitted as an invalid config.
+func v2nodeOutboundJSON(outbound *Outbound) (string, bool) {
+	if outbound == nil {
+		return "", false
+	}
+	s := outbound.Settings
+	tag := "outbound-" + strconv.FormatInt(outbound.ID, 10)
+	payload := map[string]any{
+		"tag": tag,
+	}
+	switch outbound.Type {
+	case OutboundSocks, OutboundHTTP:
+		protocol := "socks"
+		if outbound.Type == OutboundHTTP {
+			protocol = "http"
+		}
+		users := []any{}
+		if s.Username != "" || s.Password != "" {
+			users = append(users, map[string]any{"user": s.Username, "pass": string(s.Password)})
+		}
+		server := map[string]any{"address": s.Server, "port": s.Port}
+		if len(users) > 0 {
+			server["users"] = users
+		}
+		payload["protocol"] = protocol
+		payload["settings"] = map[string]any{"servers": []any{server}}
+	case OutboundShadowsocks:
+		payload["protocol"] = "shadowsocks"
+		payload["settings"] = map[string]any{"servers": []any{map[string]any{
+			"address": s.Server, "port": s.Port, "method": s.Cipher, "password": string(s.Password),
+		}}}
+	case OutboundTrojan:
+		payload["protocol"] = "trojan"
+		payload["settings"] = map[string]any{"servers": []any{map[string]any{
+			"address": s.Server, "port": s.Port, "password": string(s.Password),
+		}}}
+	case OutboundVMess:
+		payload["protocol"] = "vmess"
+		payload["settings"] = map[string]any{"vnext": []any{map[string]any{
+			"address": s.Server, "port": s.Port,
+			"users": []any{map[string]any{"id": string(s.UUID), "alterId": 0, "security": "auto"}},
+		}}}
+	case OutboundVLess:
+		payload["protocol"] = "vless"
+		payload["settings"] = map[string]any{"vnext": []any{map[string]any{
+			"address": s.Server, "port": s.Port,
+			"users": []any{map[string]any{"id": string(s.UUID), "encryption": "none", "flow": s.Flow}},
+		}}}
+	case OutboundAnyTLS:
+		payload["protocol"] = "anytls"
+		payload["settings"] = map[string]any{"servers": []any{map[string]any{
+			"address": s.Server, "port": s.Port, "password": string(s.Password),
+		}}}
+	case OutboundHysteria2:
+		// The v2node build uses xray's hysteria outbound, whose JSON settings
+		// differ from soga's. Leave it out instead of risking an invalid core.
+		return "", false
+	default:
+		return "", false
+	}
+	if stream := v2nodeStreamSettings(outbound.Type, s); stream != nil {
+		payload["streamSettings"] = stream
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
+}
+
+func v2nodeStreamSettings(kind OutboundType, s OutboundSettings) map[string]any {
+	if kind == OutboundShadowsocks || kind == OutboundSocks || kind == OutboundHTTP {
+		return nil
+	}
+	network := s.Network
+	if network == "" {
+		network = "tcp"
+	}
+	stream := map[string]any{"network": network}
+	if kind == OutboundTrojan || kind == OutboundAnyTLS || s.TLS || s.RealityPublicKey != "" {
+		if s.RealityPublicKey != "" {
+			sni := s.SNI
+			if sni == "" {
+				sni = s.Server
+			}
+			stream["security"] = "reality"
+			stream["realitySettings"] = map[string]any{
+				"serverName": sni, "publicKey": s.RealityPublicKey, "shortId": s.RealityShortID,
+				"fingerprint": "chrome", "spiderX": "/",
+			}
+		} else {
+			sni := s.SNI
+			if sni == "" {
+				sni = s.Server
+			}
+			stream["security"] = "tls"
+			stream["tlsSettings"] = map[string]any{"serverName": sni, "allowInsecure": s.SkipCertVerify}
+		}
+	}
+	switch network {
+	case "ws":
+		stream["wsSettings"] = map[string]any{"path": s.WSPath}
+	case "grpc":
+		stream["grpcSettings"] = map[string]any{"serviceName": s.ServiceName}
+	}
+	return stream
+}

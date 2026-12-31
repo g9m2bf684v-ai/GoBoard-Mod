@@ -176,7 +176,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	})
 	scheduler.Every(time.Minute, "保存节点负载", loads.Flush)
 	scheduler.Every(time.Minute, "刷新子站路由", subSites.Reload)
-	scheduler.Every(time.Minute, "刷新外部节点", externalNodes.RunDue)
+	scheduler.Every(15*time.Second, "刷新外部节点", externalNodes.RunDue)
 	scheduler.Every(service.LastOnlineInterval, "保存最后在线时间", nodes.SaveLastOnline)
 	scheduler.Every(time.Minute, "恢复中断的任务", jobs.RecoverExpired)
 	scheduler.Every(time.Minute, "取消超时订单", func(ctx context.Context) error { return orders.CancelOverdue(ctx, time.Now()) })

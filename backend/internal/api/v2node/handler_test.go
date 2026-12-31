@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vmihailenco/msgpack/v5"
 
+	"goboard/internal/service"
 	"goboard/internal/store/db"
 	v2 "goboard/internal/v2node"
 )
@@ -418,5 +420,60 @@ func TestUniProxyAuditRejectsOversizedReport(t *testing.T) {
 	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/audit"+nodeQuery, big, nil)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want 413, body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestUniProxyPushRejectsNegativeAndOverflow(t *testing.T) {
+	for _, body := range []string{
+		`{"1":[-1,0]}`,
+		`{"1":[0,-1]}`,
+		`{"1":["3","-9"]}`,
+		`{"1":[9223372036854775808,0]}`,
+	} {
+		b := newFake()
+		r := testRouter(t, b)
+		w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, body, nil)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("body %s status=%d response=%s", body, w.Code, w.Body.String())
+		}
+		if b.pushed != nil {
+			t.Fatalf("body %s reached the traffic service: %v", body, b.pushed)
+		}
+	}
+}
+
+func TestUniProxyAliveCapsIPsPerUser(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	var body strings.Builder
+	body.WriteString(`{"1":[`)
+	for i := 0; i < 256+4; i++ {
+		if i > 0 {
+			body.WriteByte(',')
+		}
+		body.WriteString(`"10.0.` + strconv.Itoa(i/250) + `.` + strconv.Itoa(i%250+1) + `"`)
+	}
+	body.WriteString(`]}`)
+	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/alive"+nodeQuery, body.String(), nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("alive status=%d body=%s", w.Code, w.Body.String())
+	}
+	if got := len(b.aliveData[1]); got != 256 {
+		t.Fatalf("alive IPs = %d, want 256", got)
+	}
+}
+
+type invalidReportBackend struct{ *fakeBackend }
+
+func (invalidReportBackend) Push(context.Context, *db.Server, map[int64][2]int64) error {
+	return service.ErrInvalidReport
+}
+
+func TestUniProxyPushMapsServiceInvalidReportTo400(t *testing.T) {
+	b := &invalidReportBackend{fakeBackend: newFake()}
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, `{"1":[4398046511104,0]}`, nil)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 }

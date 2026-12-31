@@ -123,9 +123,9 @@ func TestExternalNodeInputRejectsSSRFAndInvalidDDNS(t *testing.T) {
 		t.Fatal("DDNS without token+zone or update URL must fail")
 	}
 	shortHealth := base
-	shortHealth.HealthInterval = 30
+	shortHealth.HealthInterval = 10
 	if _, err := s.normalizeInput(context.Background(), 0, &shortHealth); err == nil {
-		t.Fatal("health interval below 60s must fail")
+		t.Fatal("health interval below 15s must fail")
 	}
 }
 
@@ -237,7 +237,7 @@ var externalNodeTestColumns = []string{
 	"ddns_record_type", "ddns_interval", "ddns_last_ip", "ddns_last_ipv6", "ddns_last_sync_at",
 	"ddns_last_error", "health_enabled", "health_mode", "health_url", "health_interval", "health_timeout_ms",
 	"health_state", "health_alert", "health_fail_count", "health_last_check_at", "health_last_latency_ms",
-	"health_last_error", "created_at", "updated_at",
+	"health_last_error", "health_next_retry_at", "created_at", "updated_at",
 }
 
 func externalNodeTestRow(t *testing.T, id int64, name string, groups, plans []int64, show, ddns bool, host string) []driver.Value {
@@ -255,7 +255,7 @@ func externalNodeTestRow(t *testing.T, id int64, name string, groups, plans []in
 		id, name, groupsJSON, plansJSON, configJSON, show, nil, int64(0), false,
 		ddns, "node.example.com", "myip.example.com", "https://dyn.example.com/update", "", "", "", "secret", "zone",
 		"v4", int64(360), "", "", nil, "", true, "tcp", "", int64(60), int64(3000),
-		"", false, int64(0), nil, int64(0), "", now, now,
+		"", false, int64(0), nil, int64(0), "", nil, now, now,
 	}
 }
 
@@ -490,8 +490,8 @@ func TestExternalHealthConfigErrorDoesNotCountOrSync(t *testing.T) {
 		return newExternalProbeConfigError(errors.New("缺少代理核心：未找到 mihomo 或 sing-box"))
 	}
 	t.Cleanup(func() { externalURLProbe = old })
-	mock.ExpectExec(`UPDATE v2_server_external SET\s+health_state = \?, health_alert = \?, health_fail_count = \?, health_last_check_at = \?,\s+health_last_latency_ms = \?, health_last_error = \? WHERE id = \?`).
-		WithArgs("config_error", false, int32(0), sqlmock.AnyArg(), int32(0), "缺少代理核心：未找到 mihomo 或 sing-box", int64(1)).
+	mock.ExpectExec(`UPDATE v2_server_external SET\s+health_state = \?, health_alert = \?, health_fail_count = \?, health_last_check_at = \?,\s+health_last_latency_ms = \?, health_last_error = \?, health_next_retry_at = \? WHERE id = \?`).
+		WithArgs("config_error", false, int32(0), sqlmock.AnyArg(), int32(0), "缺少代理核心：未找到 mihomo 或 sing-box", nil, int64(1)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	n := &ExternalNode{
 		ID: 1, DDNSEnabled: true, Protocol: node.VLess, Host: "node.example.com", Port: 443,
@@ -701,14 +701,21 @@ func TestExternalNodeSaveClearsCloudflareToken(t *testing.T) {
 	}
 }
 
-func TestExternalHealthDueHonors60SecondFloor(t *testing.T) {
+func TestExternalHealthDueHonors15SecondFloor(t *testing.T) {
 	last := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
 	n := &ExternalNode{HealthEnabled: true, HealthInterval: 30, HealthLastCheckAt: &last}
-	if externalHealthDue(n, last.Add(59*time.Second), 60) {
-		t.Fatal("health check under 60 seconds was due")
+	if externalHealthDue(n, last.Add(29*time.Second), 30) {
+		t.Fatal("health check under the configured interval was due")
 	}
-	if !externalHealthDue(n, last.Add(60*time.Second), 60) {
-		t.Fatal("health check at 60 seconds was not due")
+	if !externalHealthDue(n, last.Add(30*time.Second), 30) {
+		t.Fatal("health check at the configured interval was not due")
+	}
+	fallback := &ExternalNode{HealthEnabled: true, HealthInterval: 0, HealthLastCheckAt: &last}
+	if externalHealthDue(fallback, last.Add(14*time.Second), 15) {
+		t.Fatal("health check under the 15-second floor was due")
+	}
+	if !externalHealthDue(fallback, last.Add(15*time.Second), 15) {
+		t.Fatal("health check at the 15-second floor was not due")
 	}
 }
 
