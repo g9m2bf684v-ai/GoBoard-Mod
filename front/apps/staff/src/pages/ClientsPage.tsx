@@ -13,13 +13,20 @@ import { useQuery } from "@goboard/shared/hooks/use-query"
 import { I18n, t } from "@goboard/shared/lib/i18n"
 import { Paging } from "@goboard/shared/lib/paging"
 import { Limit, Traffic } from "@goboard/shared/lib/units"
-import { RefreshCw } from "lucide-react"
+import { ListPlus, RefreshCw, UserPlus } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 
-import { staffApi, type StaffClientStatus } from "../api/staff"
+import {
+  staffApi,
+  type StaffClientStatus,
+  type StaffCreatedUser,
+} from "../api/staff"
 import { inviteLink } from "../invite-link"
+import { BatchCreateUsersDialog } from "./BatchCreateUsersDialog"
 import { ClientDetailModal } from "./ClientDetailModal"
+import { CreateUserDialog } from "./CreateUserDialog"
+import { CreatedUsersDialog } from "./CreatedUsersDialog"
 
 const clientStatus: Record<StaffClientStatus, "active" | "expired" | "exhausted" | "banned"> = {
   active: "active",
@@ -34,6 +41,8 @@ export function ClientsPage() {
   const [status, setStatus] = useState("")
   const [planID, setPlanID] = useState("")
   const [selected, setSelected] = useState<number>()
+  const [creating, setCreating] = useState<"single" | "batch">()
+  const [created, setCreated] = useState<StaffCreatedUser[]>()
   const filter = { q, status, plan_id: planID ? Number(planID) : null }
   const clients = useQuery(
     (signal) => staffApi.clients(page, filter, signal),
@@ -46,13 +55,23 @@ export function ClientsPage() {
   return (
     <>
       <PageHeader title={t("我的客户")}>
-        <Button variant="outline" onClick={clients.reload}>
-          <RefreshCw />
-          {t("刷新")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setCreating("single")}>
+            <UserPlus />
+            {t("新建用户")}
+          </Button>
+          <Button variant="outline" onClick={() => setCreating("batch")}>
+            <ListPlus />
+            {t("批量生成用户")}
+          </Button>
+          <Button variant="outline" onClick={clients.reload}>
+            <RefreshCw />
+            {t("刷新")}
+          </Button>
+        </div>
       </PageHeader>
       <p className="mb-4 text-sm text-muted-foreground">
-        {t("仅显示通过你的邀请链接注册的客户。")}
+        {t("仅显示归属于你的客户：通过邀请链接注册或由你创建。")}
       </p>
       <ListFilters
         count={(status ? 1 : 0) + (planID ? 1 : 0)}
@@ -206,6 +225,34 @@ export function ClientsPage() {
           pubid={selected}
           onClose={() => setSelected(undefined)}
           onChanged={clients.reload}
+        />
+      )}
+      {creating === "single" && (
+        <CreateUserDialog
+          plans={plans.data ?? []}
+          onClose={() => setCreating(undefined)}
+          onCreated={(user) => {
+            setCreating(undefined)
+            setCreated([user])
+            clients.reload()
+          }}
+        />
+      )}
+      {creating === "batch" && (
+        <BatchCreateUsersDialog
+          plans={plans.data ?? []}
+          onClose={() => setCreating(undefined)}
+          onCreated={(users) => {
+            setCreating(undefined)
+            setCreated(users)
+            clients.reload()
+          }}
+        />
+      )}
+      {created && (
+        <CreatedUsersDialog
+          users={created}
+          onClose={() => setCreated(undefined)}
         />
       )}
     </>

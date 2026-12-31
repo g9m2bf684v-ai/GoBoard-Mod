@@ -1960,5 +1960,6 @@
   "支付回调": "Payment callback",
   "管理员创建": "Created by admin",
   "管理员手动审批": "Approved by admin",
-  "选择此用户": "Select this user"
+  "选择此用户": "Select this user",
+  "员工创建": "员工创建"
 }

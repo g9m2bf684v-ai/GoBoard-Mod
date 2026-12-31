@@ -46,8 +46,9 @@ type StaffDashboardStats struct {
 
 // StaffClientList returns only clients whose inviter_id is the authenticated
 // staff member. The SQL condition also excludes administrator and staff users.
+// staffID == 0 is the Admin full-scope view across all customers.
 func (a *Accounts) StaffClientList(ctx context.Context, staffID int64, filter StaffClientFilter, page httpx.Page) ([]db.StaffClient, int64, error) {
-	if staffID <= 0 {
+	if staffID < 0 {
 		return []db.StaffClient{}, 0, nil
 	}
 	filter.Query = strings.TrimSpace(filter.Query)
@@ -67,7 +68,7 @@ func (a *Accounts) StaffClientList(ctx context.Context, staffID int64, filter St
 // StaffClientDetail loads one managed client by public ID. A client outside the
 // staff scope is indistinguishable from a missing client.
 func (a *Accounts) StaffClientDetail(ctx context.Context, staffID, pubid int64) (*StaffClientDetail, error) {
-	if staffID <= 0 || pubid <= 0 {
+	if staffID < 0 || pubid <= 0 {
 		return nil, httpx.ErrNotFound
 	}
 	userID, err := a.ResolveUserID(ctx, pubid)
@@ -77,6 +78,12 @@ func (a *Accounts) StaffClientDetail(ctx context.Context, staffID, pubid int64) 
 	var out StaffClientDetail
 	var expired, lastOnline sql.NullTime
 	var planID sql.NullInt64
+	where := `u.id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
+	args := []any{userID}
+	if staffID > 0 {
+		where = `u.id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
+		args = []any{userID, staffID}
+	}
 	err = a.store.DB.QueryRowContext(ctx, `
 		SELECT u.id, u.pubid, u.email, COALESCE(p.name, ''), u.banned, u.expired_at,
 		       (SELECT COUNT(*) FROM v2_user_devices d WHERE d.user_id = u.id AND
@@ -84,8 +91,7 @@ func (a *Accounts) StaffClientDetail(ctx context.Context, staffID, pubid int64) 
 		       u.plan_id, u.upload, u.download, u.traffic_limit, COALESCE(u.device_limit, p.device_limit, 0),
 		       u.remarks, u.created_at, u.last_online_at, u.subscribe_token
 		FROM user u LEFT JOIN plan p ON p.id = u.plan_id
-		WHERE u.id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`,
-		userID, staffID).Scan(
+		WHERE `+where, args...).Scan(
 		&out.UserID, &out.ID, &out.Email, &out.DisplayName, &out.Banned, &expired, &out.ActiveDevices,
 		&planID, &out.Upload, &out.Download, &out.TrafficLimit, &out.EffectiveDeviceLimit,
 		&out.Remarks, &out.CreatedAt, &lastOnline, &out.SubscribeURL)
@@ -115,8 +121,24 @@ func (a *Accounts) StaffClientDetail(ctx context.Context, staffID, pubid int64) 
 	return &out, nil
 }
 
+func staffScopeSQL(staffID int64) string {
+	if staffID > 0 {
+		return ` AND inviter_id = ?`
+	}
+	return ""
+}
+
+func staffScopeArgs(staffID int64) []any {
+	if staffID > 0 {
+		return []any{staffID}
+	}
+	return nil
+}
+
 func (a *Accounts) lockStaffClient(ctx context.Context, tx *sql.Tx, q *db.Queries, operator Actor, staffID, userID int64) error {
-	if operator.UserID != staffID {
+	// Zero is the Admin full-scope sentinel; Staff callers must be the owner
+	// of the target customer or the write is rejected as not found below.
+	if staffID > 0 && operator.UserID != staffID {
 		return httpx.ErrUnauthorized
 	}
 	if err := operator.confirm(ctx, q); err != nil {
@@ -132,7 +154,7 @@ func (a *Accounts) lockStaffClient(ctx context.Context, tx *sql.Tx, q *db.Querie
 	if err != nil {
 		return err
 	}
-	if !inviter.Valid || inviter.Int64 != staffID || isAdmin || isStaff {
+	if isAdmin || isStaff || (staffID > 0 && (!inviter.Valid || inviter.Int64 != staffID)) {
 		return httpx.ErrNotFound
 	}
 	return nil
@@ -154,7 +176,8 @@ func (a *Accounts) StaffClientSetBanned(ctx context.Context, operator Actor, sta
 			}
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE user SET banned = ?, version = version + 1
-			WHERE id = ? AND inviter_id = ? AND is_admin = FALSE AND is_staff = FALSE`, banned, userID, staffID)
+			WHERE id = ? AND is_admin = FALSE AND is_staff = FALSE`+staffScopeSQL(staffID),
+			append([]any{banned, userID}, staffScopeArgs(staffID)...)...)
 		return err
 	})
 	if err == nil && banned {
@@ -173,7 +196,8 @@ func (a *Accounts) StaffClientSetNotes(ctx context.Context, operator Actor, staf
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE user SET remarks = ?, version = version + 1
-			WHERE id = ? AND inviter_id = ? AND is_admin = FALSE AND is_staff = FALSE`, remarks, userID, staffID)
+			WHERE id = ? AND is_admin = FALSE AND is_staff = FALSE`+staffScopeSQL(staffID),
+			append([]any{remarks, userID}, staffScopeArgs(staffID)...)...)
 		return err
 	})
 }
@@ -220,15 +244,28 @@ func (a *Accounts) StaffClientResetSubscription(ctx context.Context, operator Ac
 }
 
 // StaffDashboard aggregates the staff member's client, revenue and workload
-// numbers in a few bounded SQL queries.
+// numbers in a few bounded SQL queries. staffID == 0 means the Admin
+// full-scope view across every customer.
 func (a *Accounts) StaffDashboard(ctx context.Context, staffID int64, now time.Time) (StaffDashboardStats, error) {
 	var out StaffDashboardStats
-	if staffID <= 0 {
+	if staffID < 0 {
 		return out, nil
 	}
 	loc := now.Location()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
+	scope := func(alias string) (string, []any) {
+		prefix := ""
+		if alias != "" {
+			prefix = alias + "."
+		}
+		clause := prefix + "is_admin = FALSE AND " + prefix + "is_staff = FALSE"
+		if staffID > 0 {
+			return prefix + "inviter_id = ? AND " + clause, []any{staffID}
+		}
+		return clause, nil
+	}
+	usersSQL, usersArgs := scope("")
 	if err := a.store.DB.QueryRowContext(ctx, `
 		SELECT COUNT(*),
 		       COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0),
@@ -236,27 +273,29 @@ func (a *Accounts) StaffDashboard(ctx context.Context, staffID int64, now time.T
 		       COALESCE(SUM(CASE WHEN NOT banned AND plan_id IS NOT NULL
 		           AND (expired_at IS NULL OR expired_at > ?)
 		           AND (traffic_limit = 0 OR upload + download < traffic_limit) THEN 1 ELSE 0 END), 0)
-		FROM user WHERE inviter_id = ? AND is_admin = FALSE AND is_staff = FALSE`,
-		day, month, now, staffID).Scan(&out.TotalClients, &out.NewToday, &out.NewThisMonth, &out.ActiveClients); err != nil {
+		FROM user WHERE `+usersSQL,
+		append([]any{day, month, now}, usersArgs...)...).Scan(&out.TotalClients, &out.NewToday, &out.NewThisMonth, &out.ActiveClients); err != nil {
 		return out, err
 	}
+	orderSQL, orderArgs := scope("u")
 	if err := a.store.DB.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(CASE WHEN o.paid_at IS NOT NULL THEN o.total_amount + o.handling_amount ELSE 0 END), 0),
 		       COALESCE(SUM(CASE WHEN o.paid_at IS NOT NULL AND o.paid_at >= ? THEN o.total_amount + o.handling_amount ELSE 0 END), 0)
 		FROM orders o JOIN user u ON u.id = o.user_id
-		WHERE u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE
-		  AND o.status IN ('processing', 'completed', 'surplused')`, month, staffID).Scan(&out.TotalRevenue, &out.MonthRevenue); err != nil {
+		WHERE `+orderSQL+`
+		  AND o.status IN ('processing', 'completed', 'surplused')`,
+		append([]any{month}, orderArgs...)...).Scan(&out.TotalRevenue, &out.MonthRevenue); err != nil {
 		return out, err
 	}
 	if err := a.store.DB.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM orders o JOIN user u ON u.id = o.user_id
-		WHERE u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE AND o.status = 'pending'`, staffID).Scan(&out.PendingOrders); err != nil {
+		WHERE `+orderSQL+` AND o.status = 'pending'`, orderArgs...).Scan(&out.PendingOrders); err != nil {
 		return out, err
 	}
 	if err := a.store.DB.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM ticket t JOIN user u ON u.id = t.user_id
-		WHERE u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE
-		  AND t.status = 'open' AND t.reply_status = 'waiting'`, staffID).Scan(&out.WaitingTickets); err != nil {
+		WHERE `+orderSQL+`
+		  AND t.status = 'open' AND t.reply_status = 'waiting'`, orderArgs...).Scan(&out.WaitingTickets); err != nil {
 		return out, err
 	}
 	return out, nil

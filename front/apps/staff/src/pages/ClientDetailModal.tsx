@@ -25,6 +25,7 @@ import {
   type Device,
   type StaffClientStatus,
 } from "../api/staff"
+import { CreateOrderDialog } from "./CreateOrderDialog"
 
 const statusMap: Record<StaffClientStatus, "active" | "expired" | "exhausted" | "banned"> = {
   active: "active",
@@ -65,6 +66,7 @@ export function ClientDetailModal({
   const [kick, setKick] = useState<Device>()
   const [notesOpen, setNotesOpen] = useState(false)
   const [secret, setSecret] = useState<{ label: string; value: string }>()
+  const [ordering, setOrdering] = useState(false)
 
   return (
     <>
@@ -116,6 +118,9 @@ export function ClientDetailModal({
                   </Button>
                   <Button variant="outline" onClick={() => setNotesOpen(true)}>
                     {t("编辑备注")}
+                  </Button>
+                  <Button variant="outline" onClick={() => setOrdering(true)}>
+                    {t("分配订单")}
                   </Button>
                   {client.banned ? (
                     <Button onClick={() => setConfirm("unban")}>{t("解封")}</Button>
@@ -237,6 +242,19 @@ export function ClientDetailModal({
             setConfirm(undefined)
             detail.reload()
             devices.reload()
+            orders.reload()
+            onChanged()
+          }}
+        />
+      )}
+
+      {ordering && detail.data && (
+        <CreateOrderDialog
+          client={{ id: detail.data.id, email: detail.data.email }}
+          onClose={() => setOrdering(false)}
+          onDone={() => {
+            setOrdering(false)
+            Toast.success(t("订单已创建"))
             orders.reload()
             onChanged()
           }}

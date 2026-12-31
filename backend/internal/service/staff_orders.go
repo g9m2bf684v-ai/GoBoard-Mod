@@ -24,12 +24,14 @@ type StaffOrder struct {
 	Status           billing.OrderStatus `json:"status"`
 	CommissionAmount int64               `json:"commission_amount"`
 	CommissionStatus *string             `json:"commission_status"`
+	ApprovalSource   *string             `json:"approval_source"`
 	CreatedAt        time.Time           `json:"created_at"`
 	PaidAt           *time.Time          `json:"paid_at"`
 	CompletedAt      *time.Time          `json:"completed_at"`
 }
 
-// StaffOrderFilter is always scoped by the caller's inviter_id in SQL.
+// StaffOrderFilter is always scoped by the caller's inviter_id in SQL for
+// Staff callers. staffID == 0 is the Admin full-scope view.
 type StaffOrderFilter struct {
 	Status   billing.OrderStatus
 	ClientID int64
@@ -38,14 +40,18 @@ type StaffOrderFilter struct {
 // StaffOrders returns orders of the staff member's clients. ClientID is an
 // internal ID resolved and ownership-checked by the HTTP layer.
 func (o *Orders) StaffOrders(ctx context.Context, staffID int64, f StaffOrderFilter, page httpx.Page) ([]StaffOrder, int64, error) {
-	if staffID <= 0 {
+	if staffID < 0 {
 		return []StaffOrder{}, 0, nil
 	}
 	if f.Status != "" && !f.Status.Valid() {
 		return nil, 0, httpx.Invalid("订单状态不正确")
 	}
-	where := `u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
-	args := []any{staffID}
+	where := `u.is_admin = FALSE AND u.is_staff = FALSE`
+	args := []any{}
+	if staffID > 0 {
+		where = `u.inviter_id = ? AND ` + where
+		args = append(args, staffID)
+	}
 	if f.ClientID > 0 {
 		where += ` AND u.id = ?`
 		args = append(args, f.ClientID)
@@ -62,7 +68,7 @@ func (o *Orders) StaffOrders(ctx context.Context, staffID int64, f StaffOrderFil
 	rows, err := o.store.DB.QueryContext(ctx, `
 		SELECT o.id, o.order_no, u.pubid, COALESCE(u.email, o.user_email), o.plan_name,
 		       o.total_amount, o.handling_amount, o.type, o.period, o.status,
-		       o.commission_amount, o.commission_status, o.created_at, o.paid_at, o.completed_at
+		       o.commission_amount, o.commission_status, o.approval_source, o.created_at, o.paid_at, o.completed_at
 		FROM orders o JOIN user u ON u.id = o.user_id
 		WHERE `+where+` ORDER BY o.id DESC LIMIT ? OFFSET ?`, append(args, page.Limit, page.Offset)...)
 	if err != nil {
@@ -72,16 +78,20 @@ func (o *Orders) StaffOrders(ctx context.Context, staffID int64, f StaffOrderFil
 	out := make([]StaffOrder, 0, page.Limit)
 	for rows.Next() {
 		var item StaffOrder
-		var commissionStatus sql.NullString
+		var commissionStatus, approvalSource sql.NullString
 		var paidAt, completedAt sql.NullTime
 		if err := rows.Scan(&item.ID, &item.OrderNo, &item.ClientPubID, &item.Email, &item.PlanName,
 			&item.TotalAmount, &item.HandlingAmount, &item.Type, &item.Period, &item.Status,
-			&item.CommissionAmount, &commissionStatus, &item.CreatedAt, &paidAt, &completedAt); err != nil {
+			&item.CommissionAmount, &commissionStatus, &approvalSource, &item.CreatedAt, &paidAt, &completedAt); err != nil {
 			return nil, 0, err
 		}
 		if commissionStatus.Valid {
 			s := commissionStatus.String
 			item.CommissionStatus = &s
+		}
+		if approvalSource.Valid {
+			s := approvalSource.String
+			item.ApprovalSource = &s
 		}
 		if paidAt.Valid {
 			t := paidAt.Time

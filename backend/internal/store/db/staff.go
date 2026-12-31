@@ -70,8 +70,12 @@ func (q *Queries) ListStaffClients(ctx context.Context, staffID int64, query str
 
 // ListStaffClientsFiltered 返回按状态/套餐筛选后的员工客户。
 func (q *Queries) ListStaffClientsFiltered(ctx context.Context, staffID int64, f StaffClientFilter, limit, offset int32) ([]StaffClient, int64, error) {
-	where := `u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
-	args := []any{staffID}
+	where := `u.is_admin = FALSE AND u.is_staff = FALSE`
+	args := []any{}
+	if staffID > 0 {
+		where = `u.inviter_id = ? AND ` + where
+		args = append(args, staffID)
+	}
 	if query := strings.TrimSpace(f.Query); query != "" {
 		where += ` AND (u.email LIKE ? OR CAST(u.pubid AS CHAR) = ?)`
 		args = append(args, "%"+query+"%", query)

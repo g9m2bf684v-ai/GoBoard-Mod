@@ -13,11 +13,15 @@ import (
 // Commission rows whose buyer is an administrator, another staff member or a
 // deleted account are not exposed by the staff portal.
 func (c *Commissions) StaffLogs(ctx context.Context, staffID int64, page httpx.Page) ([]db.ListCommissionsRow, int64, error) {
-	if staffID <= 0 {
+	if staffID < 0 {
 		return []db.ListCommissionsRow{}, 0, nil
 	}
-	const where = `cl.user_id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
-	args := []any{staffID, staffID}
+	where := `u.is_admin = FALSE AND u.is_staff = FALSE`
+	args := []any{}
+	if staffID > 0 {
+		where = `cl.user_id = ? AND u.inviter_id = ? AND ` + where
+		args = []any{staffID, staffID}
+	}
 	var total int64
 	if err := c.store.DB.QueryRowContext(ctx, `SELECT COUNT(*)
 		FROM commission_log cl JOIN orders o ON o.id = cl.order_id JOIN user u ON u.id = o.user_id

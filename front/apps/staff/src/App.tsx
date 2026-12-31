@@ -14,6 +14,7 @@ import { ClientDevicesPage } from "./pages/ClientDevicesPage"
 import { ClientsPage } from "./pages/ClientsPage"
 import { CommissionsPage } from "./pages/CommissionsPage"
 import { DashboardPage } from "./pages/DashboardPage"
+import { DevicesPage } from "./pages/DevicesPage"
 import { LoginPage } from "./pages/LoginPage"
 import { OrdersPage } from "./pages/OrdersPage"
 import { SubSitesPage } from "./pages/SubSitesPage"
@@ -46,6 +47,7 @@ export function App() {
             <Route path="/" element={<DashboardPage />} />
             <Route path="/clients" element={<ClientsPage />} />
             <Route path="/clients/:pubid" element={<ClientDevicesPage />} />
+            <Route path="/devices" element={<DevicesPage />} />
             <Route path="/orders" element={<OrdersPage />} />
             <Route path="/commissions" element={<CommissionsPage />} />
             <Route path="/tickets" element={<TicketsPage />} />

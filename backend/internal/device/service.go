@@ -493,27 +493,33 @@ func (s *Service) close(ctx context.Context, userID, deviceRowID int64, status i
 		return httpx.ErrNotFound
 	}
 	return s.store.TxReadCommitted(ctx, func(tx *sql.Tx, _ *db.Queries) error {
-		var rowUser int64
-		var deviceID string
-		var sessionID sql.NullInt64
-		err := tx.QueryRowContext(ctx,
-			`SELECT user_id, device_id, session_id FROM v2_user_devices WHERE id = ? AND user_id = ? FOR UPDATE`,
-			deviceRowID, userID).Scan(&rowUser, &deviceID, &sessionID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return httpx.ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		now := s.now().UTC().Truncate(time.Second)
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE v2_user_devices SET status = ?, session_id = NULL, logout_at = ?, logout_type = ?,
-			 cooldown_until = NULL, updated_at = ? WHERE id = ?`,
-			status, now, logoutType, now, deviceRowID); err != nil {
-			return err
-		}
-		return dropDeviceSessions(ctx, tx, deviceRowID, userID, sessionID)
+		return s.closeTx(ctx, tx, userID, deviceRowID, status, logoutType)
 	})
+}
+
+// closeTx performs the device close inside an existing transaction. The
+// device row is locked and must still belong to userID.
+func (s *Service) closeTx(ctx context.Context, tx *sql.Tx, userID, deviceRowID int64, status int, logoutType string) error {
+	var rowUser int64
+	var deviceID string
+	var sessionID sql.NullInt64
+	err := tx.QueryRowContext(ctx,
+		`SELECT user_id, device_id, session_id FROM v2_user_devices WHERE id = ? AND user_id = ? FOR UPDATE`,
+		deviceRowID, userID).Scan(&rowUser, &deviceID, &sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC().Truncate(time.Second)
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE v2_user_devices SET status = ?, session_id = NULL, logout_at = ?, logout_type = ?,
+		 cooldown_until = NULL, updated_at = ? WHERE id = ?`,
+		status, now, logoutType, now, deviceRowID); err != nil {
+		return err
+	}
+	return dropDeviceSessions(ctx, tx, deviceRowID, userID, sessionID)
 }
 
 // KickUser 是管理员清空一个用户全部设备的入口。它会注销设备绑定的全部会话。
@@ -732,7 +738,7 @@ var _ service.DeviceRegistrar = (*Service)(nil)
 // ListForStaff 是 2C 员工端设备管理的基础方法：员工只能查看 invite 到自己名下的
 // 客户设备（user.inviter_id = staffID）。API 层接入 Staff 鉴权后直接调用。
 func (s *Service) ListForStaff(ctx context.Context, staffID, userID int64, current string) (List, error) {
-	if staffID <= 0 || userID <= 0 {
+	if staffID < 0 || userID <= 0 {
 		return List{Items: []Device{}}, httpx.ErrNotFound
 	}
 	ok, err := s.managedBy(ctx, staffID, userID)
@@ -744,7 +750,7 @@ func (s *Service) ListForStaff(ctx context.Context, staffID, userID int64, curre
 
 // KickForStaff 是 2C 员工端踢出客户设备的基础方法，同样使用硬条件校验邀请关系。
 func (s *Service) KickForStaff(ctx context.Context, staffID, userID, rowID int64) error {
-	if staffID <= 0 || userID <= 0 {
+	if staffID < 0 || userID <= 0 {
 		return httpx.ErrNotFound
 	}
 	ok, err := s.managedBy(ctx, staffID, userID)
@@ -757,6 +763,36 @@ func (s *Service) KickForStaff(ctx context.Context, staffID, userID, rowID int64
 	return s.Kick(ctx, userID, rowID)
 }
 
+// KickForStaffDevice kicks a device row only when the owning user is in the
+// staff's own scope. The ownership predicate is evaluated in the same
+// transaction as the status update so a foreign or admin device cannot be
+// changed by guessing its row ID.
+func (s *Service) KickForStaffDevice(ctx context.Context, staffID, rowID int64) error {
+	if staffID < 0 || rowID <= 0 {
+		return httpx.ErrNotFound
+	}
+	return s.store.TxReadCommitted(ctx, func(tx *sql.Tx, _ *db.Queries) error {
+		var userID int64
+		where := `d.id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
+		args := []any{rowID}
+		if staffID > 0 {
+			where = `d.id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
+			args = []any{rowID, staffID}
+		}
+		err := tx.QueryRowContext(ctx, `
+			SELECT d.user_id FROM v2_user_devices d JOIN user u ON u.id = d.user_id
+			WHERE `+where+`
+			FOR UPDATE`, args...).Scan(&userID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpx.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return s.closeTx(ctx, tx, userID, rowID, StatusKicked, logoutAdmin)
+	})
+}
+
 func (s *Service) managedBy(ctx context.Context, staffID, userID int64) (bool, error) {
 	var inviter sql.NullInt64
 	var isAdmin, isStaff bool
@@ -767,7 +803,11 @@ func (s *Service) managedBy(ctx context.Context, staffID, userID int64) (bool, e
 	if err != nil {
 		return false, err
 	}
-	return inviter.Valid && inviter.Int64 == staffID && !isAdmin && !isStaff, nil
+	if isAdmin || isStaff {
+		return false, nil
+	}
+	// Zero is the Admin full-scope sentinel: any customer is addressable.
+	return staffID == 0 || inviter.Valid && inviter.Int64 == staffID, nil
 }
 
 // SweepIdle 释放长时间没有订阅请求的订阅设备。节点仍有该用户在线 IP 时保留，

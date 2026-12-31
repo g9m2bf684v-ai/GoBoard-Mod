@@ -1,5 +1,6 @@
 import type { OrderStatus, OrderType, Period } from "@goboard/shared/lib/billing"
 import { ApiClient } from "@goboard/shared/lib/api-client"
+import { msg } from "@goboard/shared/lib/i18n"
 import type { Paging } from "@goboard/shared/lib/paging"
 
 import { client } from "./client"
@@ -58,6 +59,29 @@ export interface DeviceList {
   items: Device[]
 }
 
+export type StaffDeviceState = "active" | "revoked" | "idle"
+
+export interface StaffManagedDevice {
+  id: number
+  user_id: number
+  user_pubid: number
+  user_email: string
+  device_id: string
+  name: string
+  platform: string
+  ua: string
+  ip: string
+  source: string
+  status: number
+  state: StaffDeviceState
+  login_at: string | null
+  last_active_at: string | null
+  logout_at: string | null
+  effective_device_limit: number
+  online_devices: number
+  created_at: string
+}
+
 export interface PlanOption {
   id: number
   name: string
@@ -82,6 +106,62 @@ export interface StaffDashboard {
   site_url: string
 }
 
+export type ApprovalSource =
+  | "payment"
+  | "admin_create"
+  | "admin_approve"
+  | "staff_create"
+  | "balance"
+  | "free_coupon"
+
+export const approvalSources: Record<ApprovalSource, string> = {
+  payment: msg("支付回调"),
+  admin_create: msg("管理员创建"),
+  admin_approve: msg("管理员手动审批"),
+  staff_create: msg("员工创建"),
+  balance: msg("余额支付"),
+  free_coupon: msg("优惠券/免费"),
+}
+
+export interface StaffCreatedUser {
+  email: string
+  password: string
+}
+
+export interface StaffUserQuota {
+  daily_limit: number
+  used_today: number
+  remaining_today: number
+  // Admin full-scope API calls are not limited by the Staff daily quota.
+  unlimited?: boolean
+}
+
+export interface StaffCreateUserInput {
+  email: string
+  password: string
+  plan_id: number | null
+  expired_at: string | null
+  remarks: string
+}
+
+export interface StaffBatchCreateInput {
+  email_prefix: string
+  email_suffix: string
+  count: number
+  password: string
+  plan_id: number | null
+  expired_at: string | null
+  remarks: string
+}
+
+export interface StaffCreateOrderInput {
+  user_id: number
+  plan_id: number
+  period: Period
+  total_amount: number | null
+  auto_approve: boolean
+}
+
 export interface StaffOrder {
   id: number
   order_no: string
@@ -95,6 +175,7 @@ export interface StaffOrder {
   status: OrderStatus
   commission_amount: number
   commission_status: "pending" | "paid" | "invalid" | null
+  approval_source: ApprovalSource | null
   created_at: string
   paid_at: string | null
   completed_at: string | null
@@ -144,6 +225,8 @@ export interface StaffWithdrawal {
   status: "pending" | "approved" | "rejected"
   note: string
   ticket_id: number
+  // Admin full-scope list includes the withdrawal owner.
+  email?: string
   created_at: string
   reviewed_at: string | null
 }
@@ -205,6 +288,24 @@ export interface StaffSubSite {
 export const staffApi = {
   dashboard: (signal: AbortSignal) => client.get<StaffDashboard>("/dashboard", signal),
   plans: (signal: AbortSignal) => client.get<PlanOption[]>("/plans", signal),
+  userQuota: (signal: AbortSignal) =>
+    client.get<StaffUserQuota>("/users/quota", signal),
+  createUser: (input: StaffCreateUserInput) =>
+    client.post<StaffCreatedUser>("/users", input),
+  createUsersBatch: (input: StaffBatchCreateInput) =>
+    client.post<StaffCreatedUser[]>("/users/batch", input),
+  managedDevices: (
+    page: Paging,
+    filter: { q?: string; status?: string },
+    signal: AbortSignal
+  ) =>
+    client.get<Page<StaffManagedDevice>>(
+      ApiClient.withQuery("/devices", { ...page, ...filter }),
+      signal
+    ),
+  kickManagedDevice: (id: number) => client.post(`/devices/${id}/kick`),
+  createOrder: (input: StaffCreateOrderInput) =>
+    client.post<{ order_no: string }>("/orders", input),
   clients: (
     page: Paging,
     filter: { q?: string; status?: string; plan_id?: number | null },

@@ -99,6 +99,7 @@
   "人数上限不能小于 0": "Giới hạn số người không được nhỏ hơn 0",
   "人机验证未通过，请重试": "Xác minh CAPTCHA không thành công. Vui lòng thử lại",
   "人机验证类型不正确": "Loại CAPTCHA không hợp lệ",
+  "今日创建额度不足，剩余 %d 个": "Hạn mức tạo tài khoản hôm nay không đủ; còn %d",
   "仍在使用中，不能删除": "Đang được sử dụng nên không thể xóa",
   "代理组之间存在循环引用：%s": "Các nhóm proxy tham chiếu vòng lặp: %s",
   "代理组的成员应为名称列表": "Thành viên của nhóm proxy phải là danh sách tên",
@@ -195,6 +196,7 @@
   "后台域名应为域名或 IP，不包含 https:// 和端口": "Tên miền quản trị phải là tên miền hoặc IP, không gồm https:// và cổng",
   "后台路径不能与现有页面重复": "Đường dẫn quản trị không được trùng với trang hiện có",
   "后台路径应为 8 到 64 位字母、数字、下划线或连字符": "Đường dẫn quản trị phải gồm 8 đến 64 chữ cái, chữ số, dấu gạch dưới hoặc gạch nối",
+  "员工创建": "Nhân viên tạo",
   "商品名称": "Tên sản phẩm",
   "商店 ID": "ID cửa hàng",
   "商店 ID 不正确": "ID cửa hàng không hợp lệ",
@@ -614,5 +616,6 @@
   "随机礼品卡不能包含套餐": "Thẻ quà tặng ngẫu nhiên không thể có gói",
   "需要有使用中的套餐才能兑换这张礼品卡": "Bạn cần có gói đang dùng để đổi thẻ quà tặng này",
   "验证码不正确或已失效": "Mã không đúng hoặc đã hết hạn",
-  "验证码用途不正确": "Mục đích của mã không hợp lệ"
+  "验证码用途不正确": "Mục đích của mã không hợp lệ",
+  "邀请人必须是 Staff": "Người mời phải là tài khoản Staff"
 }

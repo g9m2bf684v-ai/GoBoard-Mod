@@ -6,21 +6,25 @@ import { Pagination } from "@goboard/shared/components/pagination"
 import { OrderStatusBadge } from "@goboard/shared/components/order"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { DateTimeText } from "@goboard/shared/components/page"
+import { Badge } from "@goboard/shared/components/status-badge"
+import { Toast } from "@goboard/shared/components/toast"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { t } from "@goboard/shared/lib/i18n"
 import { orderTypeNames, periodNames } from "@goboard/shared/lib/billing"
 import { Money } from "@goboard/shared/lib/money"
 import { Paging } from "@goboard/shared/lib/paging"
-import { RefreshCw } from "lucide-react"
+import { Plus, RefreshCw } from "lucide-react"
 import { useState } from "react"
 import { useSearchParams } from "react-router"
 
-import { staffApi } from "../api/staff"
+import { approvalSources, staffApi } from "../api/staff"
+import { CreateOrderDialog } from "./CreateOrderDialog"
 
 export function OrdersPage() {
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState<Paging>(() => Paging.first())
   const [status, setStatus] = useState("")
+  const [creating, setCreating] = useState(false)
   const rawClient = Number(params.get("client"))
   const client = Number.isInteger(rawClient) && rawClient > 0 ? rawClient : null
   const orders = useQuery(
@@ -31,10 +35,16 @@ export function OrdersPage() {
   return (
     <>
       <PageHeader title={t("订单管理")}>
-        <Button variant="outline" onClick={orders.reload}>
-          <RefreshCw />
-          {t("刷新")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => setCreating(true)}>
+            <Plus />
+            {t("创建订单")}
+          </Button>
+          <Button variant="outline" onClick={orders.reload}>
+            <RefreshCw />
+            {t("刷新")}
+          </Button>
+        </div>
       </PageHeader>
       <p className="mb-4 text-sm text-muted-foreground">
         {t("仅显示属于我的客户的订单。")}
@@ -98,6 +108,23 @@ export function OrdersPage() {
                   cell: (row) => <OrderStatusBadge status={row.status} />,
                 },
                 {
+                  header: t("审批来源"),
+                  cell: (row) =>
+                    row.approval_source ? (
+                      <Badge
+                        tone={
+                          row.approval_source === "staff_create"
+                            ? "warning"
+                            : "neutral"
+                        }
+                      >
+                        {t(approvalSources[row.approval_source])}
+                      </Badge>
+                    ) : (
+                      "—"
+                    ),
+                },
+                {
                   header: t("创建时间"),
                   cell: (row) => <DateTimeText iso={row.created_at} />,
                 },
@@ -118,6 +145,11 @@ export function OrdersPage() {
                     <span>
                       {t("预计佣金")} {Money.format(row.commission_amount)}
                     </span>
+                    {row.approval_source && (
+                      <span>
+                        {t(approvalSources[row.approval_source])}
+                      </span>
+                    )}
                     <DateTimeText iso={row.created_at} />
                   </div>
                 </div>
@@ -127,6 +159,16 @@ export function OrdersPage() {
           </>
         )}
       </QueryView>
+      {creating && (
+        <CreateOrderDialog
+          onClose={() => setCreating(false)}
+          onDone={() => {
+            setCreating(false)
+            Toast.success(t("订单已创建"))
+            orders.reload()
+          }}
+        />
+      )}
     </>
   )
 }

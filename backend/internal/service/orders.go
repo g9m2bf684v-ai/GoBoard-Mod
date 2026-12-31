@@ -29,13 +29,14 @@ const (
 	ApprovalPayment      ApprovalSource = "payment"
 	ApprovalAdminCreate  ApprovalSource = "admin_create"
 	ApprovalAdminApprove ApprovalSource = "admin_approve"
+	ApprovalStaffCreate  ApprovalSource = "staff_create"
 	ApprovalBalance      ApprovalSource = "balance"
 	ApprovalFreeCoupon   ApprovalSource = "free_coupon"
 )
 
 func (s ApprovalSource) valid() bool {
 	switch s {
-	case ApprovalPayment, ApprovalAdminCreate, ApprovalAdminApprove, ApprovalBalance, ApprovalFreeCoupon:
+	case ApprovalPayment, ApprovalAdminCreate, ApprovalAdminApprove, ApprovalStaffCreate, ApprovalBalance, ApprovalFreeCoupon:
 		return true
 	default:
 		return false
@@ -341,6 +342,12 @@ func (o *Orders) Assign(ctx context.Context, operator Actor, in AssignInput) (or
 // approveAdminOrder marks an admin-created order paid and queues its open.
 // It is idempotent for an order that is no longer pending.
 func (o *Orders) approveAdminOrder(ctx context.Context, q *db.Queries, order *db.Order) error {
+	return o.approveAssignedOrder(ctx, q, order, ApprovalAdminCreate)
+}
+
+// approveAssignedOrder marks a manually assigned order paid and queues its
+// open. The source distinguishes admin and staff creation in the audit trail.
+func (o *Orders) approveAssignedOrder(ctx context.Context, q *db.Queries, order *db.Order, source ApprovalSource) error {
 	if order.Status != billing.OrderPending {
 		return nil
 	}
@@ -351,7 +358,7 @@ func (o *Orders) approveAdminOrder(ctx context.Context, q *db.Queries, order *db
 			return err
 		}
 	}
-	return o.process(ctx, q, order.ID, nil, 0, string(ApprovalAdminCreate))
+	return o.process(ctx, q, order.ID, nil, 0, string(source))
 }
 
 // cancelPending 在当前事务中取消旧 pending 订单，释放余额与优惠券次数。
@@ -769,44 +776,50 @@ func (s *Settings) activation(user *db.User, orderType billing.OrderType, planID
 // open 开通已收款的订单。订单不是开通中时不做任何事，因此可以重复执行。
 func (o *Orders) open(ctx context.Context, id int64) error {
 	return o.store.TxReadCommitted(ctx, func(tx *sql.Tx, q *db.Queries) error {
-		found, err := q.OrderByID(ctx, id)
-		if err != nil {
-			return err
-		}
-		if found.UserID == nil {
-			return Permanent(errors.New("用户已删除"))
-		}
-		user, err := LockUserWithPlans(ctx, q, *found.UserID, found.PlanID)
-		if err != nil {
-			return err
-		}
-		order, err := q.LockOrder(ctx, id)
-		if err != nil {
-			return err
-		}
-		if order.Status != billing.OrderProcessing {
-			return nil
-		}
-		valid, err := o.surplusValid(ctx, q, user, &order)
-		if err != nil {
-			return err
-		}
-		if !valid {
-			return o.refund(ctx, q, &user.User, &order)
-		}
-		if err := o.activate(ctx, tx, q, user, &order); err != nil {
-			return err
-		}
-		err = BalanceChange{UserID: user.ID, Account: AccountBalance, Kind: BalanceSurplus, Amount: order.SurplusCredit, Ref: order.OrderNo}.Apply(ctx, q)
-		if err != nil {
-			return err
-		}
-		if err := q.UseOrderSurplus(ctx, id); err != nil {
-			return err
-		}
-		now := time.Now().UTC().Truncate(time.Second)
-		return q.CompleteOrder(ctx, db.CompleteOrderParams{CompletedAt: &now, StartedAt: order.StartedAt, CarriedTraffic: user.Upload + user.Download, ID: id})
+		return o.openTx(ctx, tx, q, id)
 	})
+}
+
+// openTx 在调用方事务内开通订单，供员工创建订单时与审批写入合并在同一事务。
+// 订单不是开通中时不做任何事，因此可以重复执行。
+func (o *Orders) openTx(ctx context.Context, tx *sql.Tx, q *db.Queries, id int64) error {
+	found, err := q.OrderByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if found.UserID == nil {
+		return Permanent(errors.New("用户已删除"))
+	}
+	user, err := LockUserWithPlans(ctx, q, *found.UserID, found.PlanID)
+	if err != nil {
+		return err
+	}
+	order, err := q.LockOrder(ctx, id)
+	if err != nil {
+		return err
+	}
+	if order.Status != billing.OrderProcessing {
+		return nil
+	}
+	valid, err := o.surplusValid(ctx, q, user, &order)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return o.refund(ctx, q, &user.User, &order)
+	}
+	if err := o.activate(ctx, tx, q, user, &order); err != nil {
+		return err
+	}
+	err = BalanceChange{UserID: user.ID, Account: AccountBalance, Kind: BalanceSurplus, Amount: order.SurplusCredit, Ref: order.OrderNo}.Apply(ctx, q)
+	if err != nil {
+		return err
+	}
+	if err := q.UseOrderSurplus(ctx, id); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	return q.CompleteOrder(ctx, db.CompleteOrderParams{CompletedAt: &now, StartedAt: order.StartedAt, CarriedTraffic: user.Upload + user.Download, ID: id})
 }
 
 // surplusValid 检查等待支付期间旧套餐的剩余价值是否仍与下单时相当。按下单时刻计算，时间流逝不影响结果；

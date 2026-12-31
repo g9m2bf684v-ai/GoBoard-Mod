@@ -25,6 +25,12 @@ func TestStaffRoutes(t *testing.T) {
 		"GET /api/v1/staff/clients":                            true,
 		"GET /api/v1/staff/clients/:pubid/devices":             true,
 		"DELETE /api/v1/staff/clients/:pubid/devices/:device":  true,
+		"POST /api/v1/staff/users":                             true,
+		"POST /api/v1/staff/users/batch":                       true,
+		"GET /api/v1/staff/users/quota":                        true,
+		"GET /api/v1/staff/devices":                            true,
+		"POST /api/v1/staff/devices/:id/kick":                  true,
+		"DELETE /api/v1/staff/devices/:id":                     true,
 		"POST /api/v1/staff/auth/logout":                       true,
 		"GET /api/v1/staff/dashboard":                          true,
 		"GET /api/v1/staff/clients/:pubid":                     true,
@@ -33,6 +39,7 @@ func TestStaffRoutes(t *testing.T) {
 		"POST /api/v1/staff/clients/:pubid/ban":                true,
 		"PUT /api/v1/staff/clients/:pubid/notes":               true,
 		"GET /api/v1/staff/orders":                             true,
+		"POST /api/v1/staff/orders":                            true,
 		"GET /api/v1/staff/invites":                            true,
 		"POST /api/v1/staff/invites/generate":                  true,
 		"GET /api/v1/staff/commissions":                        true,
@@ -47,7 +54,7 @@ func TestStaffRoutes(t *testing.T) {
 	for _, route := range r.Routes() {
 		delete(want, route.Method+" "+route.Path)
 		switch route.Path {
-		case "/api/v1/staff/devices", "/api/v1/staff/audit-rules":
+		case "/api/v1/staff/audit-rules":
 			t.Errorf("admin-only route exposed on staff site: %s %s", route.Method, route.Path)
 		}
 	}

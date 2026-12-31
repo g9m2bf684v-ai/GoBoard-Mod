@@ -17,6 +17,7 @@ export type ApprovalSource =
   | "payment"
   | "admin_create"
   | "admin_approve"
+  | "staff_create"
   | "balance"
   | "free_coupon"
 
@@ -24,6 +25,7 @@ export const approvalSources: Record<ApprovalSource, string> = {
   payment: msg("支付回调"),
   admin_create: msg("管理员创建"),
   admin_approve: msg("管理员手动审批"),
+  staff_create: msg("员工创建"),
   balance: msg("余额支付"),
   free_coupon: msg("优惠券/免费"),
 }

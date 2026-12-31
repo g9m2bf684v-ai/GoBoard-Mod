@@ -28,11 +28,15 @@ type StaffTicket struct {
 // StaffTickets lists tickets of clients managed by the staff. status accepts
 // waiting (待处理), replied (已回复), closed (已关闭), or empty for all.
 func (t *Tickets) StaffTickets(ctx context.Context, staffID int64, status, query string, page httpx.Page) ([]StaffTicket, int64, error) {
-	if staffID <= 0 {
+	if staffID < 0 {
 		return []StaffTicket{}, 0, nil
 	}
-	where := `u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
-	args := []any{staffID}
+	where := `u.is_admin = FALSE AND u.is_staff = FALSE`
+	args := []any{}
+	if staffID > 0 {
+		where = `u.inviter_id = ? AND ` + where
+		args = append(args, staffID)
+	}
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "":
 	case "waiting":
@@ -83,17 +87,17 @@ func (t *Tickets) StaffTickets(ctx context.Context, staffID int64, status, query
 // StaffTicketDetail returns a ticket and messages only when its user is in the
 // current staff member's inviter scope.
 func (t *Tickets) StaffTicketDetail(ctx context.Context, staffID, id, after int64) (*StaffTicket, []db.TicketMessagesRow, error) {
-	if staffID <= 0 || id <= 0 {
+	if staffID < 0 || id <= 0 {
 		return nil, nil, httpx.ErrNotFound
 	}
+	where, args := ticketAccessScope(staffID, id)
 	var item StaffTicket
 	var waiting sql.NullTime
 	err := t.store.DB.QueryRowContext(ctx, `
 		SELECT t.id, u.pubid, u.email, t.subject, t.level, t.status, t.reply_status,
 		       t.created_at, t.last_message_at, t.waiting_since
 		FROM ticket t JOIN user u ON u.id = t.user_id
-		WHERE t.id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`,
-		id, staffID).Scan(&item.ID, &item.ClientPubID, &item.Email, &item.Subject, &item.Level, &item.Status,
+		WHERE `+where, args...).Scan(&item.ID, &item.ClientPubID, &item.Email, &item.Subject, &item.Level, &item.Status,
 		&item.ReplyStatus, &item.CreatedAt, &item.LastMessageAt, &waiting)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, httpx.ErrNotFound
@@ -109,15 +113,25 @@ func (t *Tickets) StaffTicketDetail(ctx context.Context, staffID, id, after int6
 	return &item, messages, err
 }
 
+func ticketAccessScope(staffID, id int64) (string, []any) {
+	where := `t.id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
+	args := []any{id}
+	if staffID > 0 {
+		where = `t.id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
+		args = []any{id, staffID}
+	}
+	return where, args
+}
+
 func (t *Tickets) staffTicketAccess(ctx context.Context, staffID, id int64) error {
-	if staffID <= 0 || id <= 0 {
+	if staffID < 0 || id <= 0 {
 		return httpx.ErrNotFound
 	}
+	where, args := ticketAccessScope(staffID, id)
 	var owner int64
 	err := t.store.DB.QueryRowContext(ctx, `
 		SELECT t.id FROM ticket t JOIN user u ON u.id = t.user_id
-		WHERE t.id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`,
-		id, staffID).Scan(&owner)
+		WHERE `+where, args...).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return httpx.ErrNotFound
 	}
@@ -127,10 +141,16 @@ func (t *Tickets) staffTicketAccess(ctx context.Context, staffID, id int64) erro
 // StaffReplyTicket writes a support reply after verifying the ticket belongs to
 // a managed client. Idempotency uses the same request-id protocol as admin.
 func (t *Tickets) StaffReplyTicket(ctx context.Context, staffID, id int64, request RequestID, content string) error {
+	return t.StaffReplyTicketAs(ctx, staffID, staffID, id, request, content)
+}
+
+// StaffReplyTicketAs separates the visibility scope from the operator ID so an
+// Admin using the Staff API replies as themselves while seeing all tickets.
+func (t *Tickets) StaffReplyTicketAs(ctx context.Context, staffID, operatorID, id int64, request RequestID, content string) error {
 	if err := t.staffTicketAccess(ctx, staffID, id); err != nil {
 		return err
 	}
-	return t.AnswerNow(ctx, staffID, id, request, content)
+	return t.AnswerNow(ctx, operatorID, id, request, content)
 }
 
 // StaffCloseTicket closes a managed client's ticket.

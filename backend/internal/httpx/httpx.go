@@ -32,6 +32,11 @@ func New(status int, code, message string) *Error {
 	return &Error{Status: status, Code: code, format: message}
 }
 
+// Newf 创建带动态参数的业务错误。format 仍应是可翻译的固定文案，参数只放动态值。
+func Newf(status int, code, format string, args ...any) *Error {
+	return &Error{Status: status, Code: code, format: format, args: args}
+}
+
 func (e *Error) Error() string { return e.Code + ": " + e.message(sourceLanguage) }
 
 // Message 返回中文说明，用于接口响应以外的地方。

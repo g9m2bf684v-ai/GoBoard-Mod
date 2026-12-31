@@ -69,6 +69,8 @@ type Accounts struct {
 
 	// generating 使批量生成依次进行，避免占用更多核心
 	generating sync.Mutex
+	// staffCreationLocks 按员工分片串行化创建账号，数据库行锁仍是跨进程的最终保障。
+	staffCreationLocks [64]sync.Mutex
 }
 
 // AccountDeps 是 Accounts 依赖的其他模块。

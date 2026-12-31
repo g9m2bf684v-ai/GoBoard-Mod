@@ -170,16 +170,19 @@ type StaffSubSite struct {
 
 // ForStaff returns only sub-sites owned by the authenticated staff account.
 func (s *SubSites) ForStaff(ctx context.Context, staffID int64) ([]StaffSubSite, error) {
-	if staffID <= 0 {
+	if staffID < 0 {
 		return []StaffSubSite{}, nil
+	}
+	where, args := "", []any{}
+	if staffID > 0 {
+		where, args = " WHERE s.staff_id = ?", []any{staffID}
 	}
 	rows, err := s.store.DB.QueryContext(ctx, `
 		SELECT s.id, s.domain, s.staff_path, s.enabled, s.commission_percent, s.permissions,
 		       s.created_at, s.updated_at,
 		       (SELECT COUNT(*) FROM user c WHERE c.inviter_id = s.staff_id
 		          AND c.is_admin = FALSE AND c.is_staff = FALSE) AS total_users
-		FROM staff_site s
-		WHERE s.staff_id = ? ORDER BY s.id`, staffID)
+		FROM staff_site s`+where+` ORDER BY s.id`, args...)
 	if err != nil {
 		return nil, err
 	}

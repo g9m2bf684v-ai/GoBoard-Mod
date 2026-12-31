@@ -31,7 +31,13 @@ type Handler struct {
 }
 
 func (h *Handler) Register(r *gin.RouterGroup) {
-	s := &session.Handler{Audience: auth.AudienceStaff, Accounts: h.Accounts}
+	s := &session.Handler{
+		Audience: auth.AudienceStaff,
+		// Admin tokens may use the Staff API with full scope. A Staff token
+		// can never authenticate to the Admin API (audience is checked there).
+		Audiences: []auth.Audience{auth.AudienceStaff, auth.AudienceAdmin},
+		Accounts:  h.Accounts,
+	}
 	r.POST("/auth/login", httpx.Handler(s.Login).Gin)
 	private := r.Group("", s.Require)
 	private.GET("/profile", httpx.Handler(s.Profile).Gin)
@@ -47,8 +53,17 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.GET("/clients/:pubid/devices", httpx.Handler(h.listDevices).Gin)
 	private.DELETE("/clients/:pubid/devices/:device", httpx.Handler(h.kickDevice).Gin)
 
+	private.POST("/users", httpx.Handler(h.createUser).Gin)
+	private.POST("/users/batch", httpx.Handler(h.createUsersBatch).Gin)
+	private.GET("/users/quota", httpx.Handler(h.userQuota).Gin)
+
+	private.GET("/devices", httpx.Handler(h.listManagedDevices).Gin)
+	private.POST("/devices/:id/kick", httpx.Handler(h.kickManagedDevice).Gin)
+	private.DELETE("/devices/:id", httpx.Handler(h.kickManagedDevice).Gin)
+
 	private.GET("/plans", httpx.Handler(h.listPlans).Gin)
 	private.GET("/orders", httpx.Handler(h.listOrders).Gin)
+	private.POST("/orders", httpx.Handler(h.createOrder).Gin)
 	private.GET("/invites", httpx.Handler(h.invites).Gin)
 	private.POST("/invites/generate", httpx.Handler(h.generateInvite).Gin)
 	private.GET("/commissions", httpx.Handler(h.listCommissions).Gin)
@@ -59,6 +74,16 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.POST("/tickets/:id/reply", httpx.Handler(h.replyTicket).Gin)
 	private.POST("/tickets/:id/close", httpx.Handler(h.closeTicket).Gin)
 	private.GET("/sub-sites", httpx.Handler(h.listSubSites).Gin)
+}
+
+// staffScope returns the inviter scope used by staff-facing services. Zero is
+// the explicit Admin full-scope sentinel: it disables inviter filters while
+// still excluding administrator and staff accounts from customer views.
+func staffScope(c *gin.Context) int64 {
+	if session.IsAdmin(c) {
+		return 0
+	}
+	return session.Current(c).ID
 }
 
 func (h *Handler) listClients(c *gin.Context) (any, error) {
@@ -74,7 +99,7 @@ func (h *Handler) listClients(c *gin.Context) (any, error) {
 		}
 		filter.PlanID = &id
 	}
-	items, total, err := h.Accounts.StaffClientList(c.Request.Context(), session.Current(c).ID, filter, page)
+	items, total, err := h.Accounts.StaffClientList(c.Request.Context(), staffScope(c), filter, page)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +117,7 @@ func (h *Handler) getClient(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	detail, err := h.Accounts.StaffClientDetail(c.Request.Context(), session.Current(c).ID, pubid)
+	detail, err := h.Accounts.StaffClientDetail(c.Request.Context(), staffScope(c), pubid)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +155,7 @@ func (h *Handler) resetClientPassword(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	password, err := h.Accounts.StaffClientResetPassword(c.Request.Context(), session.ActorOf(c), session.Current(c).ID, userID)
+	password, err := h.Accounts.StaffClientResetPassword(c.Request.Context(), session.ActorOf(c), staffScope(c), userID)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +168,7 @@ func (h *Handler) resetClientSubscription(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	token, err := h.Accounts.StaffClientResetSubscription(c.Request.Context(), session.ActorOf(c), session.Current(c).ID, userID)
+	token, err := h.Accounts.StaffClientResetSubscription(c.Request.Context(), session.ActorOf(c), staffScope(c), userID)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +188,7 @@ func (h *Handler) setClientBanned(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := h.Accounts.StaffClientSetBanned(c.Request.Context(), session.ActorOf(c), session.Current(c).ID, userID, in.Banned); err != nil {
+	if err := h.Accounts.StaffClientSetBanned(c.Request.Context(), session.ActorOf(c), staffScope(c), userID, in.Banned); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -180,7 +205,7 @@ func (h *Handler) setClientNotes(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := h.Accounts.StaffClientSetNotes(c.Request.Context(), session.ActorOf(c), session.Current(c).ID, userID, in.Remarks); err != nil {
+	if err := h.Accounts.StaffClientSetNotes(c.Request.Context(), session.ActorOf(c), staffScope(c), userID, in.Remarks); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -194,7 +219,7 @@ func (h *Handler) listDevices(c *gin.Context) (any, error) {
 	if h.Devices == nil {
 		return device.List{Items: []device.Device{}}, nil
 	}
-	return h.Devices.ListForStaff(c.Request.Context(), session.Current(c).ID, userID, "")
+	return h.Devices.ListForStaff(c.Request.Context(), staffScope(c), userID, "")
 }
 
 func (h *Handler) kickDevice(c *gin.Context) (any, error) {
@@ -209,7 +234,7 @@ func (h *Handler) kickDevice(c *gin.Context) (any, error) {
 	if h.Devices == nil {
 		return nil, httpx.ErrNotFound
 	}
-	if err := h.Devices.KickForStaff(c.Request.Context(), session.Current(c).ID, userID, deviceID); err != nil {
+	if err := h.Devices.KickForStaff(c.Request.Context(), staffScope(c), userID, deviceID); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -220,10 +245,134 @@ type planOption struct {
 	Name string `json:"name"`
 }
 
+func (h *Handler) createUser(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[service.StaffCreateUserInput](c)
+	if err != nil {
+		return nil, err
+	}
+	if session.IsAdmin(c) && in.InviterID != nil {
+		inviterID, resolveErr := h.Accounts.ResolveUserID(c.Request.Context(), *in.InviterID)
+		if resolveErr != nil {
+			return nil, httpx.Invalid("邀请人不存在")
+		}
+		in.InviterID = &inviterID
+	}
+	staffID := staffScope(c)
+	user, err := h.Accounts.StaffCreateUser(c.Request.Context(), session.ActorOf(c), staffID, in)
+	if err != nil {
+		return nil, err
+	}
+	c.Header("Cache-Control", "no-store")
+	return user, nil
+}
+
+func (h *Handler) createUsersBatch(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[service.StaffBatchCreateInput](c)
+	if err != nil {
+		return nil, err
+	}
+	if session.IsAdmin(c) && in.InviterID != nil {
+		inviterID, resolveErr := h.Accounts.ResolveUserID(c.Request.Context(), *in.InviterID)
+		if resolveErr != nil {
+			return nil, httpx.Invalid("邀请人不存在")
+		}
+		in.InviterID = &inviterID
+	}
+	httpx.AllowSlow(c, service.GenerateTimeout+10*time.Second)
+	users, err := h.Accounts.StaffCreateUsers(c.Request.Context(), session.ActorOf(c), staffScope(c), in)
+	if err != nil {
+		return nil, err
+	}
+	c.Header("Cache-Control", "no-store")
+	return users, nil
+}
+
+func (h *Handler) userQuota(c *gin.Context) (any, error) {
+	return h.Accounts.StaffUserQuota(c.Request.Context(), staffScope(c))
+}
+
+func (h *Handler) listManagedDevices(c *gin.Context) (any, error) {
+	page, err := httpx.NewPage(c)
+	if err != nil {
+		return nil, err
+	}
+	if h.Devices == nil {
+		return httpx.List[device.StaffDevice]{Items: []device.StaffDevice{}}, nil
+	}
+	items, total, err := h.Devices.ListAllForStaff(c.Request.Context(), staffScope(c),
+		device.StaffDeviceFilter{Query: c.Query("q"), Status: c.Query("status")}, page)
+	if err != nil {
+		return nil, err
+	}
+	if h.Tracker != nil {
+		counts := h.Tracker.DeviceCounts()
+		for i := range items {
+			items[i].OnlineDevices = counts[items[i].UserID]
+		}
+	}
+	return httpx.List[device.StaffDevice]{Items: items, Total: total}, nil
+}
+
+func (h *Handler) kickManagedDevice(c *gin.Context) (any, error) {
+	id, err := httpx.ID(c)
+	if err != nil {
+		return nil, err
+	}
+	if h.Devices == nil {
+		return nil, httpx.ErrNotFound
+	}
+	if err := h.Devices.KickForStaffDevice(c.Request.Context(), staffScope(c), id); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
+func (h *Handler) createOrder(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[service.StaffOrderInput](c)
+	if err != nil {
+		return nil, err
+	}
+	if in.UserID <= 0 {
+		return nil, httpx.Invalid("客户编号不正确")
+	}
+	userID, err := h.Accounts.ResolveUserID(c.Request.Context(), in.UserID)
+	if err != nil {
+		return nil, httpx.ErrNotFound
+	}
+	no, err := h.Orders.StaffCreateOrder(c.Request.Context(), session.ActorOf(c), staffScope(c), userID, in)
+	if err != nil {
+		return nil, err
+	}
+	return gin.H{"order_no": no}, nil
+}
+
 func (h *Handler) listPlans(c *gin.Context) (any, error) {
 	offers, err := h.Orders.PublicOffers(c.Request.Context())
 	if err != nil {
 		return nil, err
+	}
+	if h.SubSites != nil && !session.IsAdmin(c) {
+		sites, siteErr := h.SubSites.ForStaff(c.Request.Context(), staffScope(c))
+		if siteErr != nil {
+			return nil, siteErr
+		}
+		for _, site := range sites {
+			allowed := site.Permissions.AllowedPlanIDs
+			if len(allowed) == 0 {
+				continue
+			}
+			keep := make(map[int64]struct{}, len(allowed))
+			for _, id := range allowed {
+				keep[id] = struct{}{}
+			}
+			filtered := make([]service.PlanOffer, 0, len(offers))
+			for _, offer := range offers {
+				if _, ok := keep[offer.ID]; ok {
+					filtered = append(filtered, offer)
+				}
+			}
+			offers = filtered
+		}
 	}
 	out := make([]planOption, len(offers))
 	for i, offer := range offers {
@@ -248,13 +397,13 @@ func (h *Handler) listOrders(c *gin.Context) (any, error) {
 		if parseErr != nil || pubid <= 0 {
 			return nil, httpx.Invalid("客户编号不正确")
 		}
-		detail, detailErr := h.Accounts.StaffClientDetail(c.Request.Context(), session.Current(c).ID, pubid)
+		detail, detailErr := h.Accounts.StaffClientDetail(c.Request.Context(), staffScope(c), pubid)
 		if detailErr != nil {
 			return nil, httpx.ErrNotFound
 		}
 		clientID = detail.UserID
 	}
-	items, total, err := h.Orders.StaffOrders(c.Request.Context(), session.Current(c).ID, service.StaffOrderFilter{
+	items, total, err := h.Orders.StaffOrders(c.Request.Context(), staffScope(c), service.StaffOrderFilter{
 		Status: status, ClientID: clientID,
 	}, page)
 	if err != nil {
@@ -265,7 +414,7 @@ func (h *Handler) listOrders(c *gin.Context) (any, error) {
 
 func (h *Handler) dashboard(c *gin.Context) (any, error) {
 	user := session.Current(c)
-	stats, err := h.Accounts.StaffDashboard(c.Request.Context(), user.ID, time.Now())
+	stats, err := h.Accounts.StaffDashboard(c.Request.Context(), staffScope(c), time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +488,7 @@ func (h *Handler) listCommissions(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, total, err := h.Commissions.StaffLogs(c.Request.Context(), session.Current(c).ID, page)
+	rows, total, err := h.Commissions.StaffLogs(c.Request.Context(), staffScope(c), page)
 	if err != nil {
 		return nil, err
 	}
@@ -351,13 +500,15 @@ func (h *Handler) listCommissions(c *gin.Context) (any, error) {
 }
 
 type withdrawal struct {
-	ID         int64      `json:"id"`
-	Amount     int64      `json:"amount"`
-	Method     string     `json:"method"`
-	Account    string     `json:"account"`
-	Status     string     `json:"status"`
-	Note       string     `json:"note"`
-	TicketID   int64      `json:"ticket_id"`
+	ID       int64  `json:"id"`
+	Amount   int64  `json:"amount"`
+	Method   string `json:"method"`
+	Account  string `json:"account"`
+	Status   string `json:"status"`
+	Note     string `json:"note"`
+	TicketID int64  `json:"ticket_id"`
+	// Email is populated for the Admin full-scope list.
+	Email      string     `json:"email,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ReviewedAt *time.Time `json:"reviewed_at"`
 }
@@ -367,13 +518,25 @@ func (h *Handler) listWithdrawals(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if session.IsAdmin(c) {
+		rows, total, err := h.Withdrawals.List(c.Request.Context(), "", "", page)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]withdrawal, len(rows))
+		for i := range rows {
+			r := &rows[i].Withdrawal
+			items[i] = withdrawal{r.ID, r.Amount, r.Method, r.Account, r.Status, r.Note, r.TicketID, rows[i].Email, r.CreatedAt, r.ReviewedAt}
+		}
+		return httpx.List[withdrawal]{Items: items, Total: total}, nil
+	}
 	rows, total, err := h.Withdrawals.Own(c.Request.Context(), session.Current(c).ID, page)
 	if err != nil {
 		return nil, err
 	}
 	items := make([]withdrawal, len(rows))
 	for i, r := range rows {
-		items[i] = withdrawal{r.ID, r.Amount, r.Method, r.Account, r.Status, r.Note, r.TicketID, r.CreatedAt, r.ReviewedAt}
+		items[i] = withdrawal{r.ID, r.Amount, r.Method, r.Account, r.Status, r.Note, r.TicketID, "", r.CreatedAt, r.ReviewedAt}
 	}
 	return httpx.List[withdrawal]{Items: items, Total: total}, nil
 }
@@ -395,7 +558,7 @@ func (h *Handler) listTickets(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := h.Tickets.StaffTickets(c.Request.Context(), session.Current(c).ID, c.Query("status"), c.Query("q"), page)
+	items, total, err := h.Tickets.StaffTickets(c.Request.Context(), staffScope(c), c.Query("status"), c.Query("q"), page)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +574,7 @@ func (h *Handler) getTicket(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ticket, rows, err := h.Tickets.StaffTicketDetail(c.Request.Context(), session.Current(c).ID, id, after)
+	ticket, rows, err := h.Tickets.StaffTicketDetail(c.Request.Context(), staffScope(c), id, after)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +597,7 @@ func (h *Handler) replyTicket(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, h.Tickets.StaffReplyTicket(c.Request.Context(), session.Current(c).ID, id, in.RequestID, in.Content)
+	return nil, h.Tickets.StaffReplyTicketAs(c.Request.Context(), staffScope(c), session.Current(c).ID, id, in.RequestID, in.Content)
 }
 
 func (h *Handler) closeTicket(c *gin.Context) (any, error) {
@@ -442,12 +605,12 @@ func (h *Handler) closeTicket(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, h.Tickets.StaffCloseTicket(c.Request.Context(), session.Current(c).ID, id)
+	return nil, h.Tickets.StaffCloseTicket(c.Request.Context(), staffScope(c), id)
 }
 
 func (h *Handler) listSubSites(c *gin.Context) (any, error) {
 	if h.SubSites == nil {
 		return []service.StaffSubSite{}, nil
 	}
-	return h.SubSites.ForStaff(c.Request.Context(), session.Current(c).ID)
+	return h.SubSites.ForStaff(c.Request.Context(), staffScope(c))
 }

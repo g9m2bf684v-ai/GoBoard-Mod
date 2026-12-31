@@ -99,6 +99,7 @@
   "人数上限不能小于 0": "Capacity cannot be negative",
   "人机验证未通过，请重试": "Human verification failed. Please try again",
   "人机验证类型不正确": "Invalid captcha type",
+  "今日创建额度不足，剩余 %d 个": "Today's account creation quota is insufficient; %d remaining",
   "仍在使用中，不能删除": "Still in use and cannot be deleted",
   "代理组之间存在循环引用：%s": "Proxy groups refer to each other in a loop: %s",
   "代理组的成员应为名称列表": "Proxy group members must be a list of names",
@@ -195,6 +196,7 @@
   "后台域名应为域名或 IP，不包含 https:// 和端口": "Admin domain must be a domain or IP address without https:// or a port",
   "后台路径不能与现有页面重复": "Admin path must not match an existing page",
   "后台路径应为 8 到 64 位字母、数字、下划线或连字符": "Admin path must be 8 to 64 letters, digits, underscores or hyphens",
+  "员工创建": "Created by staff",
   "商品名称": "Product name",
   "商店 ID": "Store ID",
   "商店 ID 不正确": "The store ID is invalid",
@@ -614,5 +616,6 @@
   "随机礼品卡不能包含套餐": "A mystery gift card cannot include a plan",
   "需要有使用中的套餐才能兑换这张礼品卡": "You need an active plan to redeem this gift card",
   "验证码不正确或已失效": "The code is incorrect or has expired",
-  "验证码用途不正确": "Invalid code purpose"
+  "验证码用途不正确": "Invalid code purpose",
+  "邀请人必须是 Staff": "Inviter must be a Staff account"
 }

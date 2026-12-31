@@ -3,7 +3,7 @@ import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog } from "@goboard/shared/components/dialog"
 import { OrderStatusBadge } from "@goboard/shared/components/order"
-import { Badge } from "@goboard/shared/components/status-badge"
+import { Badge, type Tone } from "@goboard/shared/components/status-badge"
 import { DateTimeText } from "@goboard/shared/components/page"
 import { Pagination } from "@goboard/shared/components/pagination"
 import { QueryView } from "@goboard/shared/components/query-view"
@@ -18,12 +18,22 @@ import {
   approvalSources,
   commissionStatuses,
   ordersApi,
+  type ApprovalSource,
   type Order,
   type OrderFilter,
 } from "../api/orders"
 import { useListParams } from "../use-list-params"
 import { OrderDetailModal } from "./OrderDetailModal"
 import { UserLink } from "./UserLink"
+
+const approvalTones: Record<ApprovalSource, Tone> = {
+  payment: "good",
+  admin_create: "primary",
+  admin_approve: "neutral",
+  staff_create: "warning",
+  balance: "neutral",
+  free_coupon: "neutral",
+}
 
 type OrderDialog =
   { kind: "detail"; id: number } | { kind: "pay" | "cancel"; order: Order }
@@ -112,7 +122,7 @@ export function OrderList({
                   key: "approval_source",
                   cell: (order) =>
                     order.approval_source ? (
-                      <Badge tone="neutral">
+                      <Badge tone={approvalTones[order.approval_source]}>
                         {t(approvalSources[order.approval_source])}
                       </Badge>
                     ) : (

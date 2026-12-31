@@ -152,6 +152,8 @@ func approvalSourceTerm(source ApprovalSource) httpx.Term {
 		return "管理员创建"
 	case ApprovalAdminApprove:
 		return "管理员手动审批"
+	case ApprovalStaffCreate:
+		return "员工创建"
 	case ApprovalBalance:
 		return "余额支付"
 	case ApprovalFreeCoupon:

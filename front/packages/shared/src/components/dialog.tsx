@@ -102,6 +102,7 @@ export function FormModal({
   title,
   submitLabel = t("保存"),
   destructive = false,
+  submitDisabled = false,
   className,
   children,
   onSubmit,
@@ -110,6 +111,8 @@ export function FormModal({
   title: string
   submitLabel?: string
   destructive?: boolean
+  // 表单已有独立校验时，父组件可以阻止提交（例如剩余额度不足）
+  submitDisabled?: boolean
   className?: string
   children: ReactNode
   onSubmit: (values: FormValues) => Promise<void>
@@ -167,7 +170,7 @@ export function FormModal({
               type="submit"
               variant={destructive ? "destructive" : "default"}
               focusableWhenDisabled
-              disabled={pending}
+              disabled={pending || submitDisabled}
               aria-busy={pending}
               className="sheet:flex-1"
             >

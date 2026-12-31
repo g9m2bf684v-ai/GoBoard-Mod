@@ -16,12 +16,18 @@ import (
 
 type Handler struct {
 	Audience auth.Audience
-	Accounts *service.Accounts
+	// Audiences optionally widens the accepted token audiences. The matched
+	// audience is stored per request and used by session/password operations.
+	// Admin may use the Staff API in full-scope mode, but Staff tokens can
+	// never enter the Admin API.
+	Audiences []auth.Audience
+	Accounts  *service.Accounts
 }
 
 const (
-	userKey    = "user"
-	sessionKey = "session"
+	userKey     = "user"
+	sessionKey  = "session"
+	audienceKey = "audience"
 )
 
 // Require 只放行持有本端有效令牌的请求。
@@ -34,22 +40,35 @@ func (h *Handler) Require(c *gin.Context) {
 		httpx.Abort(c, httpx.ErrUnauthorized)
 		return
 	}
-	claims, err := h.Accounts.Claims(h.Audience, token)
-	if err != nil {
-		httpx.Abort(c, err)
+	audiences := h.Audiences
+	if len(audiences) == 0 {
+		audiences = []auth.Audience{h.Audience}
+	}
+	var claims auth.Claims
+	var audience auth.Audience
+	for _, candidate := range audiences {
+		got, err := h.Accounts.Claims(candidate, token)
+		if err == nil {
+			claims, audience = got, candidate
+			break
+		}
+	}
+	if audience == "" {
+		httpx.Abort(c, httpx.ErrUnauthorized)
 		return
 	}
 	if err := httpx.ReadBody(c); err != nil {
 		httpx.Abort(c, err)
 		return
 	}
-	user, err := h.Accounts.Verify(c.Request.Context(), h.Audience, claims, c.ClientIP())
+	user, err := h.Accounts.Verify(c.Request.Context(), audience, claims, c.ClientIP())
 	if err != nil {
 		httpx.Abort(c, err)
 		return
 	}
 	c.Set(userKey, user)
 	c.Set(sessionKey, claims.SessionID)
+	c.Set(audienceKey, string(audience))
 }
 
 // Current 返回当前登录的账号，只能在 Require 保护的处理函数里调用。
@@ -59,6 +78,14 @@ func Current(c *gin.Context) *db.User {
 
 // CurrentID 返回当前会话的编号，只能在 Require 保护的处理函数里调用。
 func CurrentID(c *gin.Context) int64 { return c.GetInt64(sessionKey) }
+
+// CurrentAudience returns the audience that authenticated this request.
+func CurrentAudience(c *gin.Context) auth.Audience {
+	return auth.Audience(c.GetString(audienceKey))
+}
+
+// IsAdmin reports whether the request authenticated with an Admin token.
+func IsAdmin(c *gin.Context) bool { return CurrentAudience(c) == auth.AudienceAdmin }
 
 // ActorOf 返回发起请求的会话，只能在 Require 保护的处理函数里调用。
 func ActorOf(c *gin.Context) service.Actor {
@@ -97,7 +124,7 @@ func (h *Handler) Profile(c *gin.Context) (any, error) {
 		return nil, err
 	}
 	id := publicID
-	if h.Audience == auth.AudienceAdmin {
+	if CurrentAudience(c) == auth.AudienceAdmin {
 		// Admin 仍用内部 ID；User/Staff 只能看到 pubid。
 		id = user.ID
 	}
@@ -123,7 +150,7 @@ func (h *Handler) ChangePassword(c *gin.Context) (any, error) {
 		return nil, err
 	}
 	unbind := req.UnbindTelegram == nil || *req.UnbindTelegram
-	return h.Accounts.ChangePassword(c.Request.Context(), h.Audience, Current(c), req.Current, req.New, unbind, ClientOf(c))
+	return h.Accounts.ChangePassword(c.Request.Context(), CurrentAudience(c), Current(c), req.Current, req.New, unbind, ClientOf(c))
 }
 
 type session struct {
@@ -136,7 +163,7 @@ type session struct {
 }
 
 func (h *Handler) List(c *gin.Context) (any, error) {
-	rows, err := h.Accounts.Sessions(c.Request.Context(), h.Audience, Current(c).ID)
+	rows, err := h.Accounts.Sessions(c.Request.Context(), CurrentAudience(c), Current(c).ID)
 	if err != nil {
 		return nil, err
 	}
@@ -152,15 +179,15 @@ func (h *Handler) Revoke(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, h.Accounts.RevokeSession(c.Request.Context(), h.Audience, Current(c).ID, id)
+	return nil, h.Accounts.RevokeSession(c.Request.Context(), CurrentAudience(c), Current(c).ID, id)
 }
 
 func (h *Handler) RevokeOthers(c *gin.Context) (any, error) {
-	return nil, h.Accounts.RevokeOtherSessions(c.Request.Context(), h.Audience, Current(c).ID, CurrentID(c))
+	return nil, h.Accounts.RevokeOtherSessions(c.Request.Context(), CurrentAudience(c), Current(c).ID, CurrentID(c))
 }
 
 func (h *Handler) Logout(c *gin.Context) (any, error) {
-	return nil, h.Accounts.Logout(c.Request.Context(), h.Audience, Current(c).ID, CurrentID(c))
+	return nil, h.Accounts.Logout(c.Request.Context(), CurrentAudience(c), Current(c).ID, CurrentID(c))
 }
 
 // Register 注册需要登录的共用接口。

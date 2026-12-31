@@ -38,7 +38,7 @@ func (a *Accounts) StaffIsStaff(ctx context.Context, id int64) (bool, error) {
 
 // StaffClients 是员工端客户列表服务，范围永远限定 inviter_id = staffID。
 func (a *Accounts) StaffClients(ctx context.Context, staffID int64, query string, limit, offset int32) ([]db.StaffClient, int64, error) {
-	if staffID <= 0 {
+	if staffID < 0 {
 		return []db.StaffClient{}, 0, nil
 	}
 	return a.store.ListStaffClients(ctx, staffID, strings.TrimSpace(query), limit, offset)
