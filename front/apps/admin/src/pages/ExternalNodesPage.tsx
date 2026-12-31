@@ -74,9 +74,16 @@ import {
   type Settings,
 } from "../api/settings"
 import {
+  ExternalBulkCloudflareModal,
+  ExternalBulkDDNSEnabledModal,
+  ExternalBulkDDNSIntervalModal,
+  ExternalBulkDoHModal,
   ExternalBulkGroupModal,
   ExternalBulkGroupsModal,
+  ExternalBulkHealthIntervalModal,
+  ExternalBulkHealthModeModal,
   ExternalBulkProxyModal,
+  ExternalBulkRecordTypeModal,
 } from "./ExternalBulkDialogs"
 import { NumberField, Section } from "./settings/SettingsForm"
 
@@ -95,6 +102,15 @@ type ExternalData = {
 }
 
 type MonitorFilter = "all" | "online" | "alert"
+
+type ExternalBulkAction =
+  | "ddns_enabled"
+  | "ddns_interval"
+  | "ddns_record_type"
+  | "health_interval"
+  | "health_mode"
+  | "doh"
+  | "cf"
 
 export function ExternalNodesPage() {
   const query = useQuery(async (signal) => {
@@ -253,6 +269,7 @@ function ExternalNodesTab({
   const [proxyOpen, setProxyOpen] = useState(false)
   const [bulkGroupOpen, setBulkGroupOpen] = useState(false)
   const [bulkGroupsOpen, setBulkGroupsOpen] = useState(false)
+  const [bulkAction, setBulkAction] = useState<ExternalBulkAction>()
 
   useEffect(() => {
     setSelection(Selections.none)
@@ -457,6 +474,41 @@ function ExternalNodesTab({
               showLabel
               label={t("更多批量操作")}
               actions={[
+                {
+                  label: t("启用 / 禁用 Cloudflare DDNS"),
+                  disabled: pending,
+                  onSelect: () => setBulkAction("ddns_enabled"),
+                },
+                {
+                  label: t("修改同步周期（分钟）"),
+                  disabled: pending,
+                  onSelect: () => setBulkAction("ddns_interval"),
+                },
+                {
+                  label: t("批量修改 IPv4/IPv6 记录类型"),
+                  disabled: pending,
+                  onSelect: () => setBulkAction("ddns_record_type"),
+                },
+                {
+                  label: t("修改健康检查周期（秒）"),
+                  disabled: pending,
+                  onSelect: () => setBulkAction("health_interval"),
+                },
+                {
+                  label: t("修改检测方式 URL / ICMP / TCP"),
+                  disabled: pending,
+                  onSelect: () => setBulkAction("health_mode"),
+                },
+                {
+                  label: t("修改 DoH / Update URL"),
+                  disabled: pending,
+                  onSelect: () => setBulkAction("doh"),
+                },
+                {
+                  label: t("修改 Cloudflare API Token / Zone ID"),
+                  disabled: pending,
+                  onSelect: () => setBulkAction("cf"),
+                },
                 {
                   label: t("批量显示"),
                   disabled: pending,
@@ -722,8 +774,84 @@ function ExternalNodesTab({
           }}
         />
       )}
+      {bulkAction && (
+        <ExternalBulkMoreModal
+          action={bulkAction}
+          ids={selectedIDs}
+          onClose={() => setBulkAction(undefined)}
+          onDone={() => {
+            setBulkAction(undefined)
+            onReload()
+          }}
+        />
+      )}
     </>
   )
+}
+
+function ExternalBulkMoreModal({
+  action,
+  ids,
+  onClose,
+  onDone,
+}: {
+  action: ExternalBulkAction
+  ids: number[]
+  onClose: () => void
+  onDone: () => void
+}) {
+  switch (action) {
+    case "ddns_enabled":
+      return (
+        <ExternalBulkDDNSEnabledModal
+          ids={ids}
+          onClose={onClose}
+          onDone={onDone}
+        />
+      )
+    case "ddns_interval":
+      return (
+        <ExternalBulkDDNSIntervalModal
+          ids={ids}
+          onClose={onClose}
+          onDone={onDone}
+        />
+      )
+    case "ddns_record_type":
+      return (
+        <ExternalBulkRecordTypeModal
+          ids={ids}
+          onClose={onClose}
+          onDone={onDone}
+        />
+      )
+    case "health_interval":
+      return (
+        <ExternalBulkHealthIntervalModal
+          ids={ids}
+          onClose={onClose}
+          onDone={onDone}
+        />
+      )
+    case "health_mode":
+      return (
+        <ExternalBulkHealthModeModal
+          ids={ids}
+          onClose={onClose}
+          onDone={onDone}
+        />
+      )
+    case "doh":
+      return <ExternalBulkDoHModal ids={ids} onClose={onClose} onDone={onDone} />
+    case "cf":
+      return (
+        <ExternalBulkCloudflareModal
+          ids={ids}
+          onClose={onClose}
+          onDone={onDone}
+        />
+      )
+  }
 }
 
 function ExternalMonitorTab({

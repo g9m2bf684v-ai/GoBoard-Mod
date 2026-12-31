@@ -79,6 +79,18 @@ export interface ExternalHealthItem {
   port: number
 }
 
+export interface ExternalBulkDoHInput {
+  proxy_dns_url: string
+  doh_conf_url: string
+  ddns_update_url: string
+}
+
+export interface ExternalBulkCloudflareInput {
+  cf_api_token: string
+  cf_zone_id: string
+  cf_api_token_clear: boolean
+}
+
 export interface ExternalDDNSHistoryItem {
   id: number
   node_id: number
@@ -162,6 +174,41 @@ export const externalNodesApi = {
     }),
   batchDelete: (ids: number[]) =>
     client.post<{ deleted: number }>("/external-nodes/batch-delete", { ids }),
+  batchSetDDNSEnabled: (ids: number[], enabled: boolean) =>
+    client.post<{ updated: number }>("/external-nodes/batch-ddns", {
+      ids,
+      ddns_enabled: enabled ? 1 : 0,
+    }),
+  batchSetDDNSInterval: (ids: number[], minutes: number) =>
+    client.post<{ updated: number }>("/external-nodes/batch-interval", {
+      ids,
+      ddns_interval: minutes,
+    }),
+  batchSetRecordType: (ids: number[], recordType: "v4" | "v6" | "both") =>
+    client.post<{ updated: number }>("/external-nodes/batch-record-type", {
+      ids,
+      ddns_record_type: recordType,
+    }),
+  batchSetHealthInterval: (ids: number[], seconds: number) =>
+    client.post<{ updated: number }>("/external-nodes/batch-interval", {
+      ids,
+      health_interval: seconds,
+    }),
+  batchSetHealthMode: (ids: number[], mode: "url" | "tcp" | "icmp") =>
+    client.post<{ updated: number }>("/external-nodes/batch-health-mode", {
+      ids,
+      health_mode: mode,
+    }),
+  batchSetDoH: (ids: number[], input: ExternalBulkDoHInput) =>
+    client.post<{ updated: number }>("/external-nodes/batch-doh", {
+      ids,
+      ...input,
+    }),
+  batchSetCloudflare: (ids: number[], input: ExternalBulkCloudflareInput) =>
+    client.post<{ updated: number }>("/external-nodes/batch-cf", {
+      ids,
+      ...input,
+    }),
   testProxy: (input: ProxyTestInput) =>
     client.post<ProxyTestResult>("/external-nodes/test-proxy", input),
 }
