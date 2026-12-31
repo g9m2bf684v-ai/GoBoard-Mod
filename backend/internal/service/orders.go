@@ -22,6 +22,33 @@ const OrderTTL = 2 * time.Hour
 
 const jobOpenOrder = "order.open"
 
+// ApprovalSource 记录订单最终由哪条路径完成审批/开通。
+type ApprovalSource string
+
+const (
+	ApprovalPayment      ApprovalSource = "payment"
+	ApprovalAdminCreate  ApprovalSource = "admin_create"
+	ApprovalAdminApprove ApprovalSource = "admin_approve"
+	ApprovalBalance      ApprovalSource = "balance"
+	ApprovalFreeCoupon   ApprovalSource = "free_coupon"
+)
+
+func (s ApprovalSource) valid() bool {
+	switch s {
+	case ApprovalPayment, ApprovalAdminCreate, ApprovalAdminApprove, ApprovalBalance, ApprovalFreeCoupon:
+		return true
+	default:
+		return false
+	}
+}
+
+func approvalSourceNull(source string) sql.NullString {
+	if source == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: source, Valid: true}
+}
+
 type openOrderJob struct {
 	OrderID int64 `json:"order_id"`
 }
@@ -81,13 +108,14 @@ type Quote struct {
 	// ClearsTraffic 表示开通时清零已用流量
 	ClearsTraffic bool
 
-	user    *LockedUser
-	plan    *db.Plan
-	period  billing.Period
-	sources []db.Order
-	coupon  *db.Coupon
-	source  string
-	rawUA   string
+	user           *LockedUser
+	plan           *db.Plan
+	period         billing.Period
+	sources        []db.Order
+	coupon         *db.Coupon
+	source         string
+	rawUA          string
+	approvalSource string
 }
 
 // AccountBalance 是用户下单前的余额。
@@ -233,6 +261,8 @@ type AssignInput struct {
 	PlanID      int64          `json:"plan_id"`
 	Period      billing.Period `json:"period"`
 	TotalAmount int64          `json:"total_amount"`
+	// AutoApprove 为 true 时，创建后立即标记收款并同步开通。
+	AutoApprove bool `json:"auto_approve"`
 }
 
 // Assign 由管理员按指定金额创建订单，不检查套餐是否可售，也不使用优惠券，不计算折扣、折抵和余额。
@@ -254,6 +284,7 @@ func (o *Orders) Assign(ctx context.Context, operator Actor, in AssignInput) (or
 	if err != nil {
 		return "", err
 	}
+	var autoApproveID int64
 	err = o.store.TxReadCommitted(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		user, err := LockUserForPlan(ctx, q, target.ID, in.PlanID)
 		if err != nil {
@@ -277,13 +308,50 @@ func (o *Orders) Assign(ctx context.Context, operator Actor, in AssignInput) (or
 		}
 		quote.Amounts = billing.NewAmounts(in.TotalAmount, 0, nil, 0, 0)
 		quote.source, quote.rawUA = "admin", ""
+		if in.TotalAmount == 0 {
+			quote.approvalSource = string(ApprovalAdminCreate)
+		}
 		if orderNo, err = o.save(ctx, q, quote, ""); err != nil {
 			return err
+		}
+		if in.AutoApprove {
+			saved, err := q.OrderByNo(ctx, orderNo)
+			if err != nil {
+				return err
+			}
+			autoApproveID = saved.ID
+			if err := o.approveAdminOrder(ctx, q, &saved); err != nil {
+				return err
+			}
 		}
 		// 写入订单会锁定邀请人，之后才能确认会话
 		return operator.confirm(ctx, q)
 	})
-	return orderNo, err
+	if err != nil {
+		return "", err
+	}
+	if autoApproveID > 0 {
+		if openErr := o.open(ctx, autoApproveID); openErr != nil {
+			slog.WarnContext(ctx, "管理员创建订单后立即开通失败，稍后由任务重试", "order_id", autoApproveID, "err", openErr)
+		}
+	}
+	return orderNo, nil
+}
+
+// approveAdminOrder marks an admin-created order paid and queues its open.
+// It is idempotent for an order that is no longer pending.
+func (o *Orders) approveAdminOrder(ctx context.Context, q *db.Queries, order *db.Order) error {
+	if order.Status != billing.OrderPending {
+		return nil
+	}
+	if order.TotalAmount > 0 {
+		if err := q.CreatePaymentTransaction(ctx, db.CreatePaymentTransactionParams{
+			OrderID: order.ID, TransactionNo: manualTransaction, Amount: order.TotalAmount, UsageType: paidForOrder,
+		}); err != nil {
+			return err
+		}
+	}
+	return o.process(ctx, q, order.ID, nil, 0, string(ApprovalAdminCreate))
 }
 
 // cancelPending 在当前事务中取消旧 pending 订单，释放余额与优惠券次数。
@@ -340,7 +408,15 @@ func (o *Orders) save(ctx context.Context, q *db.Queries, quote *Quote, key stri
 	if a.Total == 0 {
 		now := time.Now().UTC().Truncate(time.Second)
 		params.Status, params.PaidAt = billing.OrderProcessing, &now
+		if quote.approvalSource == "" {
+			if a.Balance > 0 {
+				quote.approvalSource = string(ApprovalBalance)
+			} else {
+				quote.approvalSource = string(ApprovalFreeCoupon)
+			}
+		}
 	}
+	params.ApprovalSource = approvalSourceNull(quote.approvalSource)
 	if err := o.addCommission(ctx, q, &user.User, &params); err != nil {
 		return "", err
 	}
@@ -536,13 +612,13 @@ func (o *Orders) pay(ctx context.Context, p Payment) error {
 		if usage != paidForOrder {
 			return nil
 		}
-		return o.process(ctx, q, order.ID, &p.PaymentID, p.Handling)
+		return o.process(ctx, q, order.ID, &p.PaymentID, p.Handling, string(ApprovalPayment))
 	})
 }
 
-func (o *Orders) process(ctx context.Context, q *db.Queries, id int64, paymentID *int64, handling int64) error {
+func (o *Orders) process(ctx context.Context, q *db.Queries, id int64, paymentID *int64, handling int64, source string) error {
 	now := time.Now().UTC().Truncate(time.Second)
-	err := q.PayOrder(ctx, db.PayOrderParams{PaidAt: &now, PaymentID: paymentID, HandlingAmount: handling, ID: id})
+	err := q.PayOrder(ctx, db.PayOrderParams{PaidAt: &now, PaymentID: paymentID, HandlingAmount: handling, ApprovalSource: approvalSourceNull(source), ID: id})
 	if err != nil {
 		return err
 	}
@@ -571,7 +647,7 @@ func (o *Orders) MarkPaid(ctx context.Context, operator Actor, id int64) error {
 		if err != nil {
 			return err
 		}
-		return o.process(ctx, q, id, nil, 0)
+		return o.process(ctx, q, id, nil, 0, string(ApprovalAdminApprove))
 	})
 }
 

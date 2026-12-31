@@ -5,3 +5,9 @@ import { TokenStore } from "@goboard/shared/lib/token-store"
 export const tokens = new TokenStore("goboard.staff.token")
 export const client = new ApiClient("/api/v1/staff", tokens)
 export const auth = new AuthApi(client, tokens)
+
+export function newRequestId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("")
+}

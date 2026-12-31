@@ -15,7 +15,7 @@ const locales = import.meta.glob<Messages>("./locales/*.json", {
   import: "default",
 })
 
-await I18n.start(["zh-CN", "en-US", "ru-RU"], (language) =>
+await I18n.start(["zh-CN", "en-US", "vi-VN", "ru-RU"], (language) =>
   locales[`./locales/${language}.json`]!()
 )
 

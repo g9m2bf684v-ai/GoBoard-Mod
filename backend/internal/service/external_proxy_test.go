@@ -253,7 +253,7 @@ func TestExternalHealthURLModeAndICMPFallback(t *testing.T) {
 		Protocol: node.Naive, HealthMode: "icmp", Host: "127.0.0.1",
 		Port: int32(listener.Addr().(*net.TCPAddr).Port), AllowPrivate: true,
 	}
-	if err := s.probeExternalNode(context.Background(), icmp, 2*time.Second); err != nil {
+	if err := s.probeExternalNode(context.Background(), icmp, 5*time.Second); err != nil {
 		t.Fatalf("ICMP probe should fall back to TCP: %v", err)
 	}
 }

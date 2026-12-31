@@ -122,6 +122,7 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.GET("/period-logs", httpx.Handler(h.listPeriodLogs).Gin)
 	private.GET("/balance-logs", httpx.Handler(h.listAllBalanceLogs).Gin)
 	private.GET("/orders", httpx.Handler(h.listOrders).Gin)
+	private.GET("/orders/export", httpx.Handler(h.exportOrders).Gin)
 	private.POST("/orders", httpx.Handler(h.assignOrder).Gin)
 	private.GET("/orders/:id", httpx.Handler(h.getOrder).Gin)
 	private.POST("/orders/:id/pay", httpx.Handler(h.payOrder).Gin)

@@ -231,7 +231,10 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 		SubSites: subSites, Webhooks: webhooks, LegacyThemes: legacyThemes, ExternalNodes: externalNodes,
 	}).Register(r.Group("/api/v1/admin"))
 	(&client.Handler{Subscriptions: subscriptions, Settings: settings, Devices: devices, Risk: riskSvc}).Register(r)
-	(&staff.Handler{Accounts: accounts, Devices: devices}).Register(r.Group("/api/v1/staff"))
+	(&staff.Handler{
+		Accounts: accounts, Devices: devices, Orders: orders, Invites: invites, Commissions: commissions,
+		Withdrawals: withdrawals, Tickets: tickets, SubSites: subSites, Settings: settings, Tracker: tracker,
+	}).Register(r.Group("/api/v1/staff"))
 	soga.NewHandler(nodes, loads, tracker).Register(r)
 	v2nodeapi.NewHandler(v2node, settings).Register(r)
 	return &App{

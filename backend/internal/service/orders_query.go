@@ -104,13 +104,14 @@ func (o *Orders) CancelByNo(ctx context.Context, userID int64, orderNo string) e
 // OrderFilter 是管理端的筛选条件，零值表示不限。
 type OrderFilter struct {
 	// Query 匹配订单号、商户订单号和支付平台流水号的开头，以及用户邮箱的一部分
-	Query      string
-	Types      []billing.OrderType
-	Periods    []billing.Period
-	Statuses   []billing.OrderStatus
-	PlanIDs    []int64
-	PaymentIDs []int64
-	UserID     int64
+	Query           string
+	Types           []billing.OrderType
+	Periods         []billing.Period
+	Statuses        []billing.OrderStatus
+	ApprovalSources []ApprovalSource
+	PlanIDs         []int64
+	PaymentIDs      []int64
+	UserID          int64
 	// Inviter 是邀请人的完整邮箱
 	Inviter string
 	// From、To 限定创建时间，不含 To
@@ -177,6 +178,11 @@ func (f *OrderFilter) query() (*orderQuery, error) {
 			return nil, httpx.Invalid("订单状态不正确")
 		}
 	}
+	for _, s := range f.ApprovalSources {
+		if !s.valid() {
+			return nil, httpx.Invalid("审批来源不正确")
+		}
+	}
 	for _, s := range f.CommissionStatuses {
 		if !s.valid() {
 			return nil, httpx.Invalid("佣金状态不正确")
@@ -193,6 +199,7 @@ func (f *OrderFilter) query() (*orderQuery, error) {
 	q.in("type", f.Types)
 	q.in("period", f.Periods)
 	q.in("status", f.Statuses)
+	q.in("approval_source", f.ApprovalSources)
 	q.in("plan_id", f.PlanIDs)
 	q.in("payment_id", f.PaymentIDs)
 	q.in("commission_status", f.CommissionStatuses)
@@ -263,6 +270,36 @@ func (o *Orders) ids(ctx context.Context, query string, args ...any) ([]int64, e
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// ApprovalSources resolves the stored approval source for a batch of order IDs.
+// NULL/unknown values are omitted; callers treat a missing key as unknown.
+func (o *Orders) ApprovalSources(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := o.store.DB.QueryContext(ctx,
+		`SELECT id, COALESCE(approval_source, '') FROM orders WHERE id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var source string
+		if err := rows.Scan(&id, &source); err != nil {
+			return nil, err
+		}
+		if source != "" {
+			out[id] = source
+		}
+	}
+	return out, rows.Err()
 }
 
 // OrderDetail 是管理端的订单详情。

@@ -16,21 +16,38 @@ func TestStaffRoutes(t *testing.T) {
 	h := &Handler{Accounts: &service.Accounts{}}
 	h.Register(r.Group("/api/v1/staff"))
 	want := map[string]bool{
-		"POST /api/v1/staff/auth/login":                       true,
-		"GET /api/v1/staff/profile":                           true,
-		"PUT /api/v1/staff/password":                          true,
-		"GET /api/v1/staff/sessions":                          true,
-		"DELETE /api/v1/staff/sessions/:id":                   true,
-		"DELETE /api/v1/staff/sessions":                       true,
-		"GET /api/v1/staff/clients":                           true,
-		"GET /api/v1/staff/clients/:pubid/devices":            true,
-		"DELETE /api/v1/staff/clients/:pubid/devices/:device": true,
-		"POST /api/v1/staff/auth/logout":                      true,
+		"POST /api/v1/staff/auth/login":                        true,
+		"GET /api/v1/staff/profile":                            true,
+		"PUT /api/v1/staff/password":                           true,
+		"GET /api/v1/staff/sessions":                           true,
+		"DELETE /api/v1/staff/sessions/:id":                    true,
+		"DELETE /api/v1/staff/sessions":                        true,
+		"GET /api/v1/staff/clients":                            true,
+		"GET /api/v1/staff/clients/:pubid/devices":             true,
+		"DELETE /api/v1/staff/clients/:pubid/devices/:device":  true,
+		"POST /api/v1/staff/auth/logout":                       true,
+		"GET /api/v1/staff/dashboard":                          true,
+		"GET /api/v1/staff/clients/:pubid":                     true,
+		"POST /api/v1/staff/clients/:pubid/password":           true,
+		"POST /api/v1/staff/clients/:pubid/reset-subscription": true,
+		"POST /api/v1/staff/clients/:pubid/ban":                true,
+		"PUT /api/v1/staff/clients/:pubid/notes":               true,
+		"GET /api/v1/staff/orders":                             true,
+		"GET /api/v1/staff/invites":                            true,
+		"POST /api/v1/staff/invites/generate":                  true,
+		"GET /api/v1/staff/commissions":                        true,
+		"GET /api/v1/staff/withdrawals":                        true,
+		"POST /api/v1/staff/withdrawals":                       true,
+		"GET /api/v1/staff/tickets":                            true,
+		"GET /api/v1/staff/tickets/:id":                        true,
+		"POST /api/v1/staff/tickets/:id/reply":                 true,
+		"POST /api/v1/staff/tickets/:id/close":                 true,
+		"GET /api/v1/staff/sub-sites":                          true,
 	}
 	for _, route := range r.Routes() {
 		delete(want, route.Method+" "+route.Path)
 		switch route.Path {
-		case "/api/v1/staff/devices", "/api/v1/staff/sub-sites", "/api/v1/staff/audit-rules":
+		case "/api/v1/staff/devices", "/api/v1/staff/audit-rules":
 			t.Errorf("admin-only route exposed on staff site: %s %s", route.Method, route.Path)
 		}
 	}

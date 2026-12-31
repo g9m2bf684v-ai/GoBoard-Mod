@@ -1,4 +1,4 @@
-import { ActionMenu } from "@goboard/shared/components/action-menu"
+import { ActionMenu, type MenuAction } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
@@ -12,7 +12,8 @@ import { I18n, t } from "@goboard/shared/lib/i18n"
 import { Selections, type Selection } from "@goboard/shared/lib/list-state"
 import { Money } from "@goboard/shared/lib/money"
 import { ReturnPath } from "@goboard/shared/lib/return-path"
-import { Limit, Traffic } from "@goboard/shared/lib/units"
+import { Limit } from "@goboard/shared/lib/units"
+import { Plus, RefreshCw } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -21,6 +22,7 @@ import { plansApi } from "../api/plans"
 import {
   usersApi,
   UserScopes,
+  type User,
   type UserCondition,
   type UserFilter,
 } from "../api/users"
@@ -94,6 +96,63 @@ export function UsersPage() {
   const selection =
     picked.filterKey === filterKey ? picked.selection : Selections.none
   const select = (selection: Selection) => setPicked({ filterKey, selection })
+  const selectedCount = users.data
+    ? Selections.count(selection, users.data.total)
+    : 0
+
+  function menuActions(user: User): MenuAction[] {
+    return [
+      {
+        label: t("编辑"),
+        disabled: !plans.data,
+        onSelect: () => setDialog({ kind: "edit", user }),
+      },
+      {
+        label: t("复制订阅地址"),
+        onSelect: () => void SubscribeUrl.copy(user.id),
+      },
+      {
+        label: t("邀请的用户"),
+        onSelect: () => void navigate(UserConditions.link("inviter_id", user.id)),
+      },
+      {
+        label: t("流量记录"),
+        onSelect: () =>
+          void navigate(`/users/${user.id}?tab=traffic`, {
+            state: ReturnPath.state(location),
+          }),
+      },
+      {
+        label: t("修改密码"),
+        onSelect: () => setDialog({ kind: "password", user }),
+      },
+      {
+        label: t("分配订单"),
+        onSelect: () => setDialog({ kind: "assign-order", user }),
+      },
+      {
+        label: t("查看订单"),
+        onSelect: () => void navigate(`/orders?user_id=${user.id}`),
+      },
+      {
+        label: t("调整余额"),
+        onSelect: () => setDialog({ kind: "balance", user }),
+      },
+      {
+        label: t("重置流量"),
+        onSelect: () => setDialog({ kind: "reset-traffic", user }),
+      },
+      {
+        label: t("重置订阅"),
+        onSelect: () => setDialog({ kind: "reset-subscription", user }),
+      },
+      {
+        label: t("删除"),
+        destructive: true,
+        onSelect: () => setDialog({ kind: "delete", user }),
+      },
+    ]
+  }
 
   function changeFilters(values: Record<string, string>) {
     if (values.conditions === undefined) {
@@ -111,18 +170,47 @@ export function UsersPage() {
     <>
       <PageHeader title={t("用户管理")}>
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            disabled={!plans.data}
-            onClick={() => setDialog({ kind: "generate" })}
-          >
-            {t("批量生成")}
-          </Button>
+          <ActionMenu
+            showLabel
+            label={t("操作")}
+            actions={[
+              {
+                label: t("批量生成"),
+                disabled: !plans.data,
+                onSelect: () => setDialog({ kind: "generate" }),
+              },
+              ...batchActions.map((action) => ({
+                label: t(batchLabels[action]),
+                disabled: selectedCount === 0,
+                onSelect: () => setBatch(action),
+              })),
+              {
+                label: t("群发邮件"),
+                disabled: selectedCount === 0,
+                onSelect: () => setBatch("mail"),
+              },
+              {
+                label: t(batchLabels.delete),
+                destructive: true,
+                disabled: selectedCount === 0,
+                onSelect: () => setBatch("delete"),
+              },
+            ]}
+          />
           <Button
             disabled={!plans.data}
             onClick={() => setDialog({ kind: "create" })}
           >
+            <Plus />
             {t("新建用户")}
+          </Button>
+          <Button
+            variant="outline"
+            aria-label={t("刷新")}
+            onClick={users.reload}
+          >
+            <RefreshCw />
+            {t("刷新")}
           </Button>
         </div>
       </PageHeader>
@@ -329,139 +417,56 @@ export function UsersPage() {
                 },
               ]}
               actions={(user) => (
-                <>
-                  <ActionMenu
-                    label={t("更多操作 {{name}}", { name: user.email })}
-                    actions={[
-                      {
-                        label: t("编辑"),
-                        disabled: !plans.data,
-                        onSelect: () => setDialog({ kind: "edit", user }),
-                      },
-                      {
-                        label: t("复制订阅地址"),
-                        onSelect: () => void SubscribeUrl.copy(user.id),
-                      },
-                      {
-                        label: t("邀请的用户"),
-                        onSelect: () =>
-                          void navigate(
-                            UserConditions.link("inviter_id", user.id)
-                          ),
-                      },
-                      {
-                        label: t("流量记录"),
-                        onSelect: () =>
-                          void navigate(`/users/${user.id}?tab=traffic`, {
-                            state: ReturnPath.state(location),
-                          }),
-                      },
-                      {
-                        label: t("修改密码"),
-                        onSelect: () => setDialog({ kind: "password", user }),
-                      },
-                      {
-                        label: t("分配订单"),
-                        onSelect: () =>
-                          setDialog({ kind: "assign-order", user }),
-                      },
-                      {
-                        label: t("查看订单"),
-                        onSelect: () =>
-                          void navigate(`/orders?user_id=${user.id}`),
-                      },
-                      {
-                        label: t("调整余额"),
-                        onSelect: () => setDialog({ kind: "balance", user }),
-                      },
-                      {
-                        label: t("重置流量"),
-                        onSelect: () =>
-                          setDialog({ kind: "reset-traffic", user }),
-                      },
-                      {
-                        label: t("重置订阅"),
-                        onSelect: () =>
-                          setDialog({ kind: "reset-subscription", user }),
-                      },
-                      {
-                        label: t("删除"),
-                        destructive: true,
-                        onSelect: () => setDialog({ kind: "delete", user }),
-                      },
-                    ]}
-                  />
-                </>
+                <ActionMenu
+                  label={t("更多操作 {{name}}", { name: user.email })}
+                  actions={menuActions(user)}
+                />
               )}
               mobileRow={(user, parts) => {
-                const used = user.upload + user.download
-                const remaining =
-                  user.traffic_limit > 0
-                    ? Math.max(0, user.traffic_limit - used)
-                    : null
+                const actions = menuActions(user)
+                if (parts.selection) {
+                  actions.unshift({
+                    label: parts.selection.checked
+                      ? t("取消选择")
+                      : t("选择此用户"),
+                    onSelect: () =>
+                      parts.selection!.toggle(!parts.selection!.checked),
+                  })
+                }
                 return (
-                <div className="relative flex min-w-0 items-start gap-1 px-1 py-1.5">
-                  {parts.selection && (
-                    <label className="flex size-10 shrink-0 cursor-pointer items-center justify-center">
-                      <input
-                        type="checkbox"
-                        aria-label={parts.selection.label}
-                        className="size-4 accent-primary"
-                        checked={parts.selection.checked}
-                        onChange={(event) =>
-                          parts.selection!.toggle(event.target.checked)
-                        }
+                  <div className="flex min-h-12 min-w-0 items-center gap-2 px-3">
+                    <Link
+                      to={`/users/${user.id}`}
+                      state={ReturnPath.state(location)}
+                      title={user.email}
+                      className="flex min-w-0 flex-1 items-center gap-2"
+                    >
+                      <span className="w-12 shrink-0 font-mono text-xs text-muted-foreground">
+                        #{user.id}
+                      </span>
+                      <span
+                        aria-hidden
+                        className={`size-2 shrink-0 rounded-full ${
+                          user.online_devices > 0
+                            ? "bg-emerald-500"
+                            : "bg-muted-foreground/40"
+                        }`}
                       />
-                    </label>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-2 pe-10">
-                      <Link
-                        to={`/users/${user.id}`}
-                        state={ReturnPath.state(location)}
-                        className="min-w-0 flex-1 truncate font-medium hover:underline"
-                      >
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
                         <bdi>{user.email}</bdi>
-                      </Link>
-                      {user.is_admin && (
-                        <Badge tone="neutral">{t("管理员")}</Badge>
-                      )}
-                      <StatusBadge status={user.status} />
-                    </div>
-                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                      <span className="font-mono">#{user.id}</span>
-                      <span aria-hidden>•</span>
-                      <span className="truncate">
-                        {user.plan_name ?? "—"}
                       </span>
-                      {user.plan_id !== null && user.expired_at !== null && (
-                        <>
-                          <span aria-hidden>•</span>
-                          <span>{expiryDistance(user.expired_at)}</span>
-                        </>
-                      )}
-                    </div>
-                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                      {user.plan_id !== null && (
-                        <>
-                          <span className="tabular-nums">
-                            {remaining === null
-                              ? `${Traffic.format(used)} / ${Traffic.format(user.traffic_limit)}`
-                              : `${t("剩余")} ${Traffic.format(remaining)}`}
-                          </span>
-                          <span>
-                            {t("IP 在线")}{" "}
-                            {I18n.number(user.online_devices)}
-                          </span>
-                        </>
-                      )}
-                      <span>
-                        {t("余额")} {Money.format(user.balance)}
+                      <span className="shrink-0">
+                        <StatusBadge status={user.status} />
                       </span>
+                    </Link>
+                    <div className="shrink-0">
+                      <ActionMenu
+                        showLabel
+                        label={t("操作")}
+                        actions={actions}
+                      />
                     </div>
                   </div>
-                  <div className="absolute end-1 top-1">{parts.actions}</div>
-                </div>
                 )
               }}
             />

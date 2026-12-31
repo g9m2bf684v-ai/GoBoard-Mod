@@ -5,12 +5,15 @@ import { ListFilters } from "@goboard/shared/components/list-filters"
 import { orderStatuses } from "@goboard/shared/components/order"
 import { PageHeader } from "@goboard/shared/components/page"
 import { SearchForm } from "@goboard/shared/components/search-form"
+import { Toast } from "@goboard/shared/components/toast"
+import { useAction } from "@goboard/shared/hooks/use-action"
 import { useQuery } from "@goboard/shared/hooks/use-query"
+import { ApiError } from "@goboard/shared/lib/api-client"
 import { orderTypeNames, periodNames } from "@goboard/shared/lib/billing"
 import { t } from "@goboard/shared/lib/i18n"
 import { useState } from "react"
 
-import { commissionStatuses } from "../api/orders"
+import { approvalSources, commissionStatuses, ordersApi } from "../api/orders"
 import { paymentsApi } from "../api/payments"
 import { plansApi } from "../api/plans"
 import { useListParams } from "../use-list-params"
@@ -31,12 +34,14 @@ export function OrdersPage() {
     inviter: param("inviter"),
     has_commission: param("has_commission"),
     commission_status: param("commission_status"),
+    approval_source: param("approval_source"),
     from: param("from"),
     to: param("to"),
   }
   const plans = useQuery((signal) => plansApi.list(signal))
   const payments = useQuery((signal) => paymentsApi.list(signal))
   const [assigning, setAssigning] = useState(false)
+  const { pending: exporting, run: runExport } = useAction()
   // 分配订单后递增，使列表重新读取
   const [version, setVersion] = useState(0)
 
@@ -48,7 +53,8 @@ export function OrdersPage() {
       | "period"
       | "plan_id"
       | "payment_id"
-      | "commission_status",
+      | "commission_status"
+      | "approval_source",
     label: string,
     options: [string, string][]
   ) => (
@@ -68,9 +74,26 @@ export function OrdersPage() {
   return (
     <>
       <PageHeader title={t("订单管理")}>
-        <Button disabled={!plans.data} onClick={() => setAssigning(true)}>
-          {t("分配订单")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            disabled={exporting}
+            onClick={() =>
+              void runExport(async () => {
+                try {
+                  await ordersApi.export(filter)
+                } catch (error) {
+                  Toast.error(ApiError.messageOf(error))
+                }
+              })
+            }
+          >
+            {exporting ? t("导出中…") : t("导出订单")}
+          </Button>
+          <Button disabled={!plans.data} onClick={() => setAssigning(true)}>
+            {t("分配订单")}
+          </Button>
+        </div>
       </PageHeader>
       <ListFilters
         className="lg:grid-cols-3 xl:grid-cols-[minmax(0,24rem)_repeat(3,minmax(0,1fr))]"
@@ -86,6 +109,7 @@ export function OrdersPage() {
             filter.to,
             filter.has_commission,
             filter.commission_status,
+            filter.approval_source,
           ].filter(Boolean).length
         }
         search={
@@ -140,6 +164,11 @@ export function OrdersPage() {
           "commission_status",
           t("佣金状态"),
           translated(commissionStatuses)
+        )}
+        {menu(
+          "approval_source",
+          t("审批来源"),
+          translated(approvalSources)
         )}
         <SearchForm
           landmark={false}

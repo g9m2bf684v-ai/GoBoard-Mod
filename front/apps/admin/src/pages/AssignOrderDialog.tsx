@@ -1,5 +1,6 @@
 import { FormModal } from "@goboard/shared/components/dialog"
 import {
+  CheckboxField,
   InputField,
   MoneyField,
   SelectField,
@@ -41,6 +42,7 @@ export function AssignOrderDialog({
           plan_id: Number(planId),
           period,
           total_amount: values.cents("total_amount") ?? 0,
+          auto_approve: values.checked("auto_approve"),
         })
         onDone()
       }}
@@ -88,6 +90,12 @@ export function AssignOrderDialog({
         name="total_amount"
         defaultCents={plan?.prices[period]}
         required
+      />
+      <CheckboxField
+        fieldClassName="sm:col-span-2"
+        label={t("创建后立即标记为已支付并开通套餐")}
+        name="auto_approve"
+        defaultChecked
       />
     </FormModal>
   )

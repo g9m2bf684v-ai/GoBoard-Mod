@@ -32,7 +32,7 @@ export function ClientDevicesPage() {
   return (
     <>
       <Link
-        to="/"
+        to="/clients"
         className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft className="size-4" />

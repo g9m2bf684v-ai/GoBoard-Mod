@@ -1,94 +1,213 @@
 import { Button } from "@goboard/shared/components/button"
+import { CopyButton } from "@goboard/shared/components/copy-button"
 import { DataList } from "@goboard/shared/components/data-list"
-import { PageHeader } from "@goboard/shared/components/page"
+import { EmptyState } from "@goboard/shared/components/empty-state"
+import { SelectField } from "@goboard/shared/components/fields"
+import { ListFilters } from "@goboard/shared/components/list-filters"
+import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
 import { Pagination } from "@goboard/shared/components/pagination"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { SearchForm } from "@goboard/shared/components/search-form"
-import { Badge } from "@goboard/shared/components/status-badge"
+import { StatusBadge } from "@goboard/shared/components/status-badge"
 import { useQuery } from "@goboard/shared/hooks/use-query"
-import { t } from "@goboard/shared/lib/i18n"
+import { I18n, t } from "@goboard/shared/lib/i18n"
 import { Paging } from "@goboard/shared/lib/paging"
+import { Limit, Traffic } from "@goboard/shared/lib/units"
+import { RefreshCw } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 
-import { staffApi } from "../api/staff"
+import { staffApi, type StaffClientStatus } from "../api/staff"
+import { inviteLink } from "../invite-link"
+import { ClientDetailModal } from "./ClientDetailModal"
+
+const clientStatus: Record<StaffClientStatus, "active" | "expired" | "exhausted" | "banned"> = {
+  active: "active",
+  expired: "expired",
+  traffic: "exhausted",
+  banned: "banned",
+}
 
 export function ClientsPage() {
   const [page, setPage] = useState<Paging>(() => Paging.first())
   const [q, setQ] = useState("")
-  const query = useQuery(
-    (signal) => staffApi.clients(page, q, signal),
-    `${page.toString()}|${q}`
+  const [status, setStatus] = useState("")
+  const [planID, setPlanID] = useState("")
+  const [selected, setSelected] = useState<number>()
+  const filter = { q, status, plan_id: planID ? Number(planID) : null }
+  const clients = useQuery(
+    (signal) => staffApi.clients(page, filter, signal),
+    JSON.stringify([page.toString(), filter])
   )
+  const plans = useQuery((signal) => staffApi.plans(signal), "")
+  const invites = useQuery((signal) => staffApi.invites(signal), "")
+  const link = inviteLink(invites.data?.site_url, invites.data?.codes?.find((code) => !code.used)?.code)
 
   return (
     <>
-      <PageHeader title={t("我的客户")} />
+      <PageHeader title={t("我的客户")}>
+        <Button variant="outline" onClick={clients.reload}>
+          <RefreshCw />
+          {t("刷新")}
+        </Button>
+      </PageHeader>
       <p className="mb-4 text-sm text-muted-foreground">
         {t("仅显示通过你的邀请链接注册的客户。")}
       </p>
-      <SearchForm
-        className="mb-4 max-w-md"
-        label={t("搜索邮箱或公开 ID")}
-        value={q}
-        onSearch={(value) => {
-          setQ(value)
-          setPage(page.to(1))
-        }}
-      />
-      <QueryView query={query}>
+      <ListFilters
+        count={(status ? 1 : 0) + (planID ? 1 : 0)}
+        search={
+          <SearchForm
+            label={t("搜索邮箱或公开 ID")}
+            value={q}
+            onSearch={(value) => {
+              setQ(value)
+              setPage(page.to(1))
+            }}
+          />
+        }
+      >
+        <SelectField
+          label={t("状态")}
+          value={status}
+          onChange={(event) => {
+            setStatus(event.target.value)
+            setPage(page.to(1))
+          }}
+        >
+          <option value="">{t("全部")}</option>
+          <option value="active">{t("有效")}</option>
+          <option value="expired">{t("已过期")}</option>
+          <option value="traffic">{t("流量耗尽")}</option>
+          <option value="banned">{t("已封禁")}</option>
+        </SelectField>
+        <SelectField
+          label={t("套餐", { context: "item" })}
+          value={planID}
+          onChange={(event) => {
+            setPlanID(event.target.value)
+            setPage(page.to(1))
+          }}
+        >
+          <option value="">{t("全部")}</option>
+          {(plans.data ?? []).map((plan) => (
+            <option key={plan.id} value={plan.id}>
+              {plan.name}
+            </option>
+          ))}
+        </SelectField>
+      </ListFilters>
+      <QueryView query={clients}>
         {(data) => (
           <>
-            <DataList
-              label={t("客户")}
-              rows={data.items}
-              rowKey={(row) => row.id}
-              empty={t("暂无客户")}
-              columns={[
-                {
-                  header: t("客户"),
-                  cell: (row) => (
-                    <div className="min-w-0">
-                      <p className="font-medium wrap-anywhere">{row.email}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {t("公开 ID")} {row.id}
-                      </p>
-                    </div>
-                  ),
-                  long: true,
-                },
-                {
-                  header: t("套餐"),
-                  cell: (row) => row.display_name || t("没有套餐"),
-                },
-                {
-                  header: t("设备"),
-                  cell: (row) => row.active_devices,
-                },
-                {
-                  header: t("状态"),
-                  cell: (row) =>
-                    row.banned ? (
-                      <Badge tone="danger">{t("已封禁")}</Badge>
-                    ) : (
-                      <Badge tone="good">{t("正常")}</Badge>
+            {data.items.length === 0 ? (
+              <EmptyState
+                action={
+                  link ? (
+                    <CopyButton text={link} label={t("复制邀请链接")} />
+                  ) : (
+                    <Button render={<Link to="/" />}>{t("生成邀请链接")}</Button>
+                  )
+                }
+              >
+                {t("暂无客户，分享专属邀请链接即可开始。")}
+              </EmptyState>
+            ) : (
+              <DataList
+                label={t("客户")}
+                rows={data.items}
+                rowKey={(row) => row.id}
+                empty={t("暂无客户")}
+                columns={[
+                  {
+                    header: t("客户"),
+                    cell: (row) => (
+                      <button
+                        type="button"
+                        className="min-w-0 text-start"
+                        onClick={() => setSelected(row.id)}
+                      >
+                        <span className="block font-medium wrap-anywhere hover:underline">
+                          {row.email}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          {t("公开 ID")} {row.id}
+                        </span>
+                      </button>
                     ),
-                },
-              ]}
-              actions={(row) => (
-                <Button variant="outline" size="sm" render={<Link to={`/clients/${row.id}`} />}>
-                  {t("设备管理")}
-                </Button>
-              )}
-            />
-            <Pagination
-              page={page}
-              total={data.total}
-              onChange={(update) => setPage((current) => update(current))}
-            />
+                    long: true,
+                  },
+                  {
+                    header: t("套餐", { context: "item" }),
+                    cell: (row) => row.display_name || t("没有套餐"),
+                  },
+                  {
+                    header: t("到期时间"),
+                    cell: (row) =>
+                      row.expired_at ? <DateTimeText iso={row.expired_at} /> : "—",
+                  },
+                  {
+                    header: t("流量"),
+                    cell: (row) =>
+                      row.traffic_limit > 0
+                        ? `${Traffic.format(row.upload + row.download)} / ${Traffic.format(row.traffic_limit)}`
+                        : `${Traffic.format(row.upload + row.download)} / ∞`,
+                  },
+                  {
+                    header: t("设备配额"),
+                    cell: (row) => Limit.devices(row.effective_device_limit),
+                  },
+                  {
+                    header: t("IP 在线"),
+                    cell: (row) => I18n.number(row.online_devices),
+                  },
+                  {
+                    header: t("状态"),
+                    cell: (row) => <StatusBadge status={clientStatus[row.status]} />,
+                  },
+                ]}
+                actions={(row) => (
+                  <Button variant="outline" size="sm" onClick={() => setSelected(row.id)}>
+                    {t("详情")}
+                  </Button>
+                )}
+                mobileRow={(row) => (
+                  <button
+                    type="button"
+                    className="grid min-w-0 gap-1 px-3 py-2 text-start"
+                    onClick={() => setSelected(row.id)}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                        {row.email}
+                      </span>
+                      <StatusBadge status={clientStatus[row.status]} />
+                    </span>
+                    <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                      <span>{row.display_name || t("没有套餐")}</span>
+                      <span>{row.expired_at ? <DateTimeText iso={row.expired_at} /> : "—"}</span>
+                      <span>
+                        {Traffic.format(row.upload + row.download)} /{" "}
+                        {row.traffic_limit > 0 ? Traffic.format(row.traffic_limit) : "∞"}
+                      </span>
+                      <span>{t("IP 在线")} {row.online_devices}</span>
+                      <span>{t("设备配额")} {Limit.devices(row.effective_device_limit)}</span>
+                    </span>
+                  </button>
+                )}
+              />
+            )}
+            <Pagination page={page} total={data.total} onChange={setPage} />
           </>
         )}
       </QueryView>
+      {selected && (
+        <ClientDetailModal
+          pubid={selected}
+          onClose={() => setSelected(undefined)}
+          onChanged={clients.reload}
+        />
+      )}
     </>
   )
 }

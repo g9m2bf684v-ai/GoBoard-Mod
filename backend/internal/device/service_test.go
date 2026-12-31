@@ -9,6 +9,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 
+	"goboard/internal/httpx"
 	"goboard/internal/service"
 	"goboard/internal/store"
 	storedb "goboard/internal/store/db"
@@ -342,5 +343,22 @@ func TestEffectiveLimitsBatch(t *testing.T) {
 	}
 	if limits[7] != 5 || limits[8] != 0 {
 		t.Fatalf("limits = %+v", limits)
+	}
+}
+
+func TestStaffDeviceScopeRejectsForeignClientAndAdmin(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT inviter_id, is_admin, is_staff FROM user WHERE id = ?`)).WithArgs(int64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"inviter_id", "is_admin", "is_staff"}).AddRow(int64(8), false, false))
+	if _, err := svc.ListForStaff(context.Background(), 7, 42, ""); err != httpx.ErrNotFound {
+		t.Fatalf("foreign client devices error = %v", err)
+	}
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT inviter_id, is_admin, is_staff FROM user WHERE id = ?`)).WithArgs(int64(43)).
+		WillReturnRows(sqlmock.NewRows([]string{"inviter_id", "is_admin", "is_staff"}).AddRow(int64(7), true, false))
+	if err := svc.KickForStaff(context.Background(), 7, 43, 1); err != httpx.ErrNotFound {
+		t.Fatalf("admin kick error = %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

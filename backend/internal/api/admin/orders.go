@@ -36,14 +36,16 @@ type order struct {
 	// Credited 是收款中存入用户余额的部分，如金额不足的付款
 	Credited int64 `json:"credited"`
 	// InviterID 在邀请人删除后为 null
-	InviterID        *int64     `json:"inviter_id"`
-	InviterEmail     *string    `json:"inviter_email"`
-	CommissionStatus *string    `json:"commission_status"`
-	CommissionAmount int64      `json:"commission_amount"`
-	CommissionPaid   int64      `json:"commission_paid"`
-	CreatedAt        time.Time  `json:"created_at"`
-	PaidAt           *time.Time `json:"paid_at"`
-	CompletedAt      *time.Time `json:"completed_at"`
+	InviterID        *int64  `json:"inviter_id"`
+	InviterEmail     *string `json:"inviter_email"`
+	CommissionStatus *string `json:"commission_status"`
+	CommissionAmount int64   `json:"commission_amount"`
+	CommissionPaid   int64   `json:"commission_paid"`
+	// ApprovalSource 是订单最终完成审批的来源，旧订单可为 null。
+	ApprovalSource *string    `json:"approval_source"`
+	CreatedAt      time.Time  `json:"created_at"`
+	PaidAt         *time.Time `json:"paid_at"`
+	CompletedAt    *time.Time `json:"completed_at"`
 }
 
 func newOrder(r *db.OrdersByIDsRow) order {
@@ -93,6 +95,7 @@ func newOrderFilter(c *gin.Context) (f service.OrderFilter, err error) {
 		Query: c.Query("q"), Types: queryList[billing.OrderType](c, "type"), Periods: queryList[billing.Period](c, "period"),
 		Statuses: queryList[billing.OrderStatus](c, "status"), HasCommission: c.Query("has_commission") == "true",
 		CommissionStatuses: queryList[service.CommissionStatus](c, "commission_status"), Inviter: c.Query("inviter"),
+		ApprovalSources: queryList[service.ApprovalSource](c, "approval_source"),
 	}
 	if sort := c.Query("sort"); sort != "" {
 		var descending bool
@@ -131,8 +134,20 @@ func (h *Handler) listOrders(c *gin.Context) (any, error) {
 		return nil, err
 	}
 	items := make([]order, len(rows))
+	ids := make([]int64, len(rows))
 	for i := range rows {
 		items[i] = newOrder(&rows[i])
+		ids[i] = rows[i].Order.ID
+	}
+	sources, err := h.Orders.ApprovalSources(c.Request.Context(), ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		if source, ok := sources[rows[i].Order.ID]; ok {
+			s := source
+			items[i].ApprovalSource = &s
+		}
 	}
 	return httpx.List[order]{Items: items, Total: total}, nil
 }
@@ -190,6 +205,11 @@ func (h *Handler) getOrder(c *gin.Context) (any, error) {
 		return d.PaymentNames[*id]
 	}
 	out.PaymentName = name(d.Order.PaymentID)
+	if sources, sourceErr := h.Orders.ApprovalSources(c.Request.Context(), []int64{id}); sourceErr != nil {
+		return nil, sourceErr
+	} else if source, ok := sources[id]; ok {
+		out.ApprovalSource = &source
+	}
 	for i := range d.Sources {
 		s := &d.Sources[i]
 		out.Sources[i] = orderSource{s.ID, s.OrderNo, s.PlanName, s.Period, service.OrderValue(s)}
@@ -232,6 +252,19 @@ func (h *Handler) cancelOrder(c *gin.Context) (any, error) {
 		return nil, err
 	}
 	return nil, h.Orders.Cancel(c.Request.Context(), id)
+}
+
+func (h *Handler) exportOrders(c *gin.Context) (any, error) {
+	filter, err := newOrderFilter(c)
+	if err != nil {
+		return nil, err
+	}
+	write, err := h.Orders.Export(c.Request.Context(), filter)
+	if err != nil {
+		return nil, err
+	}
+	httpx.AllowSlow(c, exportTimeout)
+	return httpx.File{Name: "orders.csv", Write: write}, nil
 }
 
 func (h *Handler) listPeriodLogs(c *gin.Context) (any, error) {

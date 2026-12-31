@@ -29,10 +29,39 @@ PUT    /api/v1/staff/password
 GET    /api/v1/staff/sessions
 DELETE /api/v1/staff/sessions/:id
 DELETE /api/v1/staff/sessions
-GET    /api/v1/staff/clients?q=&page=&page_size=
+GET    /api/v1/staff/dashboard
+GET    /api/v1/staff/plans
+GET    /api/v1/staff/clients?q=&status=&plan_id=&page=&page_size=
+GET    /api/v1/staff/clients/:pubid
+POST   /api/v1/staff/clients/:pubid/password
+POST   /api/v1/staff/clients/:pubid/reset-subscription
+POST   /api/v1/staff/clients/:pubid/ban
+PUT    /api/v1/staff/clients/:pubid/notes
 GET    /api/v1/staff/clients/:pubid/devices
 DELETE /api/v1/staff/clients/:pubid/devices/:device
+GET    /api/v1/staff/orders?status=&client=&page=&page_size=
+GET    /api/v1/staff/invites
+POST   /api/v1/staff/invites/generate
+GET    /api/v1/staff/commissions?page=&page_size=
+GET    /api/v1/staff/withdrawals?page=&page_size=
+POST   /api/v1/staff/withdrawals
+GET    /api/v1/staff/tickets?status=&q=&page=&page_size=
+GET    /api/v1/staff/tickets/:id
+POST   /api/v1/staff/tickets/:id/reply
+POST   /api/v1/staff/tickets/:id/close
+GET    /api/v1/staff/sub-sites
 ```
+
+Every client, order, ticket and device query re-applies the hard `inviter_id` scope and
+excludes administrator/staff rows in SQL. A resource outside that scope returns `404`
+(not `403` with an existence hint), including client detail, password/UUID reset, ban,
+notes and ticket replies. The commission list additionally excludes buyers whose account
+is an administrator, another staff member or deleted. Staff responses never include
+password hashes, node keys, payment credentials or the Cloudflare API token.
+
+Staff sub-sites serve only the staff SPA on their domain. Invite links are therefore
+generated against the main user site (`site_url`) so they do not point at a staff-only
+host.
 
 The Staff page is served only on the normal site host (not the admin-only host) and is
 separate from the admin path. `apiPaths` reserves `staff`, so the subscription path

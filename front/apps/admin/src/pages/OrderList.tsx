@@ -3,6 +3,7 @@ import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
 import { ConfirmDialog } from "@goboard/shared/components/dialog"
 import { OrderStatusBadge } from "@goboard/shared/components/order"
+import { Badge } from "@goboard/shared/components/status-badge"
 import { DateTimeText } from "@goboard/shared/components/page"
 import { Pagination } from "@goboard/shared/components/pagination"
 import { QueryView } from "@goboard/shared/components/query-view"
@@ -14,6 +15,7 @@ import { X } from "lucide-react"
 import { useState } from "react"
 
 import {
+  approvalSources,
   commissionStatuses,
   ordersApi,
   type Order,
@@ -106,6 +108,18 @@ export function OrderList({
                   cell: (order) => <OrderStatusBadge status={order.status} />,
                 },
                 {
+                  header: t("审批来源"),
+                  key: "approval_source",
+                  cell: (order) =>
+                    order.approval_source ? (
+                      <Badge tone="neutral">
+                        {t(approvalSources[order.approval_source])}
+                      </Badge>
+                    ) : (
+                      "—"
+                    ),
+                },
+                {
                   header: t("应付金额"),
                   key: "total_amount",
                   sortable: true,
@@ -192,6 +206,9 @@ export function OrderList({
                   </div>
                   <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                     <span>{t(orderTypeNames[order.type])}</span>
+                    {order.approval_source && (
+                      <span>{t(approvalSources[order.approval_source])}</span>
+                    )}
                     <span aria-hidden>•</span>
                     <DateTimeText iso={order.created_at} />
                   </div>

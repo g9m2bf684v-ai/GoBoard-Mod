@@ -13,6 +13,21 @@ import { client, type Page } from "./client"
 
 export type CommissionStatus = "pending" | "paid" | "invalid"
 
+export type ApprovalSource =
+  | "payment"
+  | "admin_create"
+  | "admin_approve"
+  | "balance"
+  | "free_coupon"
+
+export const approvalSources: Record<ApprovalSource, string> = {
+  payment: msg("支付回调"),
+  admin_create: msg("管理员创建"),
+  admin_approve: msg("管理员手动审批"),
+  balance: msg("余额支付"),
+  free_coupon: msg("优惠券/免费"),
+}
+
 export const commissionStatuses: Record<CommissionStatus, string> = {
   pending: msg("待确认"),
   paid: msg("已发放"),
@@ -39,6 +54,8 @@ export interface Order extends Required<OrderAmounts> {
   commission_status: CommissionStatus | null
   commission_amount: number
   commission_paid: number
+  // 旧订单可能没有来源
+  approval_source: ApprovalSource | null
   created_at: string
   paid_at: string | null
   completed_at: string | null
@@ -100,6 +117,7 @@ export interface OrderFilter {
   inviter: string
   has_commission: string
   commission_status: string
+  approval_source: string
   // 起止日期，均包含在内，为空表示不限
   from: string
   to: string
@@ -111,22 +129,26 @@ export interface NewOrder {
   plan_id: number
   period: Period
   total_amount: number
+  auto_approve: boolean
 }
 
+const filterQuery = ({ from, to, ...filter }: Partial<OrderFilter>) => ({
+  ...filter,
+  from: from && DateTime.dayStart(from),
+  to: to && DateTime.dayStart(to, 1),
+})
+
 export const ordersApi = {
-  list: (
-    page: Paging,
-    { from, to, ...filter }: Partial<OrderFilter>,
-    signal: AbortSignal
-  ) =>
+  list: (page: Paging, filter: Partial<OrderFilter>, signal: AbortSignal) =>
     client.get<Page<Order>>(
-      ApiClient.withQuery("/orders", {
-        ...page,
-        ...filter,
-        from: from && DateTime.dayStart(from),
-        to: to && DateTime.dayStart(to, 1),
-      }),
+      ApiClient.withQuery("/orders", { ...page, ...filterQuery(filter) }),
       signal
+    ),
+
+  export: (filter: Partial<OrderFilter>) =>
+    client.download(
+      ApiClient.withQuery("/orders/export", filterQuery(filter)),
+      "orders.csv"
     ),
 
   get: (id: number, signal: AbortSignal) =>

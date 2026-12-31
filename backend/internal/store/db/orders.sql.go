@@ -81,8 +81,8 @@ func (q *Queries) CountUserOrders(ctx context.Context, arg CountUserOrdersParams
 const createOrder = `-- name: CreateOrder :execlastid
 INSERT INTO orders (order_no, user_id, user_email, plan_id, plan_name, idempotency_key, type, period, status, price, coupon_id,
                     coupon_discount, user_discount, surplus_amount, surplus_credit, balance_amount, total_amount, paid_at,
-                    inviter_id, commission_status, commission_amount)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    approval_source, inviter_id, commission_status, commission_amount)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateOrderParams struct {
@@ -104,6 +104,7 @@ type CreateOrderParams struct {
 	BalanceAmount    int64
 	TotalAmount      int64
 	PaidAt           *time.Time
+	ApprovalSource   sql.NullString
 	InviterID        *int64
 	CommissionStatus sql.NullString
 	CommissionAmount int64
@@ -129,6 +130,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (int64
 		arg.BalanceAmount,
 		arg.TotalAmount,
 		arg.PaidAt,
+		arg.ApprovalSource,
 		arg.InviterID,
 		arg.CommissionStatus,
 		arg.CommissionAmount,
@@ -891,13 +893,14 @@ func (q *Queries) OverdueOrders(ctx context.Context, arg OverdueOrdersParams) ([
 }
 
 const payOrder = `-- name: PayOrder :exec
-UPDATE orders SET status = 'processing', paid_at = ?, payment_id = ?, handling_amount = ? WHERE id = ?
+UPDATE orders SET status = 'processing', paid_at = ?, payment_id = ?, handling_amount = ?, approval_source = ? WHERE id = ?
 `
 
 type PayOrderParams struct {
 	PaidAt         *time.Time
 	PaymentID      *int64
 	HandlingAmount int64
+	ApprovalSource sql.NullString
 	ID             int64
 }
 
@@ -906,6 +909,7 @@ func (q *Queries) PayOrder(ctx context.Context, arg PayOrderParams) error {
 		arg.PaidAt,
 		arg.PaymentID,
 		arg.HandlingAmount,
+		arg.ApprovalSource,
 		arg.ID,
 	)
 	return err

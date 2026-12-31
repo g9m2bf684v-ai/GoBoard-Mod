@@ -15,6 +15,7 @@ import { Money } from "@goboard/shared/lib/money"
 import { useState, type ReactNode } from "react"
 
 import {
+  approvalSources,
   ordersApi,
   type OrderDetail,
   type SyncResult,
@@ -82,6 +83,12 @@ function Content({
               <span className="font-mono text-xs">{order.order_no}</span>,
             ],
             [t("状态"), <OrderStatusBadge status={order.status} />],
+            [
+              t("审批来源"),
+              order.approval_source
+                ? t(approvalSources[order.approval_source])
+                : "—",
+            ],
             [
               t("用户", { context: "item" }),
               <UserLink id={order.user_id} email={order.email} />,
