@@ -1009,7 +1009,7 @@ func (s *ExternalNodes) RunDue(ctx context.Context) error {
 			unlock := s.locks.acquire(n.ID)
 			defer unlock()
 			if ddnsDue {
-				if err := s.syncDDNSLocked(ctx, &n); err != nil {
+				if err := s.syncDDNSLocked(ctx, &n, externalDDNSTriggerSchedule); err != nil {
 					slog.WarnContext(ctx, "外部节点 DDNS 同步失败", "node", n.ID, "err", err)
 				}
 			}
@@ -1035,7 +1035,7 @@ func (s *ExternalNodes) SyncDDNSNow(ctx context.Context, id int64) error {
 	if !n.DDNSEnabled {
 		return httpx.Invalid("该外部节点未启用 DDNS")
 	}
-	return s.syncDDNSLocked(ctx, n)
+	return s.syncDDNSLocked(ctx, n, externalDDNSTriggerManual)
 }
 
 // CheckHealthNow performs one health check for an external node.
@@ -1052,7 +1052,7 @@ func (s *ExternalNodes) CheckHealthNow(ctx context.Context, id int64) error {
 	return s.checkHealthLocked(ctx, n)
 }
 
-func (s *ExternalNodes) syncDDNSLocked(ctx context.Context, n *ExternalNode) error {
+func (s *ExternalNodes) syncDDNSLocked(ctx context.Context, n *ExternalNode, trigger string) error {
 	cfg := s.externalCfg()
 	now := s.now().UTC()
 	if n.DDNSEnabled && n.cfAPIToken != "" && n.CFZoneID == "" && n.DDNSDomain != "" {
@@ -1060,12 +1060,22 @@ func (s *ExternalNodes) syncDDNSLocked(ctx context.Context, n *ExternalNode) err
 			n.CFZoneID = zone
 		}
 	}
+	oldV4, oldV6 := n.DDNSLastIP, n.DDNSLastIPv6
 	err := s.syncDDNS(ctx, n, cfg)
 	n.DDNSLastSyncAt = &now
 	if err != nil {
 		n.DDNSLastError = truncateExternalError(err)
 	} else {
 		n.DDNSLastError = ""
+		// A history row is only written when a successful sync changed the
+		// corresponding record. Trigger is recorded so the dialog can explain
+		// whether a person, the health monitor or the scheduler changed it.
+		if oldV4 != n.DDNSLastIP {
+			s.recordDDNSIPHistory(ctx, n.ID, "A", oldV4, n.DDNSLastIP, n.Port, trigger, now)
+		}
+		if oldV6 != n.DDNSLastIPv6 {
+			s.recordDDNSIPHistory(ctx, n.ID, "AAAA", oldV6, n.DDNSLastIPv6, n.Port, trigger, now)
+		}
 	}
 	_, updateErr := s.store.DB.ExecContext(ctx, `UPDATE v2_server_external SET
 		cf_zone_id = ?, ddns_last_ip = ?, ddns_last_ipv6 = ?, ddns_last_sync_at = ?, ddns_last_error = ? WHERE id = ?`,
@@ -1386,13 +1396,14 @@ func (s *ExternalNodes) checkHealthLocked(ctx context.Context, n *ExternalNode) 
 		health_state = ?, health_alert = ?, health_fail_count = ?, health_last_check_at = ?,
 		health_last_latency_ms = ?, health_last_error = ?, health_next_retry_at = ? WHERE id = ?`,
 		n.HealthState, n.HealthAlert, n.HealthFailCount, now, latency, n.HealthLastError, n.HealthNextRetryAt, n.ID)
+	s.recordHealthCheck(ctx, n.ID, now, err == nil, n.HealthState, latency, n.HealthLastError)
 	if updateErr != nil && err == nil {
 		return updateErr
 	}
 	// 只在连续失败达到 2 次时触发一次 DoH/DDNS 同步，避免网络抖动导致 IP
 	// 频繁切换；后续失败由周期同步和告警状态继续处理。
 	if err != nil && !configError && shouldResyncAfterHealthFailure(n) {
-		if syncErr := s.syncDDNSLocked(ctx, n); syncErr != nil {
+		if syncErr := s.syncDDNSLocked(ctx, n, externalDDNSTriggerAutoHealth); syncErr != nil {
 			slog.WarnContext(ctx, "外部节点连续健康检查失败后同步 DDNS 失败", "node", n.ID, "err", syncErr)
 		}
 	}

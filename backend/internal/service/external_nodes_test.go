@@ -493,6 +493,9 @@ func TestExternalHealthConfigErrorDoesNotCountOrSync(t *testing.T) {
 	mock.ExpectExec(`UPDATE v2_server_external SET\s+health_state = \?, health_alert = \?, health_fail_count = \?, health_last_check_at = \?,\s+health_last_latency_ms = \?, health_last_error = \?, health_next_retry_at = \? WHERE id = \?`).
 		WithArgs("config_error", false, int32(0), sqlmock.AnyArg(), int32(0), "缺少代理核心：未找到 mihomo 或 sing-box", nil, int64(1)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`(?s)INSERT INTO v2_external_ddns_check.*`).
+		WithArgs(int64(1), sqlmock.AnyArg(), false, "config_error", int32(0), "缺少代理核心：未找到 mihomo 或 sing-box").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	n := &ExternalNode{
 		ID: 1, DDNSEnabled: true, Protocol: node.VLess, Host: "node.example.com", Port: 443,
 		HealthEnabled: true, HealthMode: "url", HealthURL: "http://cp.cloudflare.com/generate_204",

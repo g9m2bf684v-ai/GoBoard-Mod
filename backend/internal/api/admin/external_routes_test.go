@@ -28,6 +28,7 @@ func TestExternalNodeBulkRoutesRegistered(t *testing.T) {
 		"GET /api/v1/admin/external-nodes/ddns-health",
 		"POST /api/v1/admin/external-nodes/:id/health-check",
 		"POST /api/v1/admin/external-nodes/:id/doh-sync",
+		"GET /api/v1/admin/external-nodes/:id/ddns-ip-history",
 	} {
 		if !found[want] {
 			t.Errorf("missing route %s", want)

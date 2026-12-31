@@ -46,6 +46,50 @@ export interface ExternalNode {
   updated_at: string
 }
 
+export interface ExternalHeartbeat {
+  checked_at: string
+  ok: boolean
+  status: string
+  latency_ms: number
+  error?: string
+}
+
+export interface ExternalHealthItem {
+  node_id: number
+  name: string
+  ddns_domain: string
+  probe_type: "url" | "tcp" | "icmp"
+  ip_mode: "v4" | "v6" | "both"
+  ip_port: string
+  ip_ports: string[]
+  status: "online" | "retrying" | "offline" | "error"
+  consecutive_failures: number
+  next_retry_at: string | null
+  latency_ms: number
+  uptime_24h: number | null
+  heartbeats: ExternalHeartbeat[]
+  last_checked_at: string | null
+  last_doh_sync_at: string | null
+  last_error: string
+  health_state: string
+  health_enabled: boolean
+  ddns_enabled: boolean
+  health_alert: boolean
+  ddns_record_type: "v4" | "v6" | "both"
+  port: number
+}
+
+export interface ExternalDDNSHistoryItem {
+  id: number
+  node_id: number
+  record_type: "A" | "AAAA"
+  old_ip: string
+  new_ip: string
+  port: number
+  trigger_source: "manual" | "auto_health" | "schedule" | string
+  changed_at: string
+}
+
 export interface ExternalNodeInput {
   name: string
   group_ids: number[]
@@ -91,6 +135,12 @@ export const externalNodesApi = {
     client.post<null>(`/external-nodes/${id}/show`, { show }),
   sync: (id: number) => client.post<true>(`/external-nodes/${id}/sync`),
   health: (id: number) => client.post<true>(`/external-nodes/${id}/health`),
+  healthList: (signal: AbortSignal) =>
+    client.get<ExternalHealthItem[]>("/external-nodes/ddns-health", signal),
+  history: (id: number, limit = 50) =>
+    client.get<ExternalDDNSHistoryItem[]>(
+      `/external-nodes/${id}/ddns-ip-history?limit=${limit}`
+    ),
   batchSyncDoh: (ids: number[]) =>
     client.post<BatchSyncResult>("/external-nodes/batch-sync-doh", { ids }),
   batchSetShow: (ids: number[], show: boolean) =>

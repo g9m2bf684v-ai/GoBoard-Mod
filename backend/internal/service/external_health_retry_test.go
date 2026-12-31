@@ -43,6 +43,9 @@ func TestExternalHealthDualStackPartialSuccess(t *testing.T) {
 	mock.ExpectExec(`UPDATE v2_server_external SET\s+health_state = \?, health_alert = \?, health_fail_count = \?, health_last_check_at = \?,\s+health_last_latency_ms = \?, health_last_error = \?, health_next_retry_at = \? WHERE id = \?`).
 		WithArgs("online", false, int32(0), sqlmock.AnyArg(), sqlmock.AnyArg(), "", nil, int64(1)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`(?s)INSERT INTO v2_external_ddns_check.*`).
+		WithArgs(int64(1), sqlmock.AnyArg(), true, "online", sqlmock.AnyArg(), "").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	n := &ExternalNode{
 		ID: 1, DDNSEnabled: true, DDNSRecordType: "both",
 		DDNSLastIP: "203.0.113.4", DDNSLastIPv6: "2001:db8::4",
@@ -72,6 +75,9 @@ func TestExternalHealthFirstFailureRetriesWithoutDDNSSync(t *testing.T) {
 
 	mock.ExpectExec(`UPDATE v2_server_external SET\s+health_state = \?, health_alert = \?, health_fail_count = \?, health_last_check_at = \?,\s+health_last_latency_ms = \?, health_last_error = \?, health_next_retry_at = \? WHERE id = \?`).
 		WithArgs("retrying", false, int32(1), sqlmock.AnyArg(), sqlmock.AnyArg(), "probe down", sqlmock.AnyArg(), int64(1)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`(?s)INSERT INTO v2_external_ddns_check.*`).
+		WithArgs(int64(1), sqlmock.AnyArg(), false, "retrying", sqlmock.AnyArg(), "probe down").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	n := &ExternalNode{
 		ID: 1, DDNSEnabled: true, DDNSRecordType: "v4", DDNSLastIP: "203.0.113.4",
@@ -105,6 +111,9 @@ func TestExternalHealthSecondFailureTriggersDDNSSync(t *testing.T) {
 
 	mock.ExpectExec(`UPDATE v2_server_external SET\s+health_state = \?, health_alert = \?, health_fail_count = \?, health_last_check_at = \?,\s+health_last_latency_ms = \?, health_last_error = \?, health_next_retry_at = \? WHERE id = \?`).
 		WithArgs("retrying", false, int32(2), sqlmock.AnyArg(), sqlmock.AnyArg(), "probe down", sqlmock.AnyArg(), int64(1)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`(?s)INSERT INTO v2_external_ddns_check.*`).
+		WithArgs(int64(1), sqlmock.AnyArg(), false, "retrying", sqlmock.AnyArg(), "probe down").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`UPDATE v2_server_external SET\s+cf_zone_id = \?, ddns_last_ip = \?, ddns_last_ipv6 = \?, ddns_last_sync_at = \?, ddns_last_error = \? WHERE id = \?`).
 		WithArgs("", "203.0.113.4", "", sqlmock.AnyArg(), "DDNS 域名或来源域名未填写", int64(1)).

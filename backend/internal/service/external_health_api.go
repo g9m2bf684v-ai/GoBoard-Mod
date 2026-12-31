@@ -12,22 +12,26 @@ import (
 // and its API. It intentionally exposes only the fields the monitor needs, in
 // addition to a few compatibility fields used by the existing admin page.
 type ExternalHealthItem struct {
-	NodeID              int64      `json:"node_id"`
-	Name                string     `json:"name"`
-	DDNSDomain          string     `json:"ddns_domain"`
-	ProbeType           string     `json:"probe_type"`
-	IPMode              string     `json:"ip_mode"`
-	IPPort              string     `json:"ip_port"`
-	IPPorts             []string   `json:"ip_ports"`
-	Status              string     `json:"status"`
-	ConsecutiveFailures int32      `json:"consecutive_failures"`
-	NextRetryAt         *time.Time `json:"next_retry_at"`
-	LatencyMS           int32      `json:"latency_ms"`
-	LastCheckedAt       *time.Time `json:"last_checked_at"`
-	LastError           string     `json:"last_error"`
+	NodeID              int64               `json:"node_id"`
+	Name                string              `json:"name"`
+	DDNSDomain          string              `json:"ddns_domain"`
+	ProbeType           string              `json:"probe_type"`
+	IPMode              string              `json:"ip_mode"`
+	IPPort              string              `json:"ip_port"`
+	IPPorts             []string            `json:"ip_ports"`
+	Status              string              `json:"status"`
+	ConsecutiveFailures int32               `json:"consecutive_failures"`
+	NextRetryAt         *time.Time          `json:"next_retry_at"`
+	LatencyMS           int32               `json:"latency_ms"`
+	Uptime24H           *float64            `json:"uptime_24h"`
+	Heartbeats          []ExternalHeartbeat `json:"heartbeats"`
+	LastCheckedAt       *time.Time          `json:"last_checked_at"`
+	LastDOHsyncAt       *time.Time          `json:"last_doh_sync_at"`
+	LastError           string              `json:"last_error"`
 	// The existing tab also displays the raw state and record type.
 	HealthState    string `json:"health_state"`
 	HealthEnabled  bool   `json:"health_enabled"`
+	DDNSEnabled    bool   `json:"ddns_enabled"`
 	HealthAlert    bool   `json:"health_alert"`
 	DDNSRecordType string `json:"ddns_record_type"`
 	Port           int32  `json:"port"`
@@ -109,7 +113,7 @@ func (s *ExternalNodes) HealthItems(ctx context.Context, filter string) ([]Exter
 		return nil, err
 	}
 	filter = strings.ToLower(strings.TrimSpace(filter))
-	out := make([]ExternalHealthItem, 0, len(nodes))
+	visible := make([]*ExternalNode, 0, len(nodes))
 	for i := range nodes {
 		n := &nodes[i]
 		if !n.HealthEnabled && !n.DDNSEnabled {
@@ -122,7 +126,25 @@ func (s *ExternalNodes) HealthItems(ctx context.Context, filter string) ([]Exter
 		if filter == "alert" && status == "online" {
 			continue
 		}
+		visible = append(visible, n)
+	}
+	ids := make([]int64, len(visible))
+	for i, n := range visible {
+		ids[i] = n.ID
+	}
+	history, err := s.loadExternalHealthHistory(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ExternalHealthItem, 0, len(visible))
+	for _, n := range visible {
+		status := externalHealthStatus(n)
 		addresses := externalHealthAddresses(n)
+		entry := history[n.ID]
+		beats := entry.heartbeats
+		if beats == nil {
+			beats = []ExternalHeartbeat{}
+		}
 		out = append(out, ExternalHealthItem{
 			NodeID:              n.ID,
 			Name:                n.Name,
@@ -135,10 +157,14 @@ func (s *ExternalNodes) HealthItems(ctx context.Context, filter string) ([]Exter
 			ConsecutiveFailures: n.HealthFailCount,
 			NextRetryAt:         n.HealthNextRetryAt,
 			LatencyMS:           n.HealthLastLatencyMS,
+			Uptime24H:           entry.uptime,
+			Heartbeats:          beats,
 			LastCheckedAt:       n.HealthLastCheckAt,
+			LastDOHsyncAt:       n.DDNSLastSyncAt,
 			LastError:           n.HealthLastError,
 			HealthState:         n.HealthState,
 			HealthEnabled:       n.HealthEnabled,
+			DDNSEnabled:         n.DDNSEnabled,
 			HealthAlert:         n.HealthAlert,
 			DDNSRecordType:      n.DDNSRecordType,
 			Port:                n.Port,

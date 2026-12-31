@@ -270,6 +270,7 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.DELETE("/external-node-groups/:id", httpx.Handler(h.deleteExternalNodeGroup).Gin)
 	private.POST("/external-nodes", httpx.Handler(h.createExternalNode).Gin)
 	private.GET("/external-nodes/:id", httpx.Handler(h.getExternalNode).Gin)
+	private.GET("/external-nodes/:id/ddns-ip-history", httpx.Handler(h.externalDDNSHistory).Gin)
 	private.PUT("/external-nodes/:id", httpx.Handler(h.updateExternalNode).Gin)
 	private.DELETE("/external-nodes/:id", httpx.Handler(h.deleteExternalNode).Gin)
 	private.POST("/external-nodes/:id/show", httpx.Handler(h.showExternalNode).Gin)

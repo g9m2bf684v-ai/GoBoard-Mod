@@ -28,8 +28,13 @@ func TestPhase3MigrationsAreSingleStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	files = append(files, latest...)
-	if len(files) != 7 {
-		t.Fatalf("phase-3 migrations = %d, want 7: %v", len(files), files)
+	ddns, err := fs.Glob(migrations, "migrations/0008[1-2]_*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, ddns...)
+	if len(files) != 9 {
+		t.Fatalf("phase-3 migrations = %d, want 9: %v", len(files), files)
 	}
 	for _, name := range files {
 		raw, err := migrations.ReadFile(name)

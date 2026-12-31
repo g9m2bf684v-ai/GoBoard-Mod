@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	"goboard/internal/httpx"
@@ -13,6 +15,20 @@ func (h *Handler) listExternalNodes(c *gin.Context) (any, error) {
 
 func (h *Handler) healthExternalNodes(c *gin.Context) (any, error) {
 	return h.ExternalNodes.HealthItems(c.Request.Context(), c.Query("filter"))
+}
+
+func (h *Handler) externalDDNSHistory(c *gin.Context) (any, error) {
+	id, err := httpx.ID(c)
+	if err != nil {
+		return nil, err
+	}
+	limit := 0
+	if raw := c.Query("limit"); raw != "" {
+		if limit, err = strconv.Atoi(raw); err != nil || limit <= 0 {
+			return nil, httpx.ErrBadRequest
+		}
+	}
+	return h.ExternalNodes.DDNSIPHistory(c.Request.Context(), id, limit)
 }
 
 func (h *Handler) getExternalNode(c *gin.Context) (any, error) {

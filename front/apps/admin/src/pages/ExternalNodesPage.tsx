@@ -22,7 +22,7 @@ import { HelpHint } from "@goboard/shared/components/help-hint"
 import { Input } from "@goboard/shared/components/input"
 import { Label } from "@goboard/shared/components/label"
 import { ListFilters } from "@goboard/shared/components/list-filters"
-import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
+import { PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { ListSkeleton } from "@goboard/shared/components/skeleton"
 import { Tabs } from "@goboard/shared/components/tabs"
@@ -36,8 +36,10 @@ import { protocolNames } from "@goboard/shared/lib/protocol"
 import {
   Activity,
   CircleCheck,
+  Flag,
   FolderCog,
   HeartPulse,
+  History,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -47,13 +49,16 @@ import {
   TriangleAlert,
   Waypoints,
 } from "lucide-react"
-import { useEffect, useId, useMemo, useState, type MouseEvent } from "react"
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react"
 
 import {
   externalNodeGroupsApi,
   externalNodesApi,
   externalNodesImportApi,
   normalizeImportResult,
+  type ExternalDDNSHistoryItem,
+  type ExternalHealthItem,
+  type ExternalHeartbeat,
   type ExternalImportResult,
   type ExternalNode,
   type ExternalNodeGroup,
@@ -169,12 +174,10 @@ export function ExternalNodesPage() {
                 icon: Activity,
                 content: () => (
                   <ExternalMonitorTab
-                    data={loaded}
                     settings={settings}
                     pending={pending}
                     run={run}
                     onReload={reload}
-                    onEdit={(node) => setDialog({ kind: "edit", node })}
                   />
                 ),
               },
@@ -724,58 +727,99 @@ function ExternalNodesTab({
 }
 
 function ExternalMonitorTab({
-  data,
   settings,
   pending,
   run,
   onReload,
-  onEdit,
 }: {
-  data: ExternalData
   settings: Query<Settings & ServerInfo>
   pending: boolean
   run: (fn: () => Promise<void>) => Promise<void>
   onReload: () => void
-  onEdit: (node: ExternalNode) => void
 }) {
+  const healthQuery = useQuery(
+    (signal) => externalNodesApi.healthList(signal),
+    ""
+  )
+  useAutoRefresh(healthQuery, false, 15_000)
   const [filter, setFilter] = useState<MonitorFilter>("all")
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [runningID, setRunningID] = useState<string>()
+  const [historyNode, setHistoryNode] = useState<ExternalHealthItem>()
+  const [historyItems, setHistoryItems] = useState<ExternalDDNSHistoryItem[]>(
+    []
+  )
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string>()
+  const historyRequest = useRef(0)
 
+  const allItems = healthQuery.data ?? []
+  const onlineCount = allItems.filter((item) => item.status === "online").length
   const filterItems: FilterPillItem<MonitorFilter>[] = [
-    { value: "all", label: t("全部"), count: data.nodes.length },
+    { value: "all", label: t("全部"), count: allItems.length },
     {
       value: "online",
       label: t("在线"),
-      count: data.nodes.filter(isOnline).length,
+      count: onlineCount,
       icon: CircleCheck,
     },
     {
       value: "alert",
       label: t("异常报警"),
-      count: data.nodes.filter(isAlert).length,
+      count: allItems.length - onlineCount,
       icon: TriangleAlert,
     },
   ]
-
-  const nodes =
+  const visible =
     filter === "all"
-      ? data.nodes
-      : data.nodes.filter((node) => (filter === "online" ? isOnline(node) : isAlert(node)))
+      ? allItems
+      : allItems.filter((item) =>
+          filter === "online"
+            ? item.status === "online"
+            : item.status !== "online"
+        )
+
+  function refreshAll() {
+    healthQuery.reload()
+    onReload()
+  }
 
   function runAction(
-    node: ExternalNode,
+    item: ExternalHealthItem,
     kind: "ddns" | "health",
     action: () => Promise<unknown>,
     message: string
   ) {
-    const key = `${kind}:${node.id}`
+    const key = `${kind}:${item.node_id}`
     setRunningID(key)
     void run(async () => {
       await action()
       Toast.success(message)
+      healthQuery.reload()
       onReload()
     }).finally(() => setRunningID(undefined))
+  }
+
+  function openHistory(item: ExternalHealthItem) {
+    const request = ++historyRequest.current
+    setHistoryNode(item)
+    setHistoryItems([])
+    setHistoryError(undefined)
+    setHistoryLoading(true)
+    void externalNodesApi
+      .history(item.node_id)
+      .then(
+        (rows) => {
+          if (request === historyRequest.current) setHistoryItems(rows)
+        },
+        (reason: unknown) => {
+          if (request === historyRequest.current)
+            setHistoryError(ApiError.messageOf(reason))
+        }
+      )
+      .finally(() => {
+        if (request === historyRequest.current) setHistoryLoading(false)
+      })
   }
 
   return (
@@ -800,9 +844,11 @@ function ExternalMonitorTab({
               size="icon"
               aria-label={t("刷新")}
               title={t("刷新")}
-              onClick={onReload}
+              onClick={refreshAll}
             >
-              <RefreshCw />
+              <RefreshCw
+                className={healthQuery.pending ? "animate-spin" : undefined}
+              />
             </Button>
             <Button
               variant="ghost"
@@ -824,148 +870,347 @@ function ExternalMonitorTab({
         />
       </div>
 
-      <DataList
-        label={t("DDNS 健康监控")}
-        rows={nodes}
-        rowKey={(node) => node.id}
-        empty={t("暂无匹配的外部节点")}
-        columns={[
-          {
-            header: t("节点名称"),
-            long: true,
-            cell: (node) => (
-              <button
-                type="button"
-                aria-label={t("编辑 {{name}}", { name: node.name })}
-                onClick={() => onEdit(node)}
-                className="grid w-full min-w-0 cursor-pointer gap-1 rounded-md text-start outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/60"
+      <QueryView query={healthQuery} loading={<ListSkeleton />}>
+        {() =>
+          visible.length === 0 ? (
+            <div className="rounded-lg border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+              {allItems.length
+                ? t("当前筛选条件下暂无节点")
+                : t("暂无已启用 DDNS 的外部节点")}
+            </div>
+          ) : (
+            <div className="overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] rounded-lg border bg-card">
+              <table
+                className="w-full min-w-max text-xs"
+                data-testid="ddns-health-table"
               >
-                <bdi className="font-medium">{node.name}</bdi>
-                {node.ddns_enabled && node.ddns_domain && (
-                  <span className="text-xs text-muted-foreground">
-                    {node.ddns_domain}
-                  </span>
-                )}
-                <span className="flex flex-wrap gap-1">
-                  {node.health_enabled && (
-                    <Badge tone="neutral">
-                      {node.health_mode === "tcp"
-                        ? "TCP"
-                        : node.health_mode === "icmp"
-                          ? "ICMP"
-                          : "URL"}
-                    </Badge>
-                  )}
-                  {node.ddns_enabled && (
-                    <Badge tone="neutral">
-                      {recordTypeLabel(node.ddns_record_type)}
-                    </Badge>
-                  )}
-                  {node.health_fail_count > 0 &&
-                    node.health_state !== "online" && (
-                      <span className="text-xs text-amber-600 dark:text-amber-400">
-                        {t("已连续失败 {{count}} 次", {
-                          count: node.health_fail_count,
-                        })}
-                        {node.health_next_retry_at
-                          ? ` · ${t("下次重试")} ${formatRetryAt(node.health_next_retry_at)}`
-                          : ""}
-                      </span>
-                    )}
-                </span>
-              </button>
-            ),
-          },
-          {
-            header: t("IP:端口"),
-            long: true,
-            cell: (node) => (
-              <span className="grid gap-0.5">
-                <span className="font-mono text-xs wrap-anywhere">
-                  {node.host}:{node.port}
-                </span>
-                {node.ddns_enabled &&
-                  (node.ddns_last_ip || node.ddns_last_ipv6) && (
-                    <span className="break-all text-xs text-muted-foreground">
-                      {[node.ddns_last_ip, node.ddns_last_ipv6]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  )}
-              </span>
-            ),
-          },
-          {
-            header: t("状态"),
-            long: true,
-            cell: (node) => {
-              const status = monitorStatus(node, runningID === `health:${node.id}`)
-              return (
-                <span className="grid gap-1">
-                  <Badge tone={status.tone}>{status.label}</Badge>
-                  {node.health_last_check_at && (
-                    <span className="text-xs text-muted-foreground">
-                      {node.health_last_latency_ms > 0
-                        ? `${node.health_last_latency_ms} ms · `
-                        : ""}
-                      <DateTimeText iso={node.health_last_check_at} />
-                    </span>
-                  )}
-                  {node.health_last_error && (
-                    <span className="break-words text-xs text-destructive">
-                      {node.health_last_error}
-                    </span>
-                  )}
-                </span>
-              )
-            },
-          },
-        ]}
-        actions={(node) => (
-          <span className="flex items-center gap-0.5">
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={pending || !node.ddns_enabled}
-              aria-label={t("同步 DDNS")}
-              title={t("同步 DDNS")}
-              onClick={() =>
-                runAction(
-                  node,
-                  "ddns",
-                  () => externalNodesApi.sync(node.id),
-                  t("DDNS 已同步")
-                )
-              }
-            >
-              <RefreshCw />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={pending || !node.health_enabled}
-              aria-label={t("健康检查")}
-              title={t("健康检查")}
-              onClick={() =>
-                runAction(
-                  node,
-                  "health",
-                  () => externalNodesApi.health(node.id),
-                  t("健康检查完成")
-                )
-              }
-            >
-              <HeartPulse />
-            </Button>
-          </span>
-        )}
-      />
+                <caption className="sr-only">{t("DDNS 健康监控")}</caption>
+                <thead>
+                  <tr className="border-b border-border/70 bg-muted text-[11px] text-muted-foreground">
+                    <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {t("节点名称")}
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {t("IP:端口")}
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {t("状态")}
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {t("延迟")}
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {t("24小时在线率")}
+                    </th>
+                    <th className="w-[180px] max-w-[180px] whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {t("心跳")}
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {t("最近检查")}
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {t("最近同步 DoH")}
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2 text-right font-medium">
+                      {t("操作")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((item) => {
+                    const status = healthItemStatus(item)
+                    const healthRunning =
+                      runningID === `health:${item.node_id}`
+                    const syncRunning = runningID === `ddns:${item.node_id}`
+                    return (
+                      <tr
+                        key={item.node_id}
+                        className={`border-b border-border/40 align-middle last:border-0 ${
+                          item.status === "online"
+                            ? "hover:bg-muted/30"
+                            : item.status === "retrying"
+                              ? "bg-amber-500/5"
+                              : "bg-destructive/5"
+                        }`}
+                      >
+                        <td className="align-middle px-3 py-2">
+                          <div className="flex items-center gap-1.5">
+                            <NodeFlag name={item.name} />
+                            <span
+                              className="max-w-44 truncate font-medium"
+                              title={item.name}
+                            >
+                              {item.name}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-0.5 max-w-56 truncate text-[11px] text-muted-foreground"
+                            title={item.ddns_domain}
+                          >
+                            {item.ddns_domain || "—"}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                            <Badge tone="neutral">
+                              {probeTypeLabel(item.probe_type)}
+                            </Badge>
+                            <Badge tone="neutral">
+                              {ipModeLabel(item.ip_mode)}
+                            </Badge>
+                          </div>
+                          {item.consecutive_failures > 0 &&
+                            item.status !== "online" && (
+                              <div className="mt-1 text-[11px] whitespace-nowrap text-amber-600 dark:text-amber-400">
+                                {t("已连续失败 {{count}} 次", {
+                                  count: item.consecutive_failures,
+                                })}
+                                {item.next_retry_at
+                                  ? ` · ${t("下次重试")} ${formatRetryAt(
+                                      item.next_retry_at
+                                    )}`
+                                  : ""}
+                              </div>
+                            )}
+                          {item.status === "error" && item.last_error && (
+                            <div
+                              className="mt-1 max-w-64 truncate text-[11px] text-destructive"
+                              title={item.last_error}
+                            >
+                              {item.last_error}
+                            </div>
+                          )}
+                        </td>
+                        <td className="align-middle px-3 py-2 font-mono text-[11px] whitespace-nowrap">
+                          {item.ip_port || "—"}
+                        </td>
+                        <td className="align-middle px-3 py-2 whitespace-nowrap">
+                          <span title={item.last_error || undefined}>
+                            <Badge tone={status.tone}>{status.label}</Badge>
+                          </span>
+                        </td>
+                        <td className="align-middle px-3 py-2 tabular-nums whitespace-nowrap">
+                          {item.latency_ms > 0
+                            ? `${item.latency_ms} ms`
+                            : "—"}
+                        </td>
+                        <td className="align-middle px-3 py-2 tabular-nums whitespace-nowrap">
+                          {typeof item.uptime_24h === "number"
+                            ? `${item.uptime_24h.toFixed(1)}%`
+                            : "—"}
+                        </td>
+                        <td className="align-middle px-3 py-2">
+                          {(item.heartbeats ?? []).length === 0 ? (
+                            <span className="flex h-[18px] max-w-[180px] items-center">
+                              <span className="h-full w-[4px] rounded-sm bg-muted-foreground/30" />
+                            </span>
+                          ) : (
+                            <div className="flex h-[18px] max-w-[180px] items-center gap-[2px] overflow-hidden">
+                              {(item.heartbeats ?? [])
+                                .slice(-24)
+                                .map((beat, index) => (
+                                  <span
+                                    key={`${item.node_id}-${beat.checked_at}-${index}`}
+                                    className={heartbeatClass(beat)}
+                                    title={heartbeatTitle(beat)}
+                                  />
+                                ))}
+                            </div>
+                          )}
+                        </td>
+                        <td
+                          className="align-middle px-3 py-2 text-muted-foreground whitespace-nowrap"
+                          title={item.last_checked_at ?? undefined}
+                        >
+                          {formatShortDateTime(item.last_checked_at)}
+                        </td>
+                        <td
+                          className="align-middle px-3 py-2 text-muted-foreground whitespace-nowrap"
+                          title={item.last_doh_sync_at ?? undefined}
+                        >
+                          {formatShortDateTime(item.last_doh_sync_at)}
+                        </td>
+                        <td className="align-middle px-3 py-2 whitespace-nowrap">
+                          <div className="flex justify-end gap-1 whitespace-nowrap">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2 whitespace-nowrap"
+                              onClick={() => openHistory(item)}
+                            >
+                              <History aria-hidden="true" />
+                              {t("变更历史")}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2 whitespace-nowrap"
+                              disabled={
+                                pending ||
+                                !item.health_enabled ||
+                                runningID !== undefined
+                              }
+                              onClick={() =>
+                                runAction(
+                                  item,
+                                  "health",
+                                  () => externalNodesApi.health(item.node_id),
+                                  t("健康检查完成")
+                                )
+                              }
+                            >
+                              {healthRunning ? (
+                                <LoaderCircle
+                                  className="animate-spin"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <HeartPulse aria-hidden="true" />
+                              )}
+                              {t("立即检测")}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2 whitespace-nowrap"
+                              disabled={
+                                pending ||
+                                !item.ddns_enabled ||
+                                runningID !== undefined
+                              }
+                              onClick={() =>
+                                runAction(
+                                  item,
+                                  "ddns",
+                                  () => externalNodesApi.sync(item.node_id),
+                                  t("DDNS 已同步")
+                                )
+                              }
+                            >
+                              {syncRunning ? (
+                                <LoaderCircle
+                                  className="animate-spin"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <RefreshCw aria-hidden="true" />
+                              )}
+                              {t("立即同步 DoH")}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        }
+      </QueryView>
+
       {settingsOpen && settings.data && (
         <ExternalSettingsModal
           settings={settings.data.external}
           onClose={() => setSettingsOpen(false)}
           onSaved={settings.reload}
         />
+      )}
+      {historyNode && (
+        <Modal
+          title={t("IP 变更历史")}
+          className="sm:max-w-3xl"
+          onClose={() => {
+            historyRequest.current++
+            setHistoryNode(undefined)
+          }}
+        >
+          <ModalBody>
+            <div className="min-w-0">
+              <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <span className="max-w-full truncate font-medium text-foreground">
+                  {historyNode.name}
+                </span>
+                {historyNode.ddns_domain && (
+                  <span className="max-w-full truncate">
+                    {historyNode.ddns_domain}
+                  </span>
+                )}
+              </div>
+              {historyLoading ? (
+                <p className="rounded-lg border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+                  {t("加载中…")}
+                </p>
+              ) : historyError ? (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-8 text-center text-sm text-destructive"
+                >
+                  {historyError}
+                </p>
+              ) : historyItems.length === 0 ? (
+                <p className="rounded-lg border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+                  {t("暂无 IP 变更记录")}
+                </p>
+              ) : (
+                <div className="overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] rounded-lg border bg-card">
+                  <table className="w-full min-w-max text-xs">
+                    <thead>
+                      <tr className="border-b border-border/70 bg-muted text-[11px] text-muted-foreground">
+                        <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                          {t("变更时间")}
+                        </th>
+                        <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                          {t("记录类型")}
+                        </th>
+                        <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                          {t("旧 IP")}
+                        </th>
+                        <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                          {t("新 IP")}
+                        </th>
+                        <th className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                          {t("触发方式")}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {historyItems.map((row) => (
+                        <tr
+                          key={row.id}
+                          className="border-b border-border/40 align-middle last:border-0 hover:bg-muted/30"
+                        >
+                          <td className="align-middle px-3 py-2 tabular-nums whitespace-nowrap">
+                            {formatRetryAt(row.changed_at)}
+                          </td>
+                          <td className="align-middle px-3 py-2 whitespace-nowrap">
+                            <Badge tone={row.record_type === "AAAA" ? "primary" : "neutral"}>
+                              {row.record_type || "A"}
+                            </Badge>
+                          </td>
+                          <td className="align-middle px-3 py-2 font-mono whitespace-nowrap">
+                            {row.old_ip || "—"}
+                          </td>
+                          <td className="align-middle px-3 py-2 font-mono font-medium whitespace-nowrap">
+                            {row.new_ip || "—"}
+                          </td>
+                          <td className="align-middle px-3 py-2 whitespace-nowrap">
+                            <span className="text-xs">
+                              {triggerLabel(row.trigger_source)}
+                            </span>
+                            {row.port > 0 && (
+                              <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                                :{row.port}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </ModalBody>
+        </Modal>
       )}
     </>
   )
@@ -1094,7 +1339,60 @@ function protocolTag(protocol: string) {
   return protocolTags[protocol] ?? protocol
 }
 
-function recordTypeLabel(type: string) {
+const nodeFlagRules: [RegExp, string][] = [
+  [/\b(hong\s*kong|hongkong|hkg|hk)\b|香港/i, "🇭🇰"],
+  [/\b(taiwan|taipei|tpe)\b|台湾|台灣/i, "🇹🇼"],
+  [/\b(japan|tokyo|osaka|nrt)\b|日本/i, "🇯🇵"],
+  [/\b(singapore|singapore|sin)\b|新加坡|狮城/i, "🇸🇬"],
+  [/\b(korea|seoul|icn)\b|韩国|韓國/i, "🇰🇷"],
+  [/\b(united states|usa|los angeles|new york|seattle|sanjose|sfo|us)\b|美国|美國/i, "🇺🇸"],
+  [/\b(united kingdom|uk|london|lhr)\b|英国|英國/i, "🇬🇧"],
+  [/\b(germany|frankfurt|fra)\b|德国|德國/i, "🇩🇪"],
+  [/\b(netherlands|amsterdam|ams)\b|荷兰|荷蘭/i, "🇳🇱"],
+  [/\b(france|paris|cdg)\b|法国|法國/i, "🇫🇷"],
+  [/\b(canada|toronto|yyz)\b|加拿大/i, "🇨🇦"],
+  [/\b(australia|sydney|syd)\b|澳大利亚|澳洲/i, "🇦🇺"],
+  [/\b(india|mumbai|bom)\b|印度/i, "🇮🇳"],
+  [/\b(russia|moscow|mow)\b|俄罗斯|俄羅斯/i, "🇷🇺"],
+  [/\b(vietnam|hanoi|han)\b|越南/i, "🇻🇳"],
+  [/\b(brazil|sao paulo|gru)\b|巴西/i, "🇧🇷"],
+  [/\b(turkey|istanbul|ist)\b|土耳其/i, "🇹🇷"],
+  [/\b(uae|dubai|dxb)\b|阿联酋/i, "🇦🇪"],
+]
+
+function NodeFlag({ name }: { name: string }) {
+  const flag = nodeFlagRules.find(([pattern]) => pattern.test(name))?.[1]
+  if (flag) {
+    return (
+      <span className="shrink-0 text-base leading-none" aria-hidden="true">
+        {flag}
+      </span>
+    )
+  }
+  return (
+    <span
+      className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground"
+      aria-hidden="true"
+    >
+      <Flag className="size-3" />
+    </span>
+  )
+}
+
+function probeTypeLabel(type: string) {
+  switch (type) {
+    case "url":
+      return "URL"
+    case "tcp":
+      return "TCP"
+    case "icmp":
+      return "ICMP"
+    default:
+      return type.toUpperCase()
+  }
+}
+
+function ipModeLabel(type: string) {
   switch (type) {
     case "v4":
       return "IPv4"
@@ -1107,6 +1405,29 @@ function recordTypeLabel(type: string) {
   }
 }
 
+function healthItemStatus(item: ExternalHealthItem) {
+  if (item.status === "online")
+    return { tone: "good" as const, label: t("在线") }
+  if (item.status === "retrying")
+    return { tone: "warning" as const, label: t("重试中") }
+  return { tone: "danger" as const, label: t("异常") }
+}
+
+function healthStateLabel(state: string, ok: boolean) {
+  switch (state) {
+    case "online":
+      return t("在线")
+    case "retrying":
+      return t("重试中")
+    case "alert":
+      return t("异常")
+    case "config_error":
+      return t("配置异常")
+    default:
+      return ok ? t("在线") : t("异常")
+  }
+}
+
 function formatRetryAt(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return "—"
@@ -1114,41 +1435,37 @@ function formatRetryAt(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-function isOnline(node: ExternalNode) {
-  return (
-    node.health_enabled &&
-    !node.health_alert &&
-    node.health_state === "online"
-  )
+function formatShortDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—"
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return "—"
+  const pad = (value: number) => String(value).padStart(2, "0")
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-function isAlert(node: ExternalNode) {
-  return (
-    node.health_enabled &&
-    (node.health_alert ||
-      node.health_state === "alert" ||
-      node.health_state === "retrying" ||
-      node.health_state === "config_error")
-  )
+function heartbeatClass(beat: ExternalHeartbeat) {
+  if (beat.ok) return "h-full w-[4px] shrink-0 rounded-sm bg-emerald-500"
+  if (beat.status === "config_error")
+    return "h-full w-[4px] shrink-0 rounded-sm bg-slate-400"
+  return "h-full w-[4px] shrink-0 rounded-sm bg-rose-500"
 }
 
-function monitorStatus(node: ExternalNode, checking: boolean) {
-  if (checking) return { tone: "warning" as const, label: t("检查中") }
-  if (!node.health_enabled)
-    return { tone: "neutral" as const, label: t("未启用") }
-  if (!node.health_last_check_at || node.health_state === "")
-    return { tone: "warning" as const, label: t("检查中") }
-  if (node.health_state === "config_error")
-    return { tone: "warning" as const, label: t("配置异常") }
-  if (node.health_state === "alert" || node.health_alert)
-    return { tone: "danger" as const, label: t("异常") }
-  if (node.health_state === "retrying")
-    return { tone: "warning" as const, label: t("重试中") }
-  if (isAlert(node)) return { tone: "danger" as const, label: t("异常") }
-  if (isOnline(node)) return { tone: "good" as const, label: t("在线") }
-  return {
-    tone: "neutral" as const,
-    label: node.health_state || t("未检查"),
+function heartbeatTitle(beat: ExternalHeartbeat) {
+  const latency = beat.latency_ms > 0 ? ` · ${beat.latency_ms} ms` : ""
+  const error = beat.error ? ` · ${beat.error}` : ""
+  return `${formatRetryAt(beat.checked_at)} · ${healthStateLabel(beat.status, beat.ok)}${latency}${error}`
+}
+
+function triggerLabel(source: string) {
+  switch (source) {
+    case "manual":
+      return t("手动同步")
+    case "auto_health":
+      return t("掉线自动切换")
+    case "schedule":
+      return t("定时同步")
+    default:
+      return t("未知来源")
   }
 }
 

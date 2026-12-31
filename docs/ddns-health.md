@@ -46,18 +46,42 @@ Each row includes:
   "consecutive_failures": 1,
   "next_retry_at": "2026-12-31T12:00:15Z",
   "latency_ms": 0,
+  "uptime_24h": 99.6,
+  "heartbeats": [
+    { "checked_at": "2026-12-31T12:00:00Z", "ok": false, "status": "retrying", "latency_ms": 0, "error": "URL 测速失败: ..." }
+  ],
   "last_checked_at": "2026-12-31T12:00:00Z",
+  "last_doh_sync_at": "2026-12-31T11:00:00Z",
   "last_error": "URL 测速失败: ..."
 }
 ```
 
 `status` is one of `online`, `retrying`, `offline` (alarm) or `error`
-(configuration error). Immediate checks use the existing
-`POST /external-nodes/:id/health` route; `POST /external-nodes/:id/health-check`
-is an alias for compatibility. Manual DDNS sync uses `/sync` (alias
-`/doh-sync`).
+(configuration error). `uptime_24h` is the percentage of successful probes
+over the last 24 hours, excluding configuration errors. `heartbeats` contains
+the latest 60 check rows (oldest first); the UI renders the latest 24 as a
+sparkline.
+
+Immediate checks use the existing `POST /external-nodes/:id/health` route;
+`POST /external-nodes/:id/health-check` is an alias for compatibility. Manual
+DDNS sync uses `/sync` (alias `/doh-sync`). The **变更历史** dialog calls:
+
+```http
+GET /api/v1/admin/external-nodes/:id/ddns-ip-history?limit=50
+```
+
+It returns the newest 50 IP changes (`limit` is clamped to 200), including
+`record_type` (`A`/`AAAA`), `old_ip`, `new_ip`, `port`, `trigger_source`
+(`manual`, `auto_health`, `schedule`) and `changed_at`.
+
+The admin table has nine columns: node name/flags, IP:port, status, latency,
+24h uptime, heartbeat bars, last check, last DoH sync and the three actions
+(history, check now, sync DoH now). The table scrolls horizontally on mobile
+through `overflow-x-auto` and `min-w-max`.
 
 The existing `GET /external-nodes` response keeps its old fields and adds
-`health_next_retry_at`; the tab continues to use it for editing. Other
-backward-compatible additions are the nullable DB column in migration `00079`
-and the 15-second default for newly inserted nodes in migration `00080`.
+`health_next_retry_at`; the node editing tab still uses it. Backward-compatible
+schema additions are the nullable column in migration `00079`, the 15-second
+default in migration `00080`, and the check/history tables in migrations
+`00081` and `00082`. The hourly cleanup task removes checks older than 48 hours
+and IP history older than 30 days.
