@@ -244,7 +244,7 @@ function Overview({ user }: { user: UserDetail }) {
 
   return (
     <div className="grid gap-4">
-      <ul className="grid gap-3 sm:grid-cols-2 md:gap-4 lg:grid-cols-4">
+      <ul className="grid gap-3 sm:grid-cols-2 md:gap-4 lg:grid-cols-5">
         <StatCard label={t("余额")} value={Money.format(user.balance)} />
         <StatCard
           label={t("佣金余额")}
@@ -252,7 +252,11 @@ function Overview({ user }: { user: UserDetail }) {
         />
         <StatCard
           label={t("IP 在线")}
-          value={I18n.number(user.online_devices)}
+          value={I18n.number(user.alive_ip)}
+        />
+        <StatCard
+          label={t("设备")}
+          value={I18n.number(user.device_count)}
           total={Limit.devices(
             user.effective_device_limit ?? user.device_limit
           )}
@@ -311,7 +315,7 @@ function Overview({ user }: { user: UserDetail }) {
               ),
             ],
             [t("公开 ID"), user.pubid || "-"],
-            [t("在线状态"), <OnlineBadge online={user.online_devices > 0} />],
+            [t("在线状态"), <OnlineBadge online={user.alive_ip > 0} />],
             [t("注册时间"), dateTime(user.created_at)],
             [t("最近登录"), dateTime(user.last_login_at)],
             [t("最后在线"), <LastOnline user={user} />],

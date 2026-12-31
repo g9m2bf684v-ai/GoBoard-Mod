@@ -33,7 +33,9 @@ type StaffClient struct {
 	Banned               bool       `json:"banned"`
 	ExpiredAt            *time.Time `json:"expired_at"`
 	ActiveDevices        int64      `json:"active_devices"`
+	DeviceCount          int64      `json:"device_count"`
 	OnlineDevices        int        `json:"online_devices"`
+	AliveIP              int        `json:"alive_ip"`
 	PlanID               *int64     `json:"plan_id"`
 	Upload               int64      `json:"upload"`
 	Download             int64      `json:"download"`
@@ -99,7 +101,6 @@ func (q *Queries) ListStaffClientsFiltered(ctx context.Context, staffID int64, f
 		return nil, 0, err
 	}
 	rows, err := q.db.QueryContext(ctx, `SELECT u.id, u.pubid, u.email, COALESCE(p.name, ''), u.banned, u.expired_at,
-		(SELECT COUNT(*) FROM v2_user_devices d WHERE d.user_id = u.id AND (d.status IN (0,1) OR (d.cooldown_until IS NOT NULL AND d.cooldown_until > UTC_TIMESTAMP()))),
 		u.plan_id, u.upload, u.download, u.traffic_limit, COALESCE(u.device_limit, p.device_limit, 0)
 		FROM user u LEFT JOIN plan p ON p.id = u.plan_id
 		WHERE `+where+` ORDER BY u.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
@@ -112,7 +113,7 @@ func (q *Queries) ListStaffClientsFiltered(ctx context.Context, staffID int64, f
 	for rows.Next() {
 		var c StaffClient
 		var expired sql.NullTime
-		if err := rows.Scan(&c.UserID, &c.ID, &c.Email, &c.DisplayName, &c.Banned, &expired, &c.ActiveDevices,
+		if err := rows.Scan(&c.UserID, &c.ID, &c.Email, &c.DisplayName, &c.Banned, &expired,
 			&c.PlanID, &c.Upload, &c.Download, &c.TrafficLimit, &c.EffectiveDeviceLimit); err != nil {
 			return nil, 0, err
 		}

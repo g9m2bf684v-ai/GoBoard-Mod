@@ -119,6 +119,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	jobs, logs := service.NewJobs(s), service.NewAdminLogs(s)
 	users := service.NewUsers(s, tracker)
 	batches := service.NewUserBatches(s, users, settings, jobs)
+	batches.Devices = devices
 	mailer, captcha := service.NewMailer(s, users, settings, jobs), service.NewCaptcha(settings)
 	accounts, err := service.NewAccounts(s, service.AccountDeps{
 		Tokens: auth.NewTokens(jwtSecret), Settings: settings, Resets: resets, Mailer: mailer, Jobs: jobs, Captcha: captcha,

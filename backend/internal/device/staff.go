@@ -29,7 +29,9 @@ type StaffDevice struct {
 	LastActiveAt         *time.Time `json:"last_active_at"`
 	LogoutAt             *time.Time `json:"logout_at"`
 	EffectiveDeviceLimit int64      `json:"effective_device_limit"`
+	DeviceCount          int64      `json:"device_count"`
 	OnlineDevices        int        `json:"online_devices"`
+	AliveIP              int        `json:"alive_ip"`
 	CreatedAt            time.Time  `json:"created_at"`
 }
 
@@ -54,18 +56,14 @@ func staffDeviceState(status int, logoutType sql.NullString, cooldown sql.NullTi
 }
 
 // ListAllForStaff returns devices belonging to customers with
-// inviter_id = staffID. Administrator and staff accounts are excluded;
-// staffID == 0 is the Admin full-scope view.
+// inviter_id = staffID. Administrator and staff accounts are excluded, and
+// zero/negative staff IDs are rejected instead of widening to a global view.
 func (s *Service) ListAllForStaff(ctx context.Context, staffID int64, f StaffDeviceFilter, page httpx.Page) ([]StaffDevice, int64, error) {
-	if staffID < 0 {
+	if staffID <= 0 {
 		return []StaffDevice{}, 0, nil
 	}
-	where := `u.is_admin = FALSE AND u.is_staff = FALSE`
-	args := []any{}
-	if staffID > 0 {
-		where = `u.inviter_id = ? AND ` + where
-		args = append(args, staffID)
-	}
+	where := `u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
+	args := []any{staffID}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		like := "%" + escapeLike(q) + "%"
 		where += ` AND (u.email LIKE ? OR d.name LIKE ? OR d.device_id LIKE ? OR d.ip LIKE ?)`

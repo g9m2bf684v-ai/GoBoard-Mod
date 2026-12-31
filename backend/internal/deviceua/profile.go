@@ -79,6 +79,7 @@ var clientRules = []clientRule{
 	{"mihomo", "Mihomo", ""},
 	{"flclash", "FlClash", ""},
 	{"hiddify", "Hiddify", ""},
+	{"karing", "Karing", ""},
 	{"sing-box", "Sing-box", ""},
 	{"singbox", "Sing-box", ""},
 	{"v2rayn", "v2rayN", "windows"},

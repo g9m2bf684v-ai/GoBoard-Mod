@@ -8,6 +8,7 @@ import { Toast } from "@goboard/shared/components/toast"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { ApiError } from "@goboard/shared/lib/api-client"
 import { t } from "@goboard/shared/lib/i18n"
+import { Limit } from "@goboard/shared/lib/units"
 import { useState } from "react"
 
 import { devicesApi, type Device } from "../api/devices"
@@ -16,6 +17,7 @@ function statusLabel(status: number) {
   if (status === 1) return t("在线")
   if (status === 2) return t("已退出")
   if (status === 3) return t("已踢出")
+  if (status === 4) return t("等待中")
   return t("未知")
 }
 
@@ -24,18 +26,15 @@ export function DevicesPage() {
   const [removing, setRemoving] = useState<Device>()
   return (
     <>
-      <PageHeader title={t("设备管理")} />
+      <PageHeader title={t("我的设备")} />
       <p className="mb-4 text-sm text-muted-foreground">
         {t("设备名额超出时，订阅只下发 8 条提示节点。请在此踢出旧设备后重新加载订阅。")}
       </p>
       <QueryView query={query}>
         {(list) => (
           <>
-            <p className="mb-3 text-sm text-muted-foreground">
-              {t("设备配额")} {t("设备 {{active}} / {{limit}}", {
-                active: list.active_devices,
-                limit: list.device_limit || "∞",
-              })}
+            <p className="mb-3 text-sm text-muted-foreground tabular-nums">
+              {t("设备")} {Limit.devicesUsage(list.active_devices, list.device_limit)}
             </p>
             <DataList
               label={t("设备")}
@@ -78,6 +77,14 @@ export function DevicesPage() {
                     ) : (
                       "-"
                     ),
+                },
+                {
+                  header: t("设备配额"),
+                  cell: () => (
+                    <span className="whitespace-nowrap tabular-nums">
+                      {Limit.devicesUsage(list.active_devices, list.device_limit)}
+                    </span>
+                  ),
                 },
               ]}
               actions={(row) =>

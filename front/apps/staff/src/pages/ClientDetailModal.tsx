@@ -42,6 +42,8 @@ function deviceStatus(status: number) {
       return t("已退出")
     case 3:
       return t("已踢出")
+    case 4:
+      return t("等待中")
     default:
       return t("未知")
   }
@@ -89,8 +91,14 @@ export function ClientDetailModal({
                     [t("流量"), client.traffic_limit > 0
                       ? `${Traffic.format(client.upload + client.download)} / ${Traffic.format(client.traffic_limit)}`
                       : `${Traffic.format(client.upload + client.download)} / ∞`],
-                    [t("设备配额"), Limit.devices(client.effective_device_limit)],
-                    [t("IP 在线"), client.online_devices],
+                    [t("IP 在线"), client.alive_ip],
+                    [
+                      t("设备"),
+                      Limit.devicesUsage(
+                        client.device_count,
+                        client.effective_device_limit
+                      ),
+                    ],
                     [t("注册时间"), <DateTimeText iso={client.created_at} />],
                     [t("最后在线"), client.last_online_at ? <DateTimeText iso={client.last_online_at} /> : "—"],
                     [t("备注"), client.remarks || "—"],

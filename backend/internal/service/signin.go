@@ -399,7 +399,7 @@ func (a *Accounts) ResetPassword(ctx context.Context, in ResetPasswordInput, cli
 	if err != nil {
 		return err
 	}
-	a.releaseUserDevicesAfterPasswordChange(ctx, userID)
+	a.releaseUserDevices(ctx, userID)
 	return nil
 }
 

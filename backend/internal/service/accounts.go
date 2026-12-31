@@ -291,16 +291,16 @@ func (a *Accounts) SetPassword(ctx context.Context, operator Actor, id int64, pa
 	}); err != nil {
 		return err
 	}
-	a.releaseUserDevicesAfterPasswordChange(ctx, id)
+	a.releaseUserDevices(ctx, id)
 	return nil
 }
 
-func (a *Accounts) releaseUserDevicesAfterPasswordChange(ctx context.Context, userID int64) {
+func (a *Accounts) releaseUserDevices(ctx context.Context, userID int64) {
 	if a.Devices == nil || userID <= 0 {
 		return
 	}
 	if err := a.Devices.ReleaseUser(ctx, userID); err != nil {
-		slog.WarnContext(ctx, "改密后释放旧设备失败", "user_id", userID, "err", err)
+		slog.WarnContext(ctx, "释放旧设备失败", "user_id", userID, "err", err)
 	}
 }
 
@@ -753,7 +753,7 @@ func (a *Accounts) ResetTraffic(ctx context.Context, operator, id int64, note st
 // 否则对方仍能通过机器人取得新的订阅地址。
 func (a *Accounts) ResetSubscription(ctx context.Context, actor Actor, id int64, unbind bool) (string, error) {
 	token := newSubscribeToken()
-	return token, a.store.Tx(ctx, func(_ *sql.Tx, q *db.Queries) error {
+	err := a.store.Tx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		if _, err := actor.lock(ctx, q, id); err != nil {
 			return err
 		}
@@ -763,6 +763,12 @@ func (a *Accounts) ResetSubscription(ctx context.Context, actor Actor, id int64,
 		}
 		return unbindTelegram(ctx, q, id)
 	})
+	if err != nil {
+		return "", err
+	}
+	// New UUID/subscription token invalidates old clients; release their slots immediately.
+	a.releaseUserDevices(ctx, id)
+	return token, nil
 }
 
 // hashWait 是等待哈希名额的上限，避免大量登录请求排队时正常用户无限等待。

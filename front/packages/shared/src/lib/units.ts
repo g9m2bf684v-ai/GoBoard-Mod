@@ -76,4 +76,10 @@ export class Limit {
     // 节点契约和面板都把 0 当作不限；旧数据可能仍存着 0。
     return count === null || count <= 0 ? t("不限") : t("{{count}} 台", { count })
   }
+
+  // Panel-level registered device slots: "<device_count> / <effective limit>".
+  // This is intentionally separate from the node-level IP Online counter.
+  static devicesUsage(count: number, limit: number | null): string {
+    return `${I18n.number(count)} / ${Limit.devices(limit)}`
+  }
 }

@@ -31,6 +31,8 @@ export interface User {
   is_admin: boolean
   status: UserStatus
   online_devices: number
+  alive_ip: number
+  device_count: number
   remarks: string
   last_login_at: string | null
   // 没有记录时为 null，最多延迟 5 分钟

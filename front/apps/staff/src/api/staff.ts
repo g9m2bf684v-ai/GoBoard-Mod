@@ -19,7 +19,9 @@ export interface StaffClient {
   banned: boolean
   expired_at: string | null
   active_devices: number
+  device_count: number
   online_devices: number
+  alive_ip: number
   plan_id: number | null
   upload: number
   download: number
@@ -83,7 +85,9 @@ export interface StaffManagedDevice {
   last_active_at: string | null
   logout_at: string | null
   effective_device_limit: number
+  device_count: number
   online_devices: number
+  alive_ip: number
   created_at: string
 }
 

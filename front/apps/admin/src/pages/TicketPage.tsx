@@ -7,6 +7,7 @@ import { TicketChat, TicketHeader } from "@goboard/shared/components/ticket"
 import { TrafficMeter } from "@goboard/shared/components/traffic-meter"
 import { useTicket } from "@goboard/shared/hooks/use-ticket"
 import { I18n, t } from "@goboard/shared/lib/i18n"
+import { Limit } from "@goboard/shared/lib/units"
 import { ArrowLeft } from "lucide-react"
 import { useRef, useState } from "react"
 import { Link, useOutletContext, useParams } from "react-router"
@@ -120,9 +121,13 @@ function UserSummary({ user }: { user: User }) {
                 <DateTimeText iso={user.expired_at} />
               ),
             ],
+            [t("IP 在线"), I18n.number(user.alive_ip)],
             [
-              t("IP 在线"),
-              `${I18n.number(user.online_devices)} / ${user.device_limit === null ? t("不限") : I18n.number(user.device_limit)}`,
+              t("设备"),
+              Limit.devicesUsage(
+                user.device_count,
+                user.effective_device_limit ?? user.device_limit
+              ),
             ],
             [t("注册时间"), <DateTimeText iso={user.created_at} />],
           ]}

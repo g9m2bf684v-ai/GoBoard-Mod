@@ -116,7 +116,9 @@ type subscription struct {
 	SpeedLimit           *int32             `json:"speed_limit"`
 	DeviceLimit          *int32             `json:"device_limit"`
 	EffectiveDeviceLimit int64              `json:"effective_device_limit"`
+	DeviceCount          int64              `json:"device_count"`
 	OnlineDevices        int                `json:"online_devices"`
+	AliveIP              int                `json:"alive_ip"`
 	Balance              int64              `json:"balance"`
 	// SubscribeURL 是完整地址；没有设置网址时只有路径，由前端补上当前域名
 	SubscribeURL string `json:"subscribe_url"`
@@ -129,19 +131,25 @@ func (h *Handler) subscription(c *gin.Context) (any, error) {
 		return nil, err
 	}
 	effective := int64(0)
+	deviceCount := int64(0)
 	if h.Devices != nil {
 		effective, err = h.Devices.EffectiveLimit(c.Request.Context(), u.ID)
+		if err != nil {
+			return nil, err
+		}
+		deviceCount, err = h.Devices.DeviceCount(c.Request.Context(), u.ID)
 		if err != nil {
 			return nil, err
 		}
 	} else if u.DeviceLimit != nil {
 		effective = int64(*u.DeviceLimit)
 	}
+	online := h.Tracker.Devices(u.ID)
 	out := subscription{
 		Status: service.StatusOf(u, time.Now()), PlanID: u.PlanID, Upload: u.Upload, Download: u.Download, TrafficLimit: u.TrafficLimit,
 		ExpiredAt: u.ExpiredAt, NextResetAt: u.NextResetAt, SpeedLimit: u.SpeedLimit, DeviceLimit: u.DeviceLimit,
-		EffectiveDeviceLimit: effective,
-		OnlineDevices:        h.Tracker.Devices(u.ID), Balance: u.Balance, SubscribeURL: h.subscribeURL(u.SubscribeToken), DisplayName: name,
+		EffectiveDeviceLimit: effective, DeviceCount: deviceCount,
+		OnlineDevices: online, AliveIP: online, Balance: u.Balance, SubscribeURL: h.subscribeURL(u.SubscribeToken), DisplayName: name,
 	}
 	if name != "" {
 		out.PlanName = &name

@@ -8,6 +8,7 @@ import { Toast } from "@goboard/shared/components/toast"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { ApiError } from "@goboard/shared/lib/api-client"
 import { t } from "@goboard/shared/lib/i18n"
+import { Limit } from "@goboard/shared/lib/units"
 import { useState } from "react"
 
 import { usersApi, type Device } from "../api/users"
@@ -20,6 +21,8 @@ function statusLabel(status: number): string {
       return t("已退出")
     case 3:
       return t("已踢出")
+    case 4:
+      return t("等待中")
     default:
       return t("未知")
   }
@@ -34,11 +37,8 @@ export function UserDevices({ id }: { id: number }) {
       <QueryView query={query}>
         {(list) => (
           <>
-            <p className="mb-3 text-sm text-muted-foreground">
-              {t("设备配额")} {t("设备 {{active}} / {{limit}}", {
-                active: list.active_devices,
-                limit: list.device_limit || "∞",
-              })}
+            <p className="mb-3 text-sm text-muted-foreground tabular-nums">
+              {t("设备")} {Limit.devicesUsage(list.active_devices, list.device_limit)}
             </p>
             <DataList
               label={t("设备")}
@@ -81,6 +81,14 @@ export function UserDevices({ id }: { id: number }) {
                     ) : (
                       "-"
                     ),
+                },
+                {
+                  header: t("设备配额"),
+                  cell: () => (
+                    <span className="whitespace-nowrap tabular-nums">
+                      {Limit.devicesUsage(list.active_devices, list.device_limit)}
+                    </span>
+                  ),
                 },
                 {
                   header: t("来源"),

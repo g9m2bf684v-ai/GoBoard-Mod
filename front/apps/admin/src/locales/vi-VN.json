@@ -1989,5 +1989,10 @@
   "3个月": "3 tháng",
   "6个月": "6 tháng",
   "12个月": "12 tháng",
-  "周付 (1周)": "Theo tuần (1 tuần)"
+  "周付 (1周)": "Theo tuần (1 tuần)",
+  "有效": "Hoạt động",
+  "空闲": "Nhàn rỗi",
+  "踢出全部": "Kick tất cả",
+  "该用户全部设备会立即下线，设备名额全部释放。": "Tất cả thiết bị của người dùng này sẽ ngoại tuyến ngay và toàn bộ slot thiết bị sẽ được giải phóng.",
+  "已踢出该用户全部设备": "Đã kick tất cả thiết bị của người dùng này"
 }

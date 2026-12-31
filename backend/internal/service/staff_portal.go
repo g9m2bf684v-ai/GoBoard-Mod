@@ -113,6 +113,8 @@ func (a *Accounts) StaffClientDetail(ctx context.Context, staffID, pubid int64) 
 		t := lastOnline.Time
 		out.LastOnlineAt = &t
 	}
+	// The detail query already counts occupied slots; expose the standard alias.
+	out.DeviceCount = out.ActiveDevices
 	out.Status = db.StaffClientStatus(out.Banned, out.ExpiredAt, out.TrafficLimit, out.Upload, out.Download, time.Now().UTC())
 	if a.settings != nil {
 		settings := a.settings.Get()
@@ -181,7 +183,7 @@ func (a *Accounts) StaffClientSetBanned(ctx context.Context, operator Actor, sta
 		return err
 	})
 	if err == nil && banned {
-		a.releaseUserDevicesAfterPasswordChange(ctx, userID)
+		a.releaseUserDevices(ctx, userID)
 	}
 	return err
 }
@@ -218,7 +220,7 @@ func (a *Accounts) StaffClientResetPassword(ctx context.Context, operator Actor,
 	}); err != nil {
 		return "", err
 	}
-	a.releaseUserDevicesAfterPasswordChange(ctx, userID)
+	a.releaseUserDevices(ctx, userID)
 	return password, nil
 }
 
@@ -240,6 +242,8 @@ func (a *Accounts) StaffClientResetSubscription(ctx context.Context, operator Ac
 	if err != nil {
 		return "", err
 	}
+	// New UUID/subscription token invalidates old clients; release their slots immediately.
+	a.releaseUserDevices(ctx, userID)
 	return token, nil
 }
 

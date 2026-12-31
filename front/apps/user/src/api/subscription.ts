@@ -14,7 +14,9 @@ export interface Subscription {
   speed_limit: number | null
   device_limit: number | null
   effective_device_limit: number
+  device_count: number
   online_devices: number
+  alive_ip: number
   balance: number
   // 站点没有设置网址时只有路径
   subscribe_url: string

@@ -132,3 +132,67 @@ func TestStaffCommissionQueryExcludesNonClients(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStaffResetSubscriptionReleasesDevices(t *testing.T) {
+	st, mock := newTestStore(t)
+	devices := &recordingDeviceRegistrar{}
+	a := &Accounts{store: st, Devices: devices}
+	operator := Actor{UserID: 7, SessionID: 100}
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM session WHERE id = \? AND user_id = \? FOR SHARE`).
+		WithArgs(int64(100), int64(7)).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(100)))
+	mock.ExpectQuery(`SELECT inviter_id, is_admin, is_staff FROM user WHERE id = \? FOR UPDATE`).
+		WithArgs(int64(42)).WillReturnRows(sqlmock.NewRows([]string{"inviter_id", "is_admin", "is_staff"}).AddRow(int64(7), false, false))
+	mock.ExpectExec(`UPDATE user SET uuid = \?, subscribe_token = \? WHERE id = \?`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE user SET version = version \+ \(telegram_id IS NOT NULL\), telegram_id = NULL WHERE id = \?`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM telegram_bind_code WHERE user_id = \?`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	if _, err := a.StaffClientResetSubscription(context.Background(), operator, 7, 42); err != nil {
+		t.Fatal(err)
+	}
+	if len(devices.released) != 1 || devices.released[0] != 42 {
+		t.Fatalf("released = %v", devices.released)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStaffResetPasswordReleasesDevices(t *testing.T) {
+	st, mock := newTestStore(t)
+	devices := &recordingDeviceRegistrar{}
+	a := &Accounts{store: st, Devices: devices, hashSlots: make(chan struct{}, 1)}
+	operator := Actor{UserID: 7, SessionID: 100}
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM session WHERE id = \? AND user_id = \? FOR SHARE`).
+		WithArgs(int64(100), int64(7)).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(100)))
+	mock.ExpectQuery(`SELECT inviter_id, is_admin, is_staff FROM user WHERE id = \? FOR UPDATE`).
+		WithArgs(int64(42)).WillReturnRows(sqlmock.NewRows([]string{"inviter_id", "is_admin", "is_staff"}).AddRow(int64(7), false, false))
+	mock.ExpectExec(`UPDATE user SET password_hash = \?, token_version = token_version \+ 1 WHERE id = \?`).
+		WithArgs(sqlmock.AnyArg(), int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE user SET version = version \+ \(telegram_id IS NOT NULL\), telegram_id = NULL WHERE id = \?`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM telegram_bind_code WHERE user_id = \?`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM session WHERE user_id = \?`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM login_token WHERE user_id = \?`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM telegram_bind_code WHERE user_id = \?`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM email_code WHERE email = \(SELECT user.email FROM user WHERE user.id = \?\)`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	if _, err := a.StaffClientResetPassword(context.Background(), operator, 7, 42); err != nil {
+		t.Fatal(err)
+	}
+	if len(devices.released) != 1 || devices.released[0] != 42 {
+		t.Fatalf("released = %v", devices.released)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

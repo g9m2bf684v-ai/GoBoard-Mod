@@ -276,7 +276,7 @@ export class UserConditions {
     new ConditionField("balance", msg("余额"), "money"),
     new ConditionField("commission_balance", msg("佣金余额"), "money"),
     new ConditionField("online", msg("在线状态"), "online"),
-    new ConditionField("online_devices", msg("在线设备"), "integer"),
+    new ConditionField("online_devices", msg("IP 在线"), "integer"),
     new ConditionField("inviter_email", msg("邀请人邮箱"), "text"),
     new ConditionField("inviter_id", msg("邀请人 ID"), "reference", true),
     new ConditionField("remarks", msg("备注"), "text", true),

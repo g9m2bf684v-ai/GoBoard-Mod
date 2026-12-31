@@ -125,6 +125,7 @@ func TestCommonClients(t *testing.T) {
 		{"v2rayN/6.31 (Windows NT 10.0; Win64; x64)", "v2rayN - Windows 10/11", "windows"},
 		{"v2rayNG/1.8.5 (Android 13; Pixel 7)", "v2rayNG - Android 13 (Pixel 7)", "android"},
 		{"Hiddify/2.0.0 (Windows NT 10.0; x64)", "Hiddify - Windows 10/11", "windows"},
+		{"Karing/1.0.0 (iPhone; iOS 18.0)", "Karing - iOS 18.0 (iPhone)", "ios"},
 		{"Sing-box/1.8.0 (Windows; Windows 10)", "Sing-box - Windows 10", "windows"},
 		{"ClashX/1.117.0 (macOS 14.1; MacBookAir10,1)", "ClashX - macOS 14.1 (MacBookAir10,1)", "macos"},
 	}

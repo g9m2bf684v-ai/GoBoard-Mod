@@ -1989,5 +1989,10 @@
   "3个月": "3 months",
   "6个月": "6 months",
   "12个月": "12 months",
-  "周付 (1周)": "Weekly (1 week)"
+  "周付 (1周)": "Weekly (1 week)",
+  "有效": "Active",
+  "空闲": "Idle",
+  "踢出全部": "Kick all",
+  "该用户全部设备会立即下线，设备名额全部释放。": "All devices for this user will go offline immediately and all device slots will be released.",
+  "已踢出该用户全部设备": "All devices for this user were kicked"
 }

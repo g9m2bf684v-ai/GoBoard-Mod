@@ -173,12 +173,22 @@ export function ClientsPage() {
                         : `${Traffic.format(row.upload + row.download)} / ∞`,
                   },
                   {
-                    header: t("设备配额"),
-                    cell: (row) => Limit.devices(row.effective_device_limit),
+                    header: t("IP 在线"),
+                    cell: (row) => I18n.number(row.alive_ip),
                   },
                   {
-                    header: t("IP 在线"),
-                    cell: (row) => I18n.number(row.online_devices),
+                    header: t("设备"),
+                    cell: (row) => (
+                      <Link
+                        to={`/clients/${row.id}`}
+                        className="inline-flex min-h-9 items-center whitespace-nowrap underline-offset-4 hover:underline"
+                      >
+                        {Limit.devicesUsage(
+                          row.device_count,
+                          row.effective_device_limit
+                        )}
+                      </Link>
+                    ),
                   },
                   {
                     header: t("状态"),
@@ -191,28 +201,41 @@ export function ClientsPage() {
                   </Button>
                 )}
                 mobileRow={(row) => (
-                  <button
-                    type="button"
-                    className="grid min-w-0 gap-1 px-3 py-2 text-start"
-                    onClick={() => setSelected(row.id)}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {row.email}
+                  <div className="grid min-w-0 gap-1 px-3 py-2">
+                    <button
+                      type="button"
+                      className="grid min-w-0 gap-1 text-start"
+                      onClick={() => setSelected(row.id)}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                          {row.email}
+                        </span>
+                        <StatusBadge status={clientStatus[row.status]} />
                       </span>
-                      <StatusBadge status={clientStatus[row.status]} />
-                    </span>
-                    <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                      <span>{row.display_name || t("没有套餐")}</span>
-                      <span>{row.expired_at ? <DateTimeText iso={row.expired_at} /> : "—"}</span>
-                      <span>
-                        {Traffic.format(row.upload + row.download)} /{" "}
-                        {row.traffic_limit > 0 ? Traffic.format(row.traffic_limit) : "∞"}
+                      <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                        <span>{row.display_name || t("没有套餐")}</span>
+                        <span>{row.expired_at ? <DateTimeText iso={row.expired_at} /> : "—"}</span>
+                        <span>
+                          {Traffic.format(row.upload + row.download)} /{" "}
+                          {row.traffic_limit > 0 ? Traffic.format(row.traffic_limit) : "∞"}
+                        </span>
                       </span>
-                      <span>{t("IP 在线")} {row.online_devices}</span>
-                      <span>{t("设备配额")} {Limit.devices(row.effective_device_limit)}</span>
-                    </span>
-                  </button>
+                    </button>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                      <span>{t("IP 在线")} {I18n.number(row.alive_ip)}</span>
+                      <Link
+                        to={`/clients/${row.id}`}
+                        className="inline-flex min-h-9 items-center text-primary underline-offset-4 hover:underline"
+                      >
+                        {t("设备")}{" "}
+                        {Limit.devicesUsage(
+                          row.device_count,
+                          row.effective_device_limit
+                        )}
+                      </Link>
+                    </div>
+                  </div>
                 )}
               />
             )}

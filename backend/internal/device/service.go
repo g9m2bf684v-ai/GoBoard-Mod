@@ -289,6 +289,60 @@ func (s *Service) EffectiveLimits(ctx context.Context, userIDs []int64) (map[int
 	return out, nil
 }
 
+// SlotCounts returns the number of occupied panel device slots for many users
+// in one grouped query per chunk. It mirrors countActive: status 0/1 plus rows
+// still inside a legacy cooldown window. It never touches node-level alive_ip.
+func (s *Service) SlotCounts(ctx context.Context, userIDs []int64) (map[int64]int64, error) {
+	out := map[int64]int64{}
+	if s == nil || s.store == nil || len(userIDs) == 0 {
+		return out, nil
+	}
+	now := s.now().UTC()
+	for start := 0; start < len(userIDs); start += 500 {
+		end := min(start+500, len(userIDs))
+		chunk := userIDs[start:end]
+		placeholders := "?" + strings.Repeat(",?", len(chunk)-1)
+		args := make([]any, 0, len(chunk)+1)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, now)
+		rows, err := s.store.DB.QueryContext(ctx,
+			`SELECT user_id, COUNT(*) FROM v2_user_devices WHERE user_id IN (`+placeholders+`) `+
+				`AND (status IN (0, 1) OR (cooldown_until IS NOT NULL AND cooldown_until > ?)) GROUP BY user_id`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, count int64
+			if err := rows.Scan(&id, &count); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = count
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// DeviceCount returns the occupied panel slots for one user.
+func (s *Service) DeviceCount(ctx context.Context, userID int64) (int64, error) {
+	if s == nil || s.store == nil || userID <= 0 {
+		return 0, nil
+	}
+	counts, err := s.SlotCounts(ctx, []int64{userID})
+	if err != nil {
+		return 0, err
+	}
+	return counts[userID], nil
+}
+
 func (s *Service) limitFor(ctx context.Context, userID int64) (int64, error) {
 	var limit sql.NullInt64
 	err := s.store.DB.QueryRowContext(ctx,
@@ -738,7 +792,7 @@ var _ service.DeviceRegistrar = (*Service)(nil)
 // ListForStaff 是 2C 员工端设备管理的基础方法：员工只能查看 invite 到自己名下的
 // 客户设备（user.inviter_id = staffID）。API 层接入 Staff 鉴权后直接调用。
 func (s *Service) ListForStaff(ctx context.Context, staffID, userID int64, current string) (List, error) {
-	if staffID < 0 || userID <= 0 {
+	if staffID <= 0 || userID <= 0 {
 		return List{Items: []Device{}}, httpx.ErrNotFound
 	}
 	ok, err := s.managedBy(ctx, staffID, userID)
@@ -750,7 +804,7 @@ func (s *Service) ListForStaff(ctx context.Context, staffID, userID int64, curre
 
 // KickForStaff 是 2C 员工端踢出客户设备的基础方法，同样使用硬条件校验邀请关系。
 func (s *Service) KickForStaff(ctx context.Context, staffID, userID, rowID int64) error {
-	if staffID < 0 || userID <= 0 {
+	if staffID <= 0 || userID <= 0 {
 		return httpx.ErrNotFound
 	}
 	ok, err := s.managedBy(ctx, staffID, userID)
@@ -768,21 +822,15 @@ func (s *Service) KickForStaff(ctx context.Context, staffID, userID, rowID int64
 // transaction as the status update so a foreign or admin device cannot be
 // changed by guessing its row ID.
 func (s *Service) KickForStaffDevice(ctx context.Context, staffID, rowID int64) error {
-	if staffID < 0 || rowID <= 0 {
+	if staffID <= 0 || rowID <= 0 {
 		return httpx.ErrNotFound
 	}
 	return s.store.TxReadCommitted(ctx, func(tx *sql.Tx, _ *db.Queries) error {
 		var userID int64
-		where := `d.id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
-		args := []any{rowID}
-		if staffID > 0 {
-			where = `d.id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE`
-			args = []any{rowID, staffID}
-		}
 		err := tx.QueryRowContext(ctx, `
 			SELECT d.user_id FROM v2_user_devices d JOIN user u ON u.id = d.user_id
-			WHERE `+where+`
-			FOR UPDATE`, args...).Scan(&userID)
+			WHERE d.id = ? AND u.inviter_id = ? AND u.is_admin = FALSE AND u.is_staff = FALSE
+			FOR UPDATE`, rowID, staffID).Scan(&userID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return httpx.ErrNotFound
 		}
@@ -794,6 +842,9 @@ func (s *Service) KickForStaffDevice(ctx context.Context, staffID, rowID int64) 
 }
 
 func (s *Service) managedBy(ctx context.Context, staffID, userID int64) (bool, error) {
+	if staffID <= 0 {
+		return false, nil
+	}
 	var inviter sql.NullInt64
 	var isAdmin, isStaff bool
 	err := s.store.DB.QueryRowContext(ctx, `SELECT inviter_id, is_admin, is_staff FROM user WHERE id = ?`, userID).Scan(&inviter, &isAdmin, &isStaff)
@@ -806,8 +857,7 @@ func (s *Service) managedBy(ctx context.Context, staffID, userID int64) (bool, e
 	if isAdmin || isStaff {
 		return false, nil
 	}
-	// Zero is the Admin full-scope sentinel: any customer is addressable.
-	return staffID == 0 || inviter.Valid && inviter.Int64 == staffID, nil
+	return inviter.Valid && inviter.Int64 == staffID, nil
 }
 
 // SweepIdle 释放长时间没有订阅请求的订阅设备。节点仍有该用户在线 IP 时保留，

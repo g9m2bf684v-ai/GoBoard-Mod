@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -69,6 +70,9 @@ type UserBatches struct {
 	users    *Users
 	settings *SettingsStore
 	jobs     *Jobs
+	// Devices is injected by the API so reset-subscription batches release
+	// panel device slots immediately after each committed chunk.
+	Devices DeviceRegistrar
 	// batchSize 是每个事务处理的用户数，测试时可以调小
 	batchSize int
 }
@@ -263,6 +267,7 @@ func (b *UserBatches) run(ctx context.Context, job userBatchStep) error {
 // step 处理一批用户并保存进度。两者在同一事务内，任务重复执行时不会重复处理。
 // 每批开始前核对操作者，改过密码、已封禁、删除或不再是管理员时停止。
 func (b *UserBatches) step(ctx context.Context, id int64) (finished bool, err error) {
+	var resetIDs []int64
 	err = b.store.Tx(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		row, err := q.LockUserBatch(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -299,12 +304,23 @@ func (b *UserBatches) step(ctx context.Context, id int64) (finished bool, err er
 		if err := json.Unmarshal(row.Params, &params); err != nil {
 			return Permanent(err)
 		}
-		changed, err := b.apply(ctx, tx, q, UserAction(row.Action), params, row.OperatorID, ids)
+		action := UserAction(row.Action)
+		if action == ActionResetSubscription {
+			resetIDs = append(resetIDs, ids...)
+		}
+		changed, err := b.apply(ctx, tx, q, action, params, row.OperatorID, ids)
 		if err != nil {
 			return err
 		}
 		return q.AdvanceUserBatch(ctx, db.AdvanceUserBatchParams{Processed: int32(len(ids)), Changed: int32(changed), ID: id})
 	})
+	if err == nil && b.Devices != nil {
+		for _, userID := range resetIDs {
+			if releaseErr := b.Devices.ReleaseUser(ctx, userID); releaseErr != nil {
+				slog.WarnContext(ctx, "批量重置订阅后释放设备失败", "user_id", userID, "err", releaseErr)
+			}
+		}
+	}
 	return finished, err
 }
 

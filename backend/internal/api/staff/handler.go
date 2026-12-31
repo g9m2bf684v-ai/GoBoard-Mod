@@ -39,6 +39,7 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	s.Register(private)
 
 	private.GET("/dashboard", httpx.Handler(h.dashboard).Gin)
+	private.GET("/users", httpx.Handler(h.listClients).Gin)
 	private.GET("/clients", httpx.Handler(h.listClients).Gin)
 	private.GET("/clients/:pubid", httpx.Handler(h.getClient).Gin)
 	private.POST("/clients/:pubid/password", httpx.Handler(h.resetClientPassword).Gin)
@@ -98,6 +99,21 @@ func (h *Handler) listClients(c *gin.Context) (any, error) {
 		counts := h.Tracker.DeviceCounts()
 		for i := range items {
 			items[i].OnlineDevices = counts[items[i].UserID]
+			items[i].AliveIP = items[i].OnlineDevices
+		}
+	}
+	if h.Devices != nil && len(items) > 0 {
+		ids := make([]int64, len(items))
+		for i := range items {
+			ids[i] = items[i].UserID
+		}
+		slots, err := h.Devices.SlotCounts(c.Request.Context(), ids)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			items[i].DeviceCount = slots[items[i].UserID]
+			items[i].ActiveDevices = items[i].DeviceCount
 		}
 	}
 	return httpx.List[db.StaffClient]{Items: items, Total: total}, nil
@@ -114,6 +130,7 @@ func (h *Handler) getClient(c *gin.Context) (any, error) {
 	}
 	if h.Tracker != nil {
 		detail.OnlineDevices = h.Tracker.Devices(detail.UserID)
+		detail.AliveIP = detail.OnlineDevices
 	}
 	return detail, nil
 }
@@ -286,6 +303,24 @@ func (h *Handler) listManagedDevices(c *gin.Context) (any, error) {
 		counts := h.Tracker.DeviceCounts()
 		for i := range items {
 			items[i].OnlineDevices = counts[items[i].UserID]
+			items[i].AliveIP = items[i].OnlineDevices
+		}
+	}
+	if h.Devices != nil && len(items) > 0 {
+		ids := make([]int64, 0, len(items))
+		seen := map[int64]struct{}{}
+		for i := range items {
+			if _, ok := seen[items[i].UserID]; !ok {
+				seen[items[i].UserID] = struct{}{}
+				ids = append(ids, items[i].UserID)
+			}
+		}
+		slots, err := h.Devices.SlotCounts(c.Request.Context(), ids)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			items[i].DeviceCount = slots[items[i].UserID]
 		}
 	}
 	return httpx.List[device.StaffDevice]{Items: items, Total: total}, nil

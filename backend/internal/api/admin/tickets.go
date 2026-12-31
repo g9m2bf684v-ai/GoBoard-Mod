@@ -90,7 +90,11 @@ func (h *Handler) getTicket(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := ticketDetail{newTicket(t, u.User.Email), h.newUser(&u.UsersWithPlanRow), make([]ticketMessage, len(rows))}
+	adminUser, err := h.newUser(c.Request.Context(), &u.UsersWithPlanRow)
+	if err != nil {
+		return nil, err
+	}
+	out := ticketDetail{newTicket(t, u.User.Email), adminUser, make([]ticketMessage, len(rows))}
 	for i, r := range rows {
 		out.Messages[i] = ticketMessage(r)
 	}

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+
 	"goboard/internal/ratelimit"
 )
 
@@ -27,7 +29,7 @@ func (r *recordingDeviceRegistrar) ReleaseUser(_ context.Context, userID int64) 
 func TestPasswordChangeReleasesUserDevices(t *testing.T) {
 	devices := &recordingDeviceRegistrar{}
 	accounts := &Accounts{Devices: devices}
-	accounts.releaseUserDevicesAfterPasswordChange(context.Background(), 7)
+	accounts.releaseUserDevices(context.Background(), 7)
 	if len(devices.released) != 1 || devices.released[0] != 7 {
 		t.Fatalf("released = %v", devices.released)
 	}
@@ -47,5 +49,29 @@ func TestLoginSlotIsHardLimited(t *testing.T) {
 		if i == 1 && err == nil {
 			t.Fatal("second login was not hard-limited")
 		}
+	}
+}
+
+func TestResetSubscriptionReleasesDevices(t *testing.T) {
+	st, mock := newTestStore(t)
+	devices := &recordingDeviceRegistrar{}
+	a := &Accounts{store: st, Devices: devices}
+	operator := Actor{UserID: 42, SessionID: 100}
+	mock.ExpectBegin()
+	mock.ExpectQuery(`(?s)SELECT id, email, password_hash.*FROM user WHERE id = \? FOR UPDATE`).
+		WithArgs(int64(42)).WillReturnRows(lockedCustomerRow(0, false))
+	mock.ExpectQuery(`SELECT id FROM session WHERE id = \? AND user_id = \? FOR SHARE`).
+		WithArgs(int64(100), int64(42)).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(100)))
+	mock.ExpectExec(`UPDATE user SET uuid = \?, subscribe_token = \? WHERE id = \?`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	if _, err := a.ResetSubscription(context.Background(), operator, 42, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(devices.released) != 1 || devices.released[0] != 42 {
+		t.Fatalf("released = %v", devices.released)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

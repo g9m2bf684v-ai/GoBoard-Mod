@@ -185,8 +185,14 @@ function StatusCard({ subscription }: { subscription: Subscription }) {
                 {t("限速")} {Limit.speed(subscription.speed_limit)}
               </span>
               <span>
-                {t("IP 在线")} {I18n.number(subscription.online_devices)} /{" "}
-                {t("设备配额")} {Limit.devices(subscription.effective_device_limit)}
+                {t("IP 在线")} {I18n.number(subscription.alive_ip)}
+              </span>
+              <span>
+                {t("设备")}{" "}
+                {Limit.devicesUsage(
+                  subscription.device_count,
+                  subscription.effective_device_limit
+                )}
               </span>
             </>
           )}

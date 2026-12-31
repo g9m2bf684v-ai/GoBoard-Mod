@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"time"
@@ -34,25 +35,36 @@ type user struct {
 	IsAdmin              bool               `json:"is_admin"`
 	Status               service.UserStatus `json:"status"`
 	OnlineDevices        int                `json:"online_devices"`
+	AliveIP              int                `json:"alive_ip"`
+	DeviceCount          int64              `json:"device_count"`
 	Remarks              string             `json:"remarks"`
 	LastLoginAt          *time.Time         `json:"last_login_at"`
 	LastOnlineAt         *time.Time         `json:"last_online_at"`
 	CreatedAt            time.Time          `json:"created_at"`
 }
 
-func (h *Handler) newUser(row *db.UsersWithPlanRow) user {
-	return h.newUserWithDevices(row, h.Tracker.Devices(row.User.ID))
+func (h *Handler) newUser(ctx context.Context, row *db.UsersWithPlanRow) (user, error) {
+	online := h.Tracker.Devices(row.User.ID)
+	var devices int64
+	if h.Devices != nil {
+		var err error
+		if devices, err = h.Devices.DeviceCount(ctx, row.User.ID); err != nil {
+			return user{}, err
+		}
+	}
+	return h.newUserWithDevices(row, online, devices), nil
 }
 
 // newUserWithDevices 接收预先算好的在线数，列表页一次遍历在线状态后复用，避免每个用户
 // 都重新扫描全部节点和在线 IP。
-func (h *Handler) newUserWithDevices(row *db.UsersWithPlanRow, onlineDevices int) user {
+func (h *Handler) newUserWithDevices(row *db.UsersWithPlanRow, onlineDevices int, deviceCount int64) user {
 	u := &row.User
 	out := user{
 		ID: u.ID, Version: u.Version, Email: u.Email, PlanID: u.PlanID, Upload: u.Upload, Download: u.Download, TrafficLimit: u.TrafficLimit,
 		ExpiredAt: u.ExpiredAt, NextResetAt: u.NextResetAt, SpeedLimit: u.SpeedLimit, DeviceLimit: u.DeviceLimit,
 		Balance: u.Balance, CommissionBalance: u.CommissionBalance, Banned: u.Banned, IsAdmin: u.IsAdmin,
-		Status: service.StatusOf(u, time.Now()), OnlineDevices: onlineDevices, Remarks: u.Remarks,
+		Status: service.StatusOf(u, time.Now()), OnlineDevices: onlineDevices, AliveIP: onlineDevices,
+		DeviceCount: deviceCount, Remarks: u.Remarks,
 		LastLoginAt: u.LastLoginAt, LastOnlineAt: u.LastOnlineAt, CreatedAt: u.CreatedAt,
 	}
 	if u.PlanID != nil {
@@ -86,7 +98,10 @@ func (h *Handler) userByID(c *gin.Context, id int64) (any, error) {
 		return nil, err
 	}
 	u := &d.User
-	out := h.newUser(&d.UsersWithPlanRow)
+	out, err := h.newUser(c.Request.Context(), &d.UsersWithPlanRow)
+	if err != nil {
+		return nil, err
+	}
 	if h.Devices != nil {
 		limit, limitErr := h.Devices.EffectiveLimit(c.Request.Context(), id)
 		if limitErr != nil {
@@ -151,15 +166,21 @@ func (h *Handler) listUsers(c *gin.Context) (any, error) {
 		ids[i] = rows[i].User.ID
 	}
 	limits := map[int64]int64{}
+	deviceCounts := map[int64]int64{}
 	if h.Devices != nil {
 		resolved, limitErr := h.Devices.EffectiveLimits(c.Request.Context(), ids)
 		if limitErr != nil {
 			return nil, limitErr
 		}
 		limits = resolved
+		slots, countErr := h.Devices.SlotCounts(c.Request.Context(), ids)
+		if countErr != nil {
+			return nil, countErr
+		}
+		deviceCounts = slots
 	}
 	for i := range rows {
-		items[i] = h.newUserWithDevices(&rows[i], counts[rows[i].User.ID])
+		items[i] = h.newUserWithDevices(&rows[i], counts[rows[i].User.ID], deviceCounts[rows[i].User.ID])
 		if h.Devices != nil {
 			limit := limits[rows[i].User.ID]
 			items[i].EffectiveDeviceLimit = &limit

@@ -133,12 +133,19 @@ export function DevicesPage() {
                   ),
                 },
                 {
-                  header: t("设备配额"),
-                  cell: (row) => Limit.devices(row.effective_device_limit),
+                  header: t("IP 在线"),
+                  cell: (row) => row.alive_ip,
                 },
                 {
-                  header: t("IP 在线"),
-                  cell: (row) => row.online_devices,
+                  header: t("设备配额"),
+                  cell: (row) => (
+                    <span className="whitespace-nowrap tabular-nums">
+                      {Limit.devicesUsage(
+                        row.device_count,
+                        row.effective_device_limit
+                      )}
+                    </span>
+                  ),
                 },
               ]}
               actions={(row) =>
@@ -178,10 +185,14 @@ export function DevicesPage() {
                       )}
                     </span>
                     <span>
-                      {t("设备配额")} {Limit.devices(row.effective_device_limit)}
+                      {t("IP 在线")} {row.alive_ip}
                     </span>
                     <span>
-                      {t("IP 在线")} {row.online_devices}
+                      {t("设备配额")}{" "}
+                      {Limit.devicesUsage(
+                        row.device_count,
+                        row.effective_device_limit
+                      )}
                     </span>
                   </div>
                 </div>

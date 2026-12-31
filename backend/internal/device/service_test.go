@@ -362,3 +362,51 @@ func TestStaffDeviceScopeRejectsForeignClientAndAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSlotCountsUsesOneBatchQuery(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	now := svc.now()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT user_id, COUNT(*) FROM v2_user_devices WHERE user_id IN (?,?,?) AND (status IN (0, 1) OR (cooldown_until IS NOT NULL AND cooldown_until > ?)) GROUP BY user_id`)).
+		WithArgs(int64(7), int64(8), int64(9), now).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "count"}).
+			AddRow(int64(7), int64(2)).AddRow(int64(9), int64(1)))
+	counts, err := svc.SlotCounts(context.Background(), []int64{7, 8, 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts[7] != 2 || counts[8] != 0 || counts[9] != 1 {
+		t.Fatalf("counts = %+v", counts)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRepeatedSubscriptionKeepsOneSlot(t *testing.T) {
+	svc, mock := newTestDeviceService(t)
+	now := svc.now()
+	ident := Identity{ID: "same-device-1234", Name: "Phone", Platform: "ios", Explicit: true}
+	for i := 0; i < 2; i++ {
+		mock.ExpectBegin()
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM user WHERE id = ? FOR UPDATE`)).WithArgs(int64(7)).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(u.device_limit, p.device_limit, 0) FROM user u LEFT JOIN plan p ON p.id = u.plan_id WHERE u.id = ?`)).WithArgs(int64(7)).
+			WillReturnRows(sqlmock.NewRows([]string{"limit"}).AddRow(int64(1)))
+		mock.ExpectQuery(`(?s)SELECT id, user_id, name, platform, status, session_id, cooldown_until, logout_at, logout_type, login_at, last_active_at\s+FROM v2_user_devices WHERE user_id = \? AND device_id = \? FOR UPDATE`).
+			WithArgs(int64(7), ident.ID).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "platform", "status", "session_id", "cooldown_until", "logout_at", "logout_type", "login_at", "last_active_at"}).
+			AddRow(int64(61), int64(7), "Phone", "ios", int64(StatusOnline), nil, nil, nil, nil, now, now))
+		mock.ExpectExec(`UPDATE v2_user_devices SET last_active_at = \? WHERE id = \?`).WithArgs(now, int64(61)).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+		decision, err := svc.CheckSubscription(context.Background(), 7, ident, "203.0.113.5", "NextIn/2.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.Blocked {
+			t.Fatalf("known device blocked on request %d", i+1)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

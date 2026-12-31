@@ -8,6 +8,7 @@ import { Toast } from "@goboard/shared/components/toast"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { ApiError } from "@goboard/shared/lib/api-client"
 import { t } from "@goboard/shared/lib/i18n"
+import { Limit } from "@goboard/shared/lib/units"
 import { ArrowLeft } from "lucide-react"
 import { useState } from "react"
 import { Link, useParams } from "react-router"
@@ -18,6 +19,7 @@ function statusLabel(status: number) {
   if (status === 1) return t("在线")
   if (status === 2) return t("已退出")
   if (status === 3) return t("已踢出")
+  if (status === 4) return t("等待中")
   return t("未知")
 }
 
@@ -45,11 +47,8 @@ export function ClientDevicesPage() {
       <QueryView query={query}>
         {(list) => (
           <>
-            <p className="mb-3 text-sm text-muted-foreground">
-              {t("设备 {{active}} / {{limit}}", {
-                active: list.active_devices,
-                limit: list.device_limit || "∞",
-              })}
+            <p className="mb-3 text-sm text-muted-foreground tabular-nums">
+              {t("设备")} {Limit.devicesUsage(list.active_devices, list.device_limit)}
             </p>
             <DataList
               label={t("设备")}
@@ -87,6 +86,14 @@ export function ClientDevicesPage() {
                     ) : (
                       "-"
                     ),
+                },
+                {
+                  header: t("设备配额"),
+                  cell: () => (
+                    <span className="whitespace-nowrap tabular-nums">
+                      {Limit.devicesUsage(list.active_devices, list.device_limit)}
+                    </span>
+                  ),
                 },
                 {
                   header: "UA",

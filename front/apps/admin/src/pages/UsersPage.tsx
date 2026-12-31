@@ -1,6 +1,7 @@
 import { ActionMenu, type MenuAction } from "@goboard/shared/components/action-menu"
 import { Button } from "@goboard/shared/components/button"
 import { DataList } from "@goboard/shared/components/data-list"
+import { Modal, ModalBody } from "@goboard/shared/components/dialog"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
 import { Pagination } from "@goboard/shared/components/pagination"
 import { QueryView } from "@goboard/shared/components/query-view"
@@ -37,6 +38,7 @@ import {
   useUserBatches,
   type BatchDialog,
 } from "./UserBatches"
+import { UserDevices } from "./UserDevices"
 import { UserDialogs, type UserDialog } from "./UserDialogs"
 import { UserFilters } from "./UserFilters"
 
@@ -85,6 +87,7 @@ export function UsersPage() {
   const groups = useQuery((signal) => groupsApi.list(signal))
   const batches = useUserBatches()
   const [dialog, setDialog] = useState<UserDialog>()
+  const [devices, setDevices] = useState<User>()
   const [batch, setBatch] = useState<BatchDialog>()
   const close = () => setDialog(undefined)
 
@@ -360,13 +363,26 @@ export function UsersPage() {
                   key: "online_devices",
                   sortable: true,
                   cell: (user) => (
-                    <span className="inline-block min-w-16">
-                      {`${I18n.number(user.online_devices)} / ${
-                        user.effective_device_limit === null
-                          ? t("不限")
-                          : Limit.devices(user.effective_device_limit)
-                      }`}
+                    <span className="inline-block min-w-10 tabular-nums">
+                      {I18n.number(user.alive_ip)}
                     </span>
+                  ),
+                },
+                {
+                  header: t("设备"),
+                  key: "device_count",
+                  cell: (user) => (
+                    <button
+                      type="button"
+                      aria-label={`${t("设备管理")} ${user.email}`}
+                      className="inline-flex min-h-9 items-center text-start underline-offset-4 hover:underline"
+                      onClick={() => setDevices(user)}
+                    >
+                      {Limit.devicesUsage(
+                        user.device_count,
+                        user.effective_device_limit
+                      )}
+                    </button>
                   ),
                 },
                 {
@@ -434,37 +450,55 @@ export function UsersPage() {
                   })
                 }
                 return (
-                  <div className="flex min-h-12 min-w-0 items-center gap-2 px-3">
-                    <Link
-                      to={`/users/${user.id}`}
-                      state={ReturnPath.state(location)}
-                      title={user.email}
-                      className="flex min-w-0 flex-1 items-center gap-2"
-                    >
-                      <span className="w-12 shrink-0 font-mono text-xs text-muted-foreground">
-                        #{user.id}
+                  <div className="grid min-h-12 min-w-0 gap-1 px-3 py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Link
+                        to={`/users/${user.id}`}
+                        state={ReturnPath.state(location)}
+                        title={user.email}
+                        className="flex min-w-0 flex-1 items-center gap-2"
+                      >
+                        <span className="w-12 shrink-0 font-mono text-xs text-muted-foreground">
+                          #{user.id}
+                        </span>
+                        <span
+                          aria-hidden
+                          className={`size-2 shrink-0 rounded-full ${
+                            user.alive_ip > 0
+                              ? "bg-emerald-500"
+                              : "bg-muted-foreground/40"
+                          }`}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                          <bdi>{user.email}</bdi>
+                        </span>
+                        <span className="shrink-0">
+                          <StatusBadge status={user.status} />
+                        </span>
+                      </Link>
+                      <div className="shrink-0">
+                        <ActionMenu
+                          showLabel
+                          label={t("操作")}
+                          actions={actions}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 ps-14 text-xs text-muted-foreground">
+                      <span className="tabular-nums">
+                        {t("IP 在线")} {I18n.number(user.alive_ip)}
                       </span>
-                      <span
-                        aria-hidden
-                        className={`size-2 shrink-0 rounded-full ${
-                          user.online_devices > 0
-                            ? "bg-emerald-500"
-                            : "bg-muted-foreground/40"
-                        }`}
-                      />
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        <bdi>{user.email}</bdi>
-                      </span>
-                      <span className="shrink-0">
-                        <StatusBadge status={user.status} />
-                      </span>
-                    </Link>
-                    <div className="shrink-0">
-                      <ActionMenu
-                        showLabel
-                        label={t("操作")}
-                        actions={actions}
-                      />
+                      <button
+                        type="button"
+                        className="inline-flex min-h-9 items-center text-start text-primary underline-offset-4 hover:underline"
+                        onClick={() => setDevices(user)}
+                      >
+                        {t("设备")}{" "}
+                        {Limit.devicesUsage(
+                          user.device_count,
+                          user.effective_device_limit
+                        )}
+                      </button>
                     </div>
                   </div>
                 )
@@ -502,6 +536,16 @@ export function UsersPage() {
           }}
           onClose={() => setBatch(undefined)}
         />
+      )}
+      {devices && (
+        <Modal
+          title={`${t("设备管理")} · ${devices.email}`}
+          onClose={() => setDevices(undefined)}
+        >
+          <ModalBody>
+            <UserDevices id={devices.id} />
+          </ModalBody>
+        </Modal>
       )}
     </>
   )

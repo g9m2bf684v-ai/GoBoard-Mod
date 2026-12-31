@@ -23,6 +23,7 @@ func TestStaffRoutes(t *testing.T) {
 		"DELETE /api/v1/staff/sessions/:id":                    true,
 		"DELETE /api/v1/staff/sessions":                        true,
 		"GET /api/v1/staff/clients":                            true,
+		"GET /api/v1/staff/users":                              true,
 		"GET /api/v1/staff/clients/:pubid/devices":             true,
 		"DELETE /api/v1/staff/clients/:pubid/devices/:device":  true,
 		"POST /api/v1/staff/users":                             true,
