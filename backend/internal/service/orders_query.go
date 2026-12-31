@@ -112,6 +112,8 @@ type OrderFilter struct {
 	PlanIDs         []int64
 	PaymentIDs      []int64
 	UserID          int64
+	// StaffID 限定为某个 Staff 名下的客户，或该 Staff 创建/审批的订单。
+	StaffID *int64
 	// Inviter 是邀请人的完整邮箱
 	Inviter string
 	// From、To 限定创建时间，不含 To
@@ -178,10 +180,16 @@ func (f *OrderFilter) query() (*orderQuery, error) {
 			return nil, httpx.Invalid("订单状态不正确")
 		}
 	}
+	approvalSources := make([]ApprovalSource, 0, len(f.ApprovalSources))
 	for _, s := range f.ApprovalSources {
+		if s == ApprovalSource("admin") {
+			approvalSources = append(approvalSources, ApprovalAdminCreate, ApprovalAdminApprove)
+			continue
+		}
 		if !s.valid() {
 			return nil, httpx.Invalid("审批来源不正确")
 		}
+		approvalSources = append(approvalSources, s)
 	}
 	for _, s := range f.CommissionStatuses {
 		if !s.valid() {
@@ -199,12 +207,18 @@ func (f *OrderFilter) query() (*orderQuery, error) {
 	q.in("type", f.Types)
 	q.in("period", f.Periods)
 	q.in("status", f.Statuses)
-	q.in("approval_source", f.ApprovalSources)
+	q.in("approval_source", approvalSources)
 	q.in("plan_id", f.PlanIDs)
 	q.in("payment_id", f.PaymentIDs)
 	q.in("commission_status", f.CommissionStatuses)
 	if f.UserID != 0 {
 		q.add("user_id = ?", f.UserID)
+	}
+	if f.StaffID != nil && *f.StaffID > 0 {
+		q.add(`(EXISTS (SELECT 1 FROM user staff_owner WHERE staff_owner.id = orders.user_id AND staff_owner.inviter_id = ?)
+			OR orders.inviter_id = ?
+			OR (orders.approval_source = 'staff_create' AND orders.approved_by = ?))`,
+			*f.StaffID, *f.StaffID, *f.StaffID)
 	}
 	if email := strings.TrimSpace(f.Inviter); email != "" {
 		q.add("inviter_id = (SELECT id FROM user WHERE email = ?)", strings.ToLower(email))
@@ -298,6 +312,46 @@ func (o *Orders) ApprovalSources(ctx context.Context, ids []int64) (map[int64]st
 		if source != "" {
 			out[id] = source
 		}
+	}
+	return out, rows.Err()
+}
+
+// OrderAudit is the export/display context for one order.
+type OrderAudit struct {
+	ApprovalSource string
+	StaffEmail     string
+	ApproverEmail  string
+}
+
+// OrderAudit returns approval source, the customer's owning Staff and the
+// approver for a batch of orders. Missing users produce empty strings.
+func (o *Orders) OrderAudit(ctx context.Context, ids []int64) (map[int64]OrderAudit, error) {
+	if len(ids) == 0 {
+		return map[int64]OrderAudit{}, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := o.store.DB.QueryContext(ctx, `
+		SELECT o.id, COALESCE(o.approval_source, ''), COALESCE(staff.email, ''), COALESCE(approver.email, '')
+		FROM orders o
+		LEFT JOIN user u ON u.id = o.user_id
+		LEFT JOIN user staff ON staff.id = COALESCE(u.inviter_id, o.inviter_id)
+		LEFT JOIN user approver ON approver.id = o.approved_by
+		WHERE o.id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]OrderAudit, len(ids))
+	for rows.Next() {
+		var id int64
+		var item OrderAudit
+		if err := rows.Scan(&id, &item.ApprovalSource, &item.StaffEmail, &item.ApproverEmail); err != nil {
+			return nil, err
+		}
+		out[id] = item
 	}
 	return out, rows.Err()
 }

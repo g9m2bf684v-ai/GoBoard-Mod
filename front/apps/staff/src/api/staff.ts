@@ -1,4 +1,9 @@
-import type { OrderStatus, OrderType, Period } from "@goboard/shared/lib/billing"
+import type {
+  OrderStatus,
+  OrderType,
+  Period,
+  Prices,
+} from "@goboard/shared/lib/billing"
 import { ApiClient } from "@goboard/shared/lib/api-client"
 import { msg } from "@goboard/shared/lib/i18n"
 import type { Paging } from "@goboard/shared/lib/paging"
@@ -85,6 +90,7 @@ export interface StaffManagedDevice {
 export interface PlanOption {
   id: number
   name: string
+  prices: Prices
 }
 
 export interface StaffDashboard {
@@ -123,9 +129,21 @@ export const approvalSources: Record<ApprovalSource, string> = {
   free_coupon: msg("优惠券/免费"),
 }
 
+export interface CreatedOrderInfo {
+  id: number
+  order_no: string
+  status: OrderStatus
+  approval_source?: ApprovalSource
+  plan_id: number
+  plan_name: string
+  period: Period
+}
+
 export interface StaffCreatedUser {
   email: string
   password: string
+  order_id?: number
+  order?: CreatedOrderInfo
 }
 
 export interface StaffUserQuota {
@@ -140,18 +158,20 @@ export interface StaffCreateUserInput {
   email: string
   password: string
   plan_id: number | null
-  expired_at: string | null
-  remarks: string
+  period: Period | null
 }
 
 export interface StaffBatchCreateInput {
-  email_prefix: string
   email_suffix: string
   count: number
   password: string
   plan_id: number | null
-  expired_at: string | null
-  remarks: string
+  period: Period | null
+}
+
+export interface StaffBatchCreateResult {
+  items: StaffCreatedUser[]
+  quota: StaffUserQuota
 }
 
 export interface StaffCreateOrderInput {
@@ -225,8 +245,6 @@ export interface StaffWithdrawal {
   status: "pending" | "approved" | "rejected"
   note: string
   ticket_id: number
-  // Admin full-scope list includes the withdrawal owner.
-  email?: string
   created_at: string
   reviewed_at: string | null
 }
@@ -293,7 +311,7 @@ export const staffApi = {
   createUser: (input: StaffCreateUserInput) =>
     client.post<StaffCreatedUser>("/users", input),
   createUsersBatch: (input: StaffBatchCreateInput) =>
-    client.post<StaffCreatedUser[]>("/users/batch", input),
+    client.post<StaffBatchCreateResult>("/users/batch", input),
   managedDevices: (
     page: Paging,
     filter: { q?: string; status?: string },

@@ -284,7 +284,11 @@ export function PlanForm({
       {periods.map((period) => (
         <MoneyField
           key={period}
-          label={t("{{period}}价格", { period: t(periodNames[period]) })}
+          label={
+            period === "weekly"
+              ? t("周付 (1周)")
+              : t("{{period}}价格", { period: t(periodNames[period]) })
+          }
           name={priceField(period)}
           placeholder={t("不出售")}
           defaultCents={plan?.prices[period]}

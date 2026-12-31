@@ -30,6 +30,12 @@ export const approvalSources: Record<ApprovalSource, string> = {
   free_coupon: msg("优惠券/免费"),
 }
 
+// The "admin" value is a filter group covering admin_create + admin_approve.
+export const approvalSourceFilters: Record<ApprovalSource | "admin", string> = {
+  admin: msg("管理员已审批"),
+  ...approvalSources,
+}
+
 export const commissionStatuses: Record<CommissionStatus, string> = {
   pending: msg("待确认"),
   paid: msg("已发放"),
@@ -115,6 +121,8 @@ export interface OrderFilter {
   plan_id: string
   payment_id: string
   user_id: string
+  // Staff internal ID, matches the customer's inviter or staff-approved orders.
+  staff_id: string
   // 邀请人的完整邮箱
   inviter: string
   has_commission: string
@@ -140,6 +148,21 @@ const filterQuery = ({ from, to, ...filter }: Partial<OrderFilter>) => ({
   to: to && DateTime.dayStart(to, 1),
 })
 
+function exportFilename(filter: Partial<OrderFilter>): string {
+  const parts = ["orders"]
+  if (filter.staff_id) parts.push(`staff_${filter.staff_id}`)
+  if (filter.approval_source === "admin") {
+    parts.push("admin_approved")
+  } else if (filter.approval_source) {
+    parts.push(filter.approval_source.replaceAll(",", "-"))
+  }
+  if (filter.from || filter.to) {
+    parts.push(`${filter.from || "start"}_${filter.to || "end"}`)
+  }
+  parts.push(DateTime.localDay().replaceAll("-", ""))
+  return `${parts.join("_")}.csv`
+}
+
 export const ordersApi = {
   list: (page: Paging, filter: Partial<OrderFilter>, signal: AbortSignal) =>
     client.get<Page<Order>>(
@@ -150,7 +173,7 @@ export const ordersApi = {
   export: (filter: Partial<OrderFilter>) =>
     client.download(
       ApiClient.withQuery("/orders/export", filterQuery(filter)),
-      "orders.csv"
+      exportFilename(filter)
     ),
 
   get: (id: number, signal: AbortSignal) =>

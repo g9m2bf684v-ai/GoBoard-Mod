@@ -8,10 +8,9 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
+	"goboard/internal/billing"
 	"goboard/internal/httpx"
 	"goboard/internal/store/db"
 )
@@ -24,45 +23,62 @@ const (
 
 // StaffUserQuota is the daily account-creation allowance for one staff member.
 type StaffUserQuota struct {
-	DailyLimit     int `json:"daily_limit"`
-	UsedToday      int `json:"used_today"`
-	RemainingToday int `json:"remaining_today"`
-	// Unlimited is true for the Admin full-scope view. Staff callers get the
-	// hard 100/day budget and keep using the numeric fields.
-	Unlimited bool `json:"unlimited,omitempty"`
+	DailyLimit     int  `json:"daily_limit"`
+	UsedToday      int  `json:"used_today"`
+	RemainingToday int  `json:"remaining_today"`
+	Unlimited      bool `json:"unlimited,omitempty"`
+}
+
+// StaffIgnoredFields absorbs sensitive or legacy payload fields that the Staff
+// API must never apply. Using any avoids type errors while still accepting the
+// request so the rest of the creation can be safely processed and audited.
+// StaffBatchCreateResult carries credentials and the quota snapshot computed
+// in the same transaction as the batch.
+type StaffBatchCreateResult struct {
+	Items []CreatedUser  `json:"items"`
+	Quota StaffUserQuota `json:"quota"`
+}
+
+type StaffIgnoredFields struct {
+	Balance        any `json:"balance"`
+	Discount       any `json:"discount"`
+	CommissionRate any `json:"commission_rate"`
+	CommissionMode any `json:"commission_mode"`
+	IsAdmin        any `json:"is_admin"`
+	IsStaff        any `json:"is_staff"`
+	InviterID      any `json:"inviter_id"`
+	InviterEmail   any `json:"inviter_email"`
+	Remarks        any `json:"remarks"`
+	DeviceLimit    any `json:"device_limit"`
+	SpeedLimit     any `json:"speed_limit"`
+	TrafficLimit   any `json:"traffic_limit"`
+	TransferEnable any `json:"transfer_enable"`
+	ExpiredAt      any `json:"expired_at"`
+	EmailPrefix    any `json:"email_prefix"`
+	Upload         any `json:"upload"`
+	Download       any `json:"download"`
+	RemindExpire   any `json:"remind_expire"`
+	RemindTraffic  any `json:"remind_traffic"`
 }
 
 // StaffCreateUserInput is a single customer account created by staff.
 type StaffCreateUserInput struct {
-	Email     string     `json:"email"`
-	Password  string     `json:"password"`
-	PlanID    *int64     `json:"plan_id"`
-	ExpiredAt *time.Time `json:"expired_at"`
-	Remarks   string     `json:"remarks"`
-	// InviterID is honored only for Admin full-scope calls. Staff callers
-	// always get inviter_id = their own ID, regardless of this field.
-	InviterID *int64 `json:"inviter_id"`
+	Email    string         `json:"email"`
+	Password string         `json:"password"`
+	PlanID   *int64         `json:"plan_id"`
+	Period   billing.Period `json:"period"`
+	StaffIgnoredFields
 }
 
-// StaffBatchCreateInput creates numbered customer accounts. Emails are
-// email_prefix + 1..count + email_suffix, for example user1@example.com.
+// StaffBatchCreateInput creates crypto-random customer accounts. The optional
+// EmailPrefix field is accepted only for backwards compatibility and ignored.
 type StaffBatchCreateInput struct {
-	EmailPrefix string     `json:"email_prefix"`
-	EmailSuffix string     `json:"email_suffix"`
-	Count       int        `json:"count"`
-	Password    string     `json:"password"`
-	PlanID      *int64     `json:"plan_id"`
-	ExpiredAt   *time.Time `json:"expired_at"`
-	Remarks     string     `json:"remarks"`
-	// InviterID is honored only for Admin full-scope calls.
-	InviterID *int64 `json:"inviter_id"`
-}
-
-// StaffCreatedUser contains one-time login credentials. Passwords are never
-// persisted in plaintext and cannot be retrieved again after this response.
-type StaffCreatedUser struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	EmailSuffix string         `json:"email_suffix"`
+	Count       int            `json:"count"`
+	Password    string         `json:"password"`
+	PlanID      *int64         `json:"plan_id"`
+	Period      billing.Period `json:"period"`
+	StaffIgnoredFields
 }
 
 func (a *Accounts) lockStaffCreation(staffID int64) func() {
@@ -92,7 +108,7 @@ func countStaffUsersCreatedSince(ctx context.Context, query rowQuerier, staffID 
 
 // StaffUserQuota returns the counters used by the portal to show remaining
 // daily quota. Counters include every customer under this staff created today.
-// The Admin full-scope view is unlimited.
+// Zero is reserved for internal Admin tests and never reached by a Staff route.
 func (a *Accounts) StaffUserQuota(ctx context.Context, staffID int64) (StaffUserQuota, error) {
 	if staffID < 0 {
 		return StaffUserQuota{}, httpx.ErrUnauthorized
@@ -161,50 +177,32 @@ func staffPlanAllowed(ctx context.Context, tx *sql.Tx, staffID, planID int64) er
 	return httpx.Invalid("套餐不正确")
 }
 
-func validateStaffInviter(ctx context.Context, tx *sql.Tx, inviterID int64) error {
-	var isStaff, isAdmin bool
-	err := tx.QueryRowContext(ctx, `SELECT is_staff, is_admin FROM user WHERE id = ?`, inviterID).
-		Scan(&isStaff, &isAdmin)
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpx.Invalid("邀请人不存在")
-	}
-	if err != nil {
-		return err
-	}
-	if !isStaff || isAdmin {
-		return httpx.Invalid("邀请人必须是 Staff")
-	}
-	return nil
-}
-
-func validateStaffPlanID(planID *int64) error {
-	if planID != nil && *planID <= 0 {
-		return httpx.Invalid("套餐不正确")
-	}
-	return nil
-}
-
 func staffPassword() string {
 	return rand.Text()
 }
 
+func validateStaffUserPlan(planID *int64, period billing.Period) error {
+	if err := userPlanPeriodValid(planID, period); err != nil {
+		return err
+	}
+	if planID != nil && period == "" {
+		return httpx.Invalid("请选择套餐周期")
+	}
+	return nil
+}
+
 // StaffCreateUser creates one customer account under the authenticated staff.
-// inviter_id is forced to staffID, and the admin/staff flags are never set.
+// inviter_id is forced to staffID, admin/staff flags are never set, and all
+// sensitive payload fields are ignored.
 func (a *Accounts) StaffCreateUser(ctx context.Context, operator Actor, staffID int64, in StaffCreateUserInput) (*StaffCreatedUser, error) {
-	if staffID < 0 {
+	if staffID <= 0 {
 		return nil, httpx.ErrUnauthorized
 	}
 	email, err := normalizeEmail(in.Email)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateStaffPlanID(in.PlanID); err != nil {
-		return nil, err
-	}
-	if in.ExpiredAt, err = normalizeExpiry(in.ExpiredAt); err != nil {
-		return nil, err
-	}
-	if err := normalizeRemarks(&in.Remarks); err != nil {
+	if err := validateStaffUserPlan(in.PlanID, in.Period); err != nil {
 		return nil, err
 	}
 	if in.Password != "" {
@@ -213,12 +211,6 @@ func (a *Accounts) StaffCreateUser(ctx context.Context, operator Actor, staffID 
 		}
 	}
 
-	var inviterID *int64
-	if staffID > 0 {
-		inviterID = &staffID
-	} else {
-		inviterID = in.InviterID
-	}
 	unlock := a.lockStaffCreation(staffID)
 	defer unlock()
 
@@ -237,65 +229,39 @@ func (a *Accounts) StaffCreateUser(ctx context.Context, operator Actor, staffID 
 	if err != nil {
 		return nil, err
 	}
-	users, err := a.insertStaffUsers(ctx, operator, staffID, inviterID, []string{email}, []string{password}, []string{hash},
-		in.PlanID, in.ExpiredAt, in.Remarks)
+	var users []CreatedUser
+	err = a.store.TxReadCommitted(ctx, func(tx *sql.Tx, q *db.Queries) error {
+		if err := a.lockStaffQuota(ctx, tx, q, operator, staffID, 1); err != nil {
+			return err
+		}
+		var createErr error
+		users, createErr = a.createUsersTx(ctx, tx, q, userCreateOptions{
+			ScopeStaffID: staffID, Source: ApprovalStaffCreate, Origin: "staff",
+			InviterID: &staffID, PlanID: in.PlanID, Period: in.Period, ApprovedBy: staffID,
+		}, []string{email}, []string{password}, []string{hash})
+		return createErr
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &users[0], nil
 }
 
-// staffBatchEmails validates and expands a numbered batch. The returned emails
-// are normalized and unique.
-func staffBatchEmails(in StaffBatchCreateInput) ([]string, error) {
-	prefix := strings.TrimSpace(in.EmailPrefix)
-	suffix := strings.TrimSpace(in.EmailSuffix)
+// StaffCreateUsers creates a crypto-random batch inside one transaction. Emails
+// are regenerated on collisions, individual passwords are random, and all
+// accounts share the same 100/day quota with single creation.
+func (a *Accounts) StaffCreateUsers(ctx context.Context, operator Actor, staffID int64, in StaffBatchCreateInput) (*StaffBatchCreateResult, error) {
+	if staffID <= 0 {
+		return nil, httpx.ErrUnauthorized
+	}
 	if in.Count < 1 || in.Count > StaffDailyUserLimit {
 		return nil, httpx.Invalidf("数量应在 1 到 %d 之间", StaffDailyUserLimit)
 	}
-	if prefix == "" {
-		return nil, httpx.Invalid("请填写邮箱前缀")
-	}
-	if suffix == "" {
-		return nil, httpx.Invalid("邮箱格式不正确")
-	}
-	if !strings.HasPrefix(suffix, "@") {
-		suffix = "@" + suffix
-	}
-	emails := make([]string, in.Count)
-	seen := make(map[string]struct{}, in.Count)
-	for i := range emails {
-		email, err := normalizeEmail(prefix + strconv.Itoa(i+1) + suffix)
-		if err != nil {
-			return nil, err
-		}
-		if _, exists := seen[email]; exists {
-			return nil, httpx.Invalid("邮箱格式不正确")
-		}
-		seen[email] = struct{}{}
-		emails[i] = email
-	}
-	return emails, nil
-}
-
-// StaffCreateUsers creates a numbered batch inside one transaction. If any
-// email exists, nothing is created. All accounts are counted against the same
-// 100/day quota as StaffCreateUser.
-func (a *Accounts) StaffCreateUsers(ctx context.Context, operator Actor, staffID int64, in StaffBatchCreateInput) ([]StaffCreatedUser, error) {
-	if staffID < 0 {
-		return nil, httpx.ErrUnauthorized
-	}
-	emails, err := staffBatchEmails(in)
+	suffix, err := normalizeEmailSuffix(in.EmailSuffix)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateStaffPlanID(in.PlanID); err != nil {
-		return nil, err
-	}
-	if in.ExpiredAt, err = normalizeExpiry(in.ExpiredAt); err != nil {
-		return nil, err
-	}
-	if err := normalizeRemarks(&in.Remarks); err != nil {
+	if err := validateStaffUserPlan(in.PlanID, in.Period); err != nil {
 		return nil, err
 	}
 	if in.Password != "" {
@@ -304,24 +270,10 @@ func (a *Accounts) StaffCreateUsers(ctx context.Context, operator Actor, staffID
 		}
 	}
 
-	var inviterID *int64
-	if staffID > 0 {
-		inviterID = &staffID
-	} else {
-		inviterID = in.InviterID
-	}
 	unlock := a.lockStaffCreation(staffID)
 	defer unlock()
 
-	taken, err := a.store.ExistingEmails(ctx, emails)
-	if err != nil {
-		return nil, err
-	}
-	if len(taken) > 0 {
-		return nil, httpx.Conflictf("%d 个邮箱已被使用，如 %s", len(taken), taken[0])
-	}
-
-	passwords := make([]string, len(emails))
+	passwords := make([]string, in.Count)
 	for i := range passwords {
 		if in.Password != "" {
 			passwords[i] = in.Password
@@ -338,52 +290,36 @@ func (a *Accounts) StaffCreateUsers(ctx context.Context, operator Actor, staffID
 		}
 		return nil, err
 	}
-	users, err := a.insertStaffUsers(limited, operator, staffID, inviterID, emails, passwords, hashes,
-		in.PlanID, in.ExpiredAt, in.Remarks)
+	var result *StaffBatchCreateResult
+	err = a.store.TxReadCommitted(limited, func(tx *sql.Tx, q *db.Queries) error {
+		if err := a.lockStaffQuota(ctx, tx, q, operator, staffID, in.Count); err != nil {
+			return err
+		}
+		emails, err := a.randomEmails(ctx, q, suffix, in.Count)
+		if err != nil {
+			return err
+		}
+		users, err := a.createUsersTx(ctx, tx, q, userCreateOptions{
+			ScopeStaffID: staffID, Source: ApprovalStaffCreate, Origin: "staff",
+			InviterID: &staffID, PlanID: in.PlanID, Period: in.Period, ApprovedBy: staffID,
+		}, emails, passwords, hashes)
+		if err != nil {
+			return err
+		}
+		used, err := countStaffUsersCreatedSince(ctx, tx, staffID, staffDayStart(time.Now()))
+		if err != nil {
+			return err
+		}
+		quota := StaffUserQuota{DailyLimit: StaffDailyUserLimit, UsedToday: int(used)}
+		quota.RemainingToday = max(0, quota.DailyLimit-quota.UsedToday)
+		result = &StaffBatchCreateResult{Items: users, Quota: quota}
+		return nil
+	})
 	if err != nil && limited.Err() != nil && ctx.Err() == nil {
 		return nil, httpx.New(http.StatusServiceUnavailable, "busy", "生成时间过长，没有创建任何用户，请减少数量后重试")
 	}
-	return users, err
-}
-
-// insertStaffUsers writes all accounts under the staff quota lock. It is
-// all-or-nothing: duplicate emails or a quota violation roll back the batch.
-func (a *Accounts) insertStaffUsers(ctx context.Context, operator Actor, staffID int64, inviterID *int64, emails, passwords, hashes []string,
-	planID *int64, expiredAt *time.Time, remarks string) ([]StaffCreatedUser, error) {
-	out := make([]StaffCreatedUser, len(emails))
-	err := a.store.TxReadCommitted(ctx, func(tx *sql.Tx, q *db.Queries) error {
-		if staffID > 0 {
-			if err := a.lockStaffQuota(ctx, tx, q, operator, staffID, len(emails)); err != nil {
-				return err
-			}
-			if planID != nil {
-				if err := staffPlanAllowed(ctx, tx, staffID, *planID); err != nil {
-					return err
-				}
-			}
-		} else {
-			if err := operator.confirm(ctx, q); err != nil {
-				return err
-			}
-			if inviterID != nil {
-				if err := validateStaffInviter(ctx, tx, *inviterID); err != nil {
-					return err
-				}
-			}
-		}
-		for i, email := range emails {
-			if _, err := a.insertUser(ctx, q, newUser{
-				Email: email, PasswordHash: hashes[i], IsAdmin: false,
-				PlanID: planID, ExpiredAt: expiredAt, InviterID: inviterID, Remarks: remarks,
-			}); err != nil {
-				return err
-			}
-			out[i] = StaffCreatedUser{Email: email, Password: passwords[i]}
-		}
-		return nil
-	})
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return result, nil
 }

@@ -143,6 +143,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 		return nil, err
 	}
 	orders := service.NewOrders(s, settings, resets, jobs)
+	accounts.Orders = orders
 	payments := service.NewPayments(s, settings, orders)
 	notices, knowledge := service.NewNotices(s), service.NewKnowledge(s, settings)
 	backups := service.NewBackups(settings)

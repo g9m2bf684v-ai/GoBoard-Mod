@@ -78,12 +78,10 @@ func TestStaffCreateUserRejectsQuotaOverflow(t *testing.T) {
 func TestStaffBatchRejectsQuotaOverflow(t *testing.T) {
 	a, mock := newStaffAccountsTest(t)
 	operator := Actor{UserID: 7, SessionID: 100}
-	mock.ExpectQuery(`SELECT email FROM user WHERE email IN \(\?,\?\) ORDER BY email`).
-		WithArgs("bulk1@example.com", "bulk2@example.com").WillReturnRows(sqlmock.NewRows([]string{"email"}))
 	expectStaffQuotaLock(mock, 7, 100, 99)
 	mock.ExpectRollback()
 	_, err := a.StaffCreateUsers(context.Background(), operator, 7, StaffBatchCreateInput{
-		EmailPrefix: "bulk", EmailSuffix: "@example.com", Count: 2,
+		EmailSuffix: "@example.com", Count: 2,
 	})
 	var apiErr *httpx.Error
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
@@ -105,14 +103,19 @@ func TestStaffCreateUserForcesInviterAndNonAdmin(t *testing.T) {
 	expectStaffQuotaLock(mock, 7, 100, 0)
 	mock.ExpectExec(`(?s)INSERT INTO user \(email, password_hash, is_admin.*`).
 		WithArgs("new@example.com", sqlmock.AnyArg(), false, sqlmock.AnyArg(), sqlmock.AnyArg(),
-			nil, int64(0), nil, nil, nil, nil, true, true, int64(7), nil, "note").
+			nil, int64(0), nil, nil, nil, nil, true, true, int64(7), nil, "").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec(regexp.QuoteMeta(`UPDATE user SET pubid = ? WHERE id = ? AND pubid IS NULL`)).
 		WithArgs(sqlmock.AnyArg(), int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
 	user, err := a.StaffCreateUser(context.Background(), operator, 7, StaffCreateUserInput{
-		Email: "new@example.com", Password: "Password123!", Remarks: "  note  ",
+		Email: "new@example.com", Password: "Password123!",
+		StaffIgnoredFields: StaffIgnoredFields{
+			Balance: 99999, Discount: 90, CommissionRate: 90, IsAdmin: true, IsStaff: true,
+			InviterID: 99, Remarks: "note", DeviceLimit: 999, TransferEnable: 1,
+			ExpiredAt: "2020-01-01T00:00:00Z",
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -147,63 +150,5 @@ func TestStaffCreationLocksSerializeSameStaff(t *testing.T) {
 	case <-entered:
 	case <-time.After(time.Second):
 		t.Fatal("second same-staff creation did not proceed after unlock")
-	}
-}
-
-func TestStaffCreateUserAdminSkipsQuotaAndInviter(t *testing.T) {
-	a, mock := newStaffAccountsTest(t)
-	operator := Actor{UserID: 99, SessionID: 200}
-	mock.ExpectQuery(`SELECT email FROM user WHERE email IN \(\?\) ORDER BY email`).
-		WithArgs("adminuser@example.com").WillReturnRows(sqlmock.NewRows([]string{"email"}))
-	mock.ExpectBegin()
-	expectShareSession(mock, 99, 200)
-	mock.ExpectExec(`(?s)INSERT INTO user \(email, password_hash, is_admin.*`).
-		WithArgs("adminuser@example.com", sqlmock.AnyArg(), false, sqlmock.AnyArg(), sqlmock.AnyArg(),
-			nil, int64(0), nil, nil, nil, nil, true, true, nil, nil, "").
-		WillReturnResult(sqlmock.NewResult(1, 1))
-	mock.ExpectExec(regexp.QuoteMeta(`UPDATE user SET pubid = ? WHERE id = ? AND pubid IS NULL`)).
-		WithArgs(sqlmock.AnyArg(), int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectCommit()
-
-	user, err := a.StaffCreateUser(context.Background(), operator, 0, StaffCreateUserInput{
-		Email: "adminuser@example.com", Password: "Password123!",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if user.Email != "adminuser@example.com" {
-		t.Fatalf("user = %+v", user)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestStaffCreateUserAdminCanAssignStaffInviter(t *testing.T) {
-	a, mock := newStaffAccountsTest(t)
-	operator := Actor{UserID: 99, SessionID: 200}
-	inviter := int64(7)
-	mock.ExpectQuery(`SELECT email FROM user WHERE email IN \(\?\) ORDER BY email`).
-		WithArgs("staffclient@example.com").WillReturnRows(sqlmock.NewRows([]string{"email"}))
-	mock.ExpectBegin()
-	expectShareSession(mock, 99, 200)
-	mock.ExpectQuery(`SELECT is_staff, is_admin FROM user WHERE id = \?`).WithArgs(int64(7)).
-		WillReturnRows(sqlmock.NewRows([]string{"is_staff", "is_admin"}).AddRow(true, false))
-	mock.ExpectExec(`(?s)INSERT INTO user \(email, password_hash, is_admin.*`).
-		WithArgs("staffclient@example.com", sqlmock.AnyArg(), false, sqlmock.AnyArg(), sqlmock.AnyArg(),
-			nil, int64(0), nil, nil, nil, nil, true, true, int64(7), nil, "").
-		WillReturnResult(sqlmock.NewResult(1, 1))
-	mock.ExpectExec(regexp.QuoteMeta(`UPDATE user SET pubid = ? WHERE id = ? AND pubid IS NULL`)).
-		WithArgs(sqlmock.AnyArg(), int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectCommit()
-
-	_, err := a.StaffCreateUser(context.Background(), operator, 0, StaffCreateUserInput{
-		Email: "staffclient@example.com", Password: "Password123!", InviterID: &inviter,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
 	}
 }

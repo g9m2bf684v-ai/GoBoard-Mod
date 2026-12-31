@@ -1,10 +1,11 @@
 import { Button } from "@goboard/shared/components/button"
 import { CopyButton } from "@goboard/shared/components/copy-button"
 import { Modal, ModalBody } from "@goboard/shared/components/dialog"
+import { OrderStatusBadge } from "@goboard/shared/components/order"
 import { t } from "@goboard/shared/lib/i18n"
 import { Download } from "lucide-react"
 
-import type { StaffCreatedUser } from "../api/staff"
+import { approvalSources, type StaffCreatedUser } from "../api/staff"
 import { copyAllUsers, downloadUsersCSV } from "../users-csv"
 
 export function CreatedUsersDialog({
@@ -42,6 +43,17 @@ export function CreatedUsersDialog({
                 <p className="font-mono text-sm break-all text-muted-foreground">
                   {user.password}
                 </p>
+                {user.order && (
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    <OrderStatusBadge status={user.order.status} />
+                    <span>
+                      {t("订单 #{{id}}", { id: user.order.id })}
+                    </span>
+                    {user.order.approval_source && (
+                      <span>{t(approvalSources[user.order.approval_source])}</span>
+                    )}
+                  </div>
+                )}
               </div>
               <CopyButton
                 iconOnly={users.length > 1}

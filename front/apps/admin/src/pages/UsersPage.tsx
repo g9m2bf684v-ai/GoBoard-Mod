@@ -175,7 +175,7 @@ export function UsersPage() {
             label={t("操作")}
             actions={[
               {
-                label: t("批量生成"),
+                label: t("批量生成用户"),
                 disabled: !plans.data,
                 onSelect: () => setDialog({ kind: "generate" }),
               },

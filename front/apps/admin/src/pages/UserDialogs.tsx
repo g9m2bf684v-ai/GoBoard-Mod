@@ -7,6 +7,7 @@ import {
 } from "@goboard/shared/components/dialog"
 import {
   CheckboxField,
+  DateTimeField,
   InputField,
   MoneyField,
   SelectField,
@@ -14,21 +15,24 @@ import {
 } from "@goboard/shared/components/fields"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { useQuery } from "@goboard/shared/hooks/use-query"
+import type { Period } from "@goboard/shared/lib/billing"
 import { t } from "@goboard/shared/lib/i18n"
 import { Money } from "@goboard/shared/lib/money"
 import { Traffic } from "@goboard/shared/lib/units"
 import { useState, type ReactNode } from "react"
 
-import { newRequestId } from "../api/client"
 import type { Plan } from "../api/plans"
 import {
   usersApi,
   type BalanceAccount,
   type CommissionMode,
+  type CreatedUser,
   type User,
   type UserDetail,
 } from "../api/users"
 import { AssignOrderDialog } from "./AssignOrderDialog"
+import { CreatedUsersDialog } from "./CreatedUsersDialog"
+import { PlanPeriodChoice } from "./PlanPeriodChoice"
 import { QuickExpiryField } from "./QuickExpiryField"
 import { ResetNoteField } from "./UserBatches"
 
@@ -157,32 +161,103 @@ function CreateDialog({
   onDone,
   onClose,
 }: DialogProps & { plans: Plan[] }) {
+  const [planId, setPlanId] = useState("")
+  const [period, setPeriod] = useState<Period | null>(null)
+  const [manualExpiry, setManualExpiry] = useState("")
+  const [created, setCreated] = useState<CreatedUser[]>()
+  const plan = plans.find((item) => String(item.id) === planId)
+  const missingDuration =
+    !!planId && period === null && manualExpiry === ""
+
+  if (created) {
+    return <CreatedUsersDialog users={created} onClose={onDone} />
+  }
+
   return (
     <FormModal
       title={t("新建用户")}
+      submitLabel={t("创建用户")}
+      submitDisabled={missingDuration}
       onClose={onClose}
       onSubmit={async (values) => {
-        await usersApi.create({
+        if (missingDuration) return
+        const result = await usersApi.create({
           email: values.text("email"),
           password: values.raw("password"),
-          plan_id: values.optionalNumber("plan_id"),
+          plan_id: planId ? Number(planId) : null,
+          period: manualExpiry ? null : period,
           expired_at: values.dateTime("expired_at"),
           inviter_email: values.text("inviter_email"),
           discount: values.optionalNumber("discount"),
           balance: values.cents("balance") ?? 0,
           remarks: values.text("remarks"),
         })
-        onDone()
+        setCreated([
+          {
+            email: result.email,
+            password: result.password,
+            order_id: result.order?.id,
+            order: result.order,
+          },
+        ])
       }}
     >
       <EmailField />
-      <PasswordField label={t("密码")} />
-      <PlanField plans={plans} />
-      <ExpiryField />
-      <MoneyField label={t("余额")} name="balance" />
-      <DiscountField />
-      <InviterField />
-      <RemarksField />
+      <PasswordField label={t("密码（留空自动生成）")} required={false} />
+      <SelectField
+        label={t("套餐", { context: "item" })}
+        name="plan_id"
+        value={planId}
+        onChange={(event) => {
+          setPlanId(event.target.value)
+          setPeriod(null)
+          setManualExpiry("")
+        }}
+      >
+        <option value="">{t("没有套餐")}</option>
+        {plans.map((plan) => (
+          <option key={plan.id} value={plan.id}>
+            {plan.name}
+          </option>
+        ))}
+      </SelectField>
+      {plan && (
+        <div className="grid content-start gap-2 sm:col-span-2">
+          <p className="text-sm font-medium">{t("套餐时长")}</p>
+          <PlanPeriodChoice
+            prices={plan.prices}
+            value={period}
+            onChange={(next) => {
+              setPeriod(next)
+              setManualExpiry("")
+            }}
+          />
+        </div>
+      )}
+      <details className="min-w-0 sm:col-span-2">
+        <summary className="cursor-pointer text-sm font-medium text-muted-foreground">
+          {t("高级选项")}
+        </summary>
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+          <MoneyField label={t("余额")} name="balance" />
+          <DiscountField />
+          <InviterField />
+          <DateTimeField
+            label={t("到期时间（手动）")}
+            name="expired_at"
+            value={manualExpiry}
+            onChange={(event) => {
+              const value = event.target.value
+              setManualExpiry(value)
+              if (value) setPeriod(null)
+            }}
+          />
+          <RemarksField />
+        </div>
+      </details>
+      <p className="text-xs wrap-anywhere text-muted-foreground sm:col-span-2">
+        {t("选择套餐时长后会立即创建并自动审批首单。")}
+      </p>
     </FormModal>
   )
 }
@@ -192,81 +267,89 @@ function GenerateDialog({
   onDone,
   onClose,
 }: DialogProps & { plans: Plan[] }) {
-  const [numbered, setNumbered] = useState(false)
-  const [shared, setShared] = useState(false)
-  const [requestId] = useState(newRequestId)
+  const [planId, setPlanId] = useState("")
+  const [period, setPeriod] = useState<Period | null>(null)
+  const [count, setCount] = useState(10)
+  const [created, setCreated] = useState<CreatedUser[]>()
+  const plan = plans.find((item) => String(item.id) === planId)
+  const invalid =
+    count < 1 || count > 1000 || (!!planId && period === null)
+
+  if (created) {
+    return <CreatedUsersDialog users={created} onClose={onDone} />
+  }
 
   return (
     <FormModal
       title={t("批量生成用户")}
-      submitLabel={t("生成并下载")}
+      submitLabel={t("生成用户")}
+      submitDisabled={invalid}
       onClose={onClose}
       onSubmit={async (values) => {
-        await usersApi.generate({
-          request_id: requestId,
-          numbered,
-          prefix: values.text("prefix"),
-          domain: values.text("domain"),
-          count: values.number("count"),
+        if (invalid) return
+        const suffix = values.text("email_suffix")
+        const result = await usersApi.batchCreate({
+          email_suffix:
+            suffix && !suffix.startsWith("@") ? `@${suffix}` : suffix,
+          count,
           password: values.raw("password"),
-          plan_id: values.optionalNumber("plan_id"),
-          expired_at: values.dateTime("expired_at"),
-          remarks: values.text("remarks"),
+          plan_id: planId ? Number(planId) : null,
+          period: planId ? period : null,
         })
-        onDone()
+        setCreated(result.items)
       }}
     >
       <InputField
-        label={t("数量")}
+        label={t("生成数量")}
         name="count"
         type="number"
         inputMode="numeric"
         min={1}
-        max={500}
-        defaultValue={10}
+        max={1000}
+        value={count}
+        onChange={(event) => setCount(Number(event.target.value))}
         required
-      />
-      <SelectField
-        label={t("邮箱格式")}
-        value={numbered ? "numbered" : "random"}
-        onChange={({ target }) => setNumbered(target.value === "numbered")}
-      >
-        <option value="random">{t("前缀 + 随机字符")}</option>
-        <option value="numbered">{t("前缀 + 序号")}</option>
-      </SelectField>
-      <InputField
-        label={numbered ? t("邮箱前缀") : t("邮箱前缀（选填）")}
-        name="prefix"
-        maxLength={40}
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        required={numbered}
       />
       <InputField
         label={t("邮箱后缀")}
-        name="domain"
-        placeholder="example.com"
+        name="email_suffix"
         autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
+        maxLength={120}
+        placeholder="@example.com"
         required
       />
-      <SelectField
-        label={t("密码设置")}
+      <InputField
         fieldClassName="sm:col-span-2"
-        value={shared ? "shared" : "random"}
-        onChange={({ target }) => setShared(target.value === "shared")}
+        label={t("密码（留空则每个用户随机生成）")}
+        name="password"
+        type="password"
+        autoComplete="new-password"
+        minLength={8}
+        maxLength={72}
+      />
+      <SelectField
+        label={t("套餐", { context: "item" })}
+        value={planId}
+        onChange={(event) => {
+          setPlanId(event.target.value)
+          setPeriod(null)
+        }}
       >
-        <option value="random">{t("每个用户随机生成")}</option>
-        <option value="shared">{t("使用统一密码")}</option>
+        <option value="">{t("没有套餐")}</option>
+        {plans.map((plan) => (
+          <option key={plan.id} value={plan.id}>
+            {plan.name}
+          </option>
+        ))}
       </SelectField>
-      {shared && <PasswordField label={t("统一密码")} />}
-      <PlanField plans={plans} />
-      <ExpiryField />
-      <RemarksField />
-      <p className="text-sm text-muted-foreground sm:col-span-2">
-        {t("密码只包含在下载的文件中，请妥善保存。")}
+      {plan && (
+        <div className="grid content-start gap-2 sm:col-span-2">
+          <p className="text-sm font-medium">{t("套餐时长")}</p>
+          <PlanPeriodChoice prices={plan.prices} value={period} onChange={setPeriod} />
+        </div>
+      )}
+      <p className="text-xs wrap-anywhere text-muted-foreground sm:col-span-2">
+        {t("邮箱由系统随机生成；选择套餐后会立即创建并自动审批首单。密码只在生成后显示一次。")}
       </p>
     </FormModal>
   )
@@ -567,7 +650,13 @@ function EmailField({ email }: { email?: string }) {
   )
 }
 
-function PasswordField({ label }: { label: string }) {
+function PasswordField({
+  label,
+  required = true,
+}: {
+  label: string
+  required?: boolean
+}) {
   return (
     <InputField
       fieldClassName="sm:col-span-2"
@@ -577,7 +666,7 @@ function PasswordField({ label }: { label: string }) {
       autoComplete="new-password"
       minLength={8}
       maxLength={72}
-      required
+      required={required}
     />
   )
 }

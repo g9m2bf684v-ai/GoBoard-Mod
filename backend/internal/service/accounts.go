@@ -24,6 +24,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"goboard/internal/auth"
+	"goboard/internal/billing"
 	"goboard/internal/httpx"
 	"goboard/internal/ratelimit"
 	"goboard/internal/store"
@@ -43,6 +44,12 @@ type Accounts struct {
 	// Devices 与 LoginObserver 由 API 启动时注入；nil 时功能关闭，便于测试和命令行。
 	Devices       DeviceRegistrar
 	LoginObserver LoginObserver
+	// Orders is injected after construction and used when creating a user with
+	// a plan and period creates the first paid/activated order in the same tx.
+	Orders *Orders
+	// orderAssignTx is an internal test seam; production leaves it nil and
+	// uses Orders.assignOrderTx.
+	orderAssignTx func(context.Context, *sql.Tx, *db.Queries, assignOrderSpec) (string, *CreatedOrderInfo, error)
 
 	// bcrypt 是 CPU 密集操作，限制并发避免登录请求占满所有核心
 	hashSlots chan struct{}
@@ -339,10 +346,11 @@ func (a *Accounts) CreateAdmin(ctx context.Context, email string) (password stri
 }
 
 type CreateUserInput struct {
-	Email     string     `json:"email"`
-	Password  string     `json:"password"`
-	PlanID    *int64     `json:"plan_id"`
-	ExpiredAt *time.Time `json:"expired_at"`
+	Email     string         `json:"email"`
+	Password  string         `json:"password"`
+	PlanID    *int64         `json:"plan_id"`
+	Period    billing.Period `json:"period"`
+	ExpiredAt *time.Time     `json:"expired_at"`
 	// InviterEmail 为空表示没有邀请人
 	InviterEmail string `json:"inviter_email"`
 	Discount     *int32 `json:"discount"`
@@ -350,48 +358,88 @@ type CreateUserInput struct {
 	Remarks      string `json:"remarks"`
 }
 
-// Create 由管理员 operator 新建用户。
-func (a *Accounts) Create(ctx context.Context, operator Actor, in CreateUserInput) (int64, error) {
+// UserCreationResult is the one-time credential and optional auto-created
+// order returned by the Admin user-creation endpoint.
+type UserCreationResult struct {
+	UserID   int64
+	Email    string
+	Password string
+	Order    *CreatedOrderInfo
+}
+
+// Create 由管理员 operator 新建用户，并返回创建结果。密码留空时自动生成。
+// 选择套餐周期时，会在同一事务里创建并自动审批/开通用该套餐的首单。
+func (a *Accounts) CreateDetailed(ctx context.Context, operator Actor, in CreateUserInput) (*UserCreationResult, error) {
 	email, err := normalizeEmail(in.Email)
 	if err != nil {
-		return 0, err
+		return nil, err
+	}
+	if err := userPlanPeriodValid(in.PlanID, in.Period); err != nil {
+		return nil, err
+	}
+	autoOrder := in.PlanID != nil && in.Period != ""
+	if autoOrder {
+		// A quick duration and a manual expiry are mutually exclusive; the
+		// order cycle is authoritative when both are sent.
+		in.ExpiredAt = nil
 	}
 	if in.ExpiredAt, err = normalizeExpiry(in.ExpiredAt); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if err := validatePercent("专属折扣", in.Discount); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if err := normalizeRemarks(&in.Remarks); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if in.Balance < 0 || in.Balance > maxBalance {
-		return 0, errBalanceRange
+		return nil, errBalanceRange
 	}
-	hash, err := a.hash(ctx, in.Password)
+	password := in.Password
+	if password == "" {
+		password = staffPassword()
+	}
+	hash, err := a.hash(ctx, password)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	var id int64
-	err = a.store.Tx(ctx, func(_ *sql.Tx, q *db.Queries) error {
-		user := newUser{
-			Email: email, PasswordHash: hash, PlanID: in.PlanID, ExpiredAt: in.ExpiredAt, Discount: in.Discount, Remarks: in.Remarks,
-		}
-		if user.InviterID, err = resolveInviter(ctx, q, 0, in.InviterEmail); err != nil {
-			return err
-		}
-		if id, err = a.insertUser(ctx, q, user); err != nil {
-			return err
-		}
-		// 计算密码哈希可能等待数秒
+	var out *UserCreationResult
+	err = a.store.Tx(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		if err := operator.confirm(ctx, q); err != nil {
 			return err
 		}
-		return BalanceChange{
-			UserID: id, Account: AccountBalance, Kind: BalanceByAdmin, Amount: in.Balance, OperatorID: &operator.UserID,
-		}.Apply(ctx, q)
+		inviterID, err := resolveInviter(ctx, q, 0, in.InviterEmail)
+		if err != nil {
+			return err
+		}
+		users, err := a.createUsersTx(ctx, tx, q, userCreateOptions{
+			Source: ApprovalAdminCreate, Origin: "admin", InviterID: inviterID,
+			PlanID: in.PlanID, Period: in.Period, ExpiredAt: in.ExpiredAt,
+			Remarks: in.Remarks, Balance: in.Balance, Discount: in.Discount,
+			ApprovedBy: operator.UserID,
+		}, []string{email}, []string{password}, []string{hash})
+		if err != nil {
+			return err
+		}
+		out = &UserCreationResult{
+			UserID: users[0].UserID, Email: email, Password: password, Order: users[0].Order,
+		}
+		return nil
 	})
-	return id, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Create keeps the historical integer-returning signature for callers that
+// only need the user ID.
+func (a *Accounts) Create(ctx context.Context, operator Actor, in CreateUserInput) (int64, error) {
+	out, err := a.CreateDetailed(ctx, operator, in)
+	if err != nil {
+		return 0, err
+	}
+	return out.UserID, nil
 }
 
 type newUser struct {

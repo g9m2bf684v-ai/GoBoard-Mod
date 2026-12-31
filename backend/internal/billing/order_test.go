@@ -1,6 +1,9 @@
 package billing
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestUpgradeCreditIsCappedAndNoRefund(t *testing.T) {
 	a := NewAmounts(10000, 0, nil, 15000, 0)
@@ -17,5 +20,20 @@ func TestUpgradeCreditIsCappedAndNoRefund(t *testing.T) {
 	c := NewAmounts(10000, 0, nil, 0, 20000)
 	if c.Total != 0 || c.Balance != 10000 || c.SurplusCredit != 0 {
 		t.Fatalf("balance = %+v", c)
+	}
+}
+
+func TestWeeklyPeriodAddsSevenDays(t *testing.T) {
+	if !Weekly.Valid() {
+		t.Fatal("weekly period must be valid")
+	}
+	start := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	got := AddPeriod(start, Weekly)
+	want := start.Add(7 * 24 * time.Hour)
+	if !got.Equal(want) {
+		t.Fatalf("weekly add = %s, want %s", got, want)
+	}
+	if Weekly.Months() != 0 {
+		t.Fatalf("weekly months = %d", Weekly.Months())
 	}
 }

@@ -1,10 +1,7 @@
 import { FormModal } from "@goboard/shared/components/dialog"
-import {
-  DateTimeField,
-  InputField,
-  SelectField,
-} from "@goboard/shared/components/fields"
+import { InputField, SelectField } from "@goboard/shared/components/fields"
 import { useQuery } from "@goboard/shared/hooks/use-query"
+import type { Period } from "@goboard/shared/lib/billing"
 import { t } from "@goboard/shared/lib/i18n"
 import { useState } from "react"
 
@@ -13,6 +10,7 @@ import {
   type PlanOption,
   type StaffCreatedUser,
 } from "../api/staff"
+import { PlanPeriodChoice } from "../plan-period-choice"
 
 export function BatchCreateUsersDialog({
   plans,
@@ -25,7 +23,9 @@ export function BatchCreateUsersDialog({
 }) {
   const quota = useQuery((signal) => staffApi.userQuota(signal), "")
   const [planId, setPlanId] = useState("")
+  const [period, setPeriod] = useState<Period | null>(null)
   const [count, setCount] = useState(10)
+  const plan = plans.find((item) => String(item.id) === planId)
   const remaining = quota.data?.remaining_today ?? 0
   const invalid =
     !quota.data ||
@@ -33,7 +33,8 @@ export function BatchCreateUsersDialog({
     remaining <= 0 ||
     count < 1 ||
     count > 100 ||
-    count > remaining
+    count > remaining ||
+    (!!planId && period === null)
 
   return (
     <FormModal
@@ -43,16 +44,16 @@ export function BatchCreateUsersDialog({
       onClose={onClose}
       onSubmit={async (values) => {
         if (invalid) return
-        const users = await staffApi.createUsersBatch({
-          email_prefix: values.text("email_prefix"),
-          email_suffix: values.text("email_suffix"),
+        const suffix = values.text("email_suffix")
+        const result = await staffApi.createUsersBatch({
+          email_suffix:
+            suffix && !suffix.startsWith("@") ? `@${suffix}` : suffix,
           count,
           password: values.raw("password"),
           plan_id: planId ? Number(planId) : null,
-          expired_at: values.dateTime("expired_at"),
-          remarks: values.text("remarks"),
+          period: planId ? period : null,
         })
-        onCreated(users)
+        onCreated(result.items)
       }}
     >
       <div className="rounded-lg border bg-muted/30 p-3 text-sm sm:col-span-2">
@@ -74,14 +75,7 @@ export function BatchCreateUsersDialog({
         </p>
       </div>
       <InputField
-        label={t("邮箱前缀")}
-        name="email_prefix"
-        autoComplete="off"
-        maxLength={120}
-        placeholder="user"
-        required
-      />
-      <InputField
+        fieldClassName="sm:col-span-2"
         label={t("邮箱后缀")}
         name="email_suffix"
         autoComplete="off"
@@ -111,21 +105,30 @@ export function BatchCreateUsersDialog({
       <SelectField
         label={t("套餐", { context: "item" })}
         value={planId}
-        onChange={(event) => setPlanId(event.target.value)}
+        onChange={(event) => {
+          setPlanId(event.target.value)
+          setPeriod(null)
+        }}
       >
-        <option value="">{t("暂不分配套餐")}</option>
+        <option value="">{t("没有套餐")}</option>
         {plans.map((plan) => (
           <option key={plan.id} value={plan.id}>
             {plan.name}
           </option>
         ))}
       </SelectField>
-      <DateTimeField
-        label={t("到期时间（留空为长期有效）")}
-        name="expired_at"
-      />
+      {plan && (
+        <div className="grid content-start gap-2 sm:col-span-2">
+          <p className="text-sm font-medium">{t("套餐时长")}</p>
+          <PlanPeriodChoice
+            prices={plan.prices}
+            value={period}
+            onChange={setPeriod}
+          />
+        </div>
+      )}
       <p className="text-xs wrap-anywhere text-muted-foreground sm:col-span-2">
-        {t("邮箱按“前缀 + 序号 + 后缀”生成，例如 user1@example.com。密码只在生成后显示一次，请立即保存。")}
+        {t("邮箱由系统随机生成，密码只在生成后显示一次，请立即保存。选择套餐后会立即创建并自动审批首单。")}
       </p>
     </FormModal>
   )

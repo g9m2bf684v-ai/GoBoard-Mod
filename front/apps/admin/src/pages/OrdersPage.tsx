@@ -13,9 +13,14 @@ import { orderTypeNames, periodNames } from "@goboard/shared/lib/billing"
 import { t } from "@goboard/shared/lib/i18n"
 import { useState } from "react"
 
-import { approvalSources, commissionStatuses, ordersApi } from "../api/orders"
+import {
+  approvalSourceFilters,
+  commissionStatuses,
+  ordersApi,
+} from "../api/orders"
 import { paymentsApi } from "../api/payments"
 import { plansApi } from "../api/plans"
+import { staffApi } from "../api/staff"
 import { useListParams } from "../use-list-params"
 import { AssignOrderDialog } from "./AssignOrderDialog"
 import { OrderList } from "./OrderList"
@@ -31,6 +36,7 @@ export function OrdersPage() {
     plan_id: param("plan_id"),
     payment_id: param("payment_id"),
     user_id: param("user_id"),
+    staff_id: param("staff_id"),
     inviter: param("inviter"),
     has_commission: param("has_commission"),
     commission_status: param("commission_status"),
@@ -40,6 +46,7 @@ export function OrdersPage() {
   }
   const plans = useQuery((signal) => plansApi.list(signal))
   const payments = useQuery((signal) => paymentsApi.list(signal))
+  const staff = useQuery((signal) => staffApi.list(signal))
   const [assigning, setAssigning] = useState(false)
   const { pending: exporting, run: runExport } = useAction()
   // 分配订单后递增，使列表重新读取
@@ -104,6 +111,7 @@ export function OrdersPage() {
             filter.period,
             filter.plan_id,
             filter.payment_id,
+            filter.staff_id,
             filter.inviter,
             filter.from,
             filter.to,
@@ -165,11 +173,32 @@ export function OrdersPage() {
           t("佣金状态"),
           translated(commissionStatuses)
         )}
-        {menu(
-          "approval_source",
-          t("审批来源"),
-          translated(approvalSources)
-        )}
+        <SelectField
+          label={t("选择员工")}
+          value={filter.staff_id}
+          onChange={({ target }) => setFilter("staff_id", target.value)}
+        >
+          <option value="">{t("全部员工")}</option>
+          {(staff.data ?? []).map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.email}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label={t("审批来源 / 导出范围")}
+          value={filter.approval_source}
+          onChange={({ target }) =>
+            setFilter("approval_source", target.value)
+          }
+        >
+          <option value="">{t("全部订单")}</option>
+          {Object.entries(approvalSourceFilters).map(([value, label]) => (
+            <option key={value} value={value}>
+              {t(label)}
+            </option>
+          ))}
+        </SelectField>
         <SearchForm
           landmark={false}
           className="col-span-2"

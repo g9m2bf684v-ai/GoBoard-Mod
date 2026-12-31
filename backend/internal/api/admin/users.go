@@ -181,11 +181,37 @@ func (h *Handler) createUser(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, err := h.Accounts.Create(c.Request.Context(), session.ActorOf(c), in)
+	result, err := h.Accounts.CreateDetailed(c.Request.Context(), session.ActorOf(c), in)
 	if err != nil {
 		return nil, err
 	}
-	return h.userByID(c, id)
+	detailAny, err := h.userByID(c, result.UserID)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		userDetail
+		Password string                    `json:"password"`
+		Order    *service.CreatedOrderInfo `json:"order,omitempty"`
+	}{detailAny.(userDetail), result.Password, result.Order}, nil
+}
+
+func (h *Handler) batchCreateUsers(c *gin.Context) (any, error) {
+	in, err := httpx.Bind[service.AdminBatchCreateInput](c)
+	if err != nil {
+		return nil, err
+	}
+	httpx.AllowSlow(c, service.GenerateTimeout+30*time.Second)
+	users, err := h.Accounts.AdminBatchCreateUsers(c.Request.Context(), session.ActorOf(c), in)
+	if err != nil {
+		return nil, err
+	}
+	c.Header("Cache-Control", "no-store")
+	return gin.H{"items": users}, nil
+}
+
+func (h *Handler) listStaffOptions(c *gin.Context) (any, error) {
+	return h.Accounts.StaffOptions(c.Request.Context())
 }
 
 func (h *Handler) generateUsers(c *gin.Context) (any, error) {

@@ -16,12 +16,7 @@ import (
 
 type Handler struct {
 	Audience auth.Audience
-	// Audiences optionally widens the accepted token audiences. The matched
-	// audience is stored per request and used by session/password operations.
-	// Admin may use the Staff API in full-scope mode, but Staff tokens can
-	// never enter the Admin API.
-	Audiences []auth.Audience
-	Accounts  *service.Accounts
+	Accounts *service.Accounts
 }
 
 const (
@@ -40,35 +35,23 @@ func (h *Handler) Require(c *gin.Context) {
 		httpx.Abort(c, httpx.ErrUnauthorized)
 		return
 	}
-	audiences := h.Audiences
-	if len(audiences) == 0 {
-		audiences = []auth.Audience{h.Audience}
-	}
-	var claims auth.Claims
-	var audience auth.Audience
-	for _, candidate := range audiences {
-		got, err := h.Accounts.Claims(candidate, token)
-		if err == nil {
-			claims, audience = got, candidate
-			break
-		}
-	}
-	if audience == "" {
-		httpx.Abort(c, httpx.ErrUnauthorized)
+	claims, err := h.Accounts.Claims(h.Audience, token)
+	if err != nil {
+		httpx.Abort(c, err)
 		return
 	}
 	if err := httpx.ReadBody(c); err != nil {
 		httpx.Abort(c, err)
 		return
 	}
-	user, err := h.Accounts.Verify(c.Request.Context(), audience, claims, c.ClientIP())
+	user, err := h.Accounts.Verify(c.Request.Context(), h.Audience, claims, c.ClientIP())
 	if err != nil {
 		httpx.Abort(c, err)
 		return
 	}
 	c.Set(userKey, user)
 	c.Set(sessionKey, claims.SessionID)
-	c.Set(audienceKey, string(audience))
+	c.Set(audienceKey, string(h.Audience))
 }
 
 // Current 返回当前登录的账号，只能在 Require 保护的处理函数里调用。

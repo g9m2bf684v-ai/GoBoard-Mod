@@ -13,6 +13,7 @@ import (
 type Period string
 
 const (
+	Weekly      Period = "weekly"
 	Monthly     Period = "monthly"
 	Quarterly   Period = "quarterly"
 	HalfYearly  Period = "half_yearly"
@@ -27,7 +28,7 @@ const (
 
 func (p Period) Valid() bool {
 	switch p {
-	case Monthly, Quarterly, HalfYearly, Yearly, TwoYearly, ThreeYearly, Onetime, ResetTraffic:
+	case Weekly, Monthly, Quarterly, HalfYearly, Yearly, TwoYearly, ThreeYearly, Onetime, ResetTraffic:
 		return true
 	default:
 		return false

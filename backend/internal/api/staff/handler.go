@@ -10,6 +10,7 @@ import (
 
 	"goboard/internal/api/session"
 	"goboard/internal/auth"
+	"goboard/internal/billing"
 	"goboard/internal/device"
 	"goboard/internal/httpx"
 	"goboard/internal/online"
@@ -31,13 +32,7 @@ type Handler struct {
 }
 
 func (h *Handler) Register(r *gin.RouterGroup) {
-	s := &session.Handler{
-		Audience: auth.AudienceStaff,
-		// Admin tokens may use the Staff API with full scope. A Staff token
-		// can never authenticate to the Admin API (audience is checked there).
-		Audiences: []auth.Audience{auth.AudienceStaff, auth.AudienceAdmin},
-		Accounts:  h.Accounts,
-	}
+	s := &session.Handler{Audience: auth.AudienceStaff, Accounts: h.Accounts}
 	r.POST("/auth/login", httpx.Handler(s.Login).Gin)
 	private := r.Group("", s.Require)
 	private.GET("/profile", httpx.Handler(s.Profile).Gin)
@@ -76,13 +71,9 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.GET("/sub-sites", httpx.Handler(h.listSubSites).Gin)
 }
 
-// staffScope returns the inviter scope used by staff-facing services. Zero is
-// the explicit Admin full-scope sentinel: it disables inviter filters while
-// still excluding administrator and staff accounts from customer views.
+// staffScope is the authenticated Staff account ID. The Staff API is never
+// reachable with an Admin token, so every query remains inviter-scoped.
 func staffScope(c *gin.Context) int64 {
-	if session.IsAdmin(c) {
-		return 0
-	}
 	return session.Current(c).ID
 }
 
@@ -241,21 +232,15 @@ func (h *Handler) kickDevice(c *gin.Context) (any, error) {
 }
 
 type planOption struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID     int64          `json:"id"`
+	Name   string         `json:"name"`
+	Prices billing.Prices `json:"prices"`
 }
 
 func (h *Handler) createUser(c *gin.Context) (any, error) {
 	in, err := httpx.Bind[service.StaffCreateUserInput](c)
 	if err != nil {
 		return nil, err
-	}
-	if session.IsAdmin(c) && in.InviterID != nil {
-		inviterID, resolveErr := h.Accounts.ResolveUserID(c.Request.Context(), *in.InviterID)
-		if resolveErr != nil {
-			return nil, httpx.Invalid("邀请人不存在")
-		}
-		in.InviterID = &inviterID
 	}
 	staffID := staffScope(c)
 	user, err := h.Accounts.StaffCreateUser(c.Request.Context(), session.ActorOf(c), staffID, in)
@@ -271,20 +256,13 @@ func (h *Handler) createUsersBatch(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if session.IsAdmin(c) && in.InviterID != nil {
-		inviterID, resolveErr := h.Accounts.ResolveUserID(c.Request.Context(), *in.InviterID)
-		if resolveErr != nil {
-			return nil, httpx.Invalid("邀请人不存在")
-		}
-		in.InviterID = &inviterID
-	}
 	httpx.AllowSlow(c, service.GenerateTimeout+10*time.Second)
-	users, err := h.Accounts.StaffCreateUsers(c.Request.Context(), session.ActorOf(c), staffScope(c), in)
+	result, err := h.Accounts.StaffCreateUsers(c.Request.Context(), session.ActorOf(c), staffScope(c), in)
 	if err != nil {
 		return nil, err
 	}
 	c.Header("Cache-Control", "no-store")
-	return users, nil
+	return result, nil
 }
 
 func (h *Handler) userQuota(c *gin.Context) (any, error) {
@@ -351,7 +329,7 @@ func (h *Handler) listPlans(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if h.SubSites != nil && !session.IsAdmin(c) {
+	if h.SubSites != nil {
 		sites, siteErr := h.SubSites.ForStaff(c.Request.Context(), staffScope(c))
 		if siteErr != nil {
 			return nil, siteErr
@@ -376,7 +354,7 @@ func (h *Handler) listPlans(c *gin.Context) (any, error) {
 	}
 	out := make([]planOption, len(offers))
 	for i, offer := range offers {
-		out[i] = planOption{ID: offer.ID, Name: offer.Name}
+		out[i] = planOption{ID: offer.ID, Name: offer.Name, Prices: offer.Prices}
 	}
 	return out, nil
 }
@@ -500,15 +478,13 @@ func (h *Handler) listCommissions(c *gin.Context) (any, error) {
 }
 
 type withdrawal struct {
-	ID       int64  `json:"id"`
-	Amount   int64  `json:"amount"`
-	Method   string `json:"method"`
-	Account  string `json:"account"`
-	Status   string `json:"status"`
-	Note     string `json:"note"`
-	TicketID int64  `json:"ticket_id"`
-	// Email is populated for the Admin full-scope list.
-	Email      string     `json:"email,omitempty"`
+	ID         int64      `json:"id"`
+	Amount     int64      `json:"amount"`
+	Method     string     `json:"method"`
+	Account    string     `json:"account"`
+	Status     string     `json:"status"`
+	Note       string     `json:"note"`
+	TicketID   int64      `json:"ticket_id"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ReviewedAt *time.Time `json:"reviewed_at"`
 }
@@ -518,25 +494,13 @@ func (h *Handler) listWithdrawals(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if session.IsAdmin(c) {
-		rows, total, err := h.Withdrawals.List(c.Request.Context(), "", "", page)
-		if err != nil {
-			return nil, err
-		}
-		items := make([]withdrawal, len(rows))
-		for i := range rows {
-			r := &rows[i].Withdrawal
-			items[i] = withdrawal{r.ID, r.Amount, r.Method, r.Account, r.Status, r.Note, r.TicketID, rows[i].Email, r.CreatedAt, r.ReviewedAt}
-		}
-		return httpx.List[withdrawal]{Items: items, Total: total}, nil
-	}
 	rows, total, err := h.Withdrawals.Own(c.Request.Context(), session.Current(c).ID, page)
 	if err != nil {
 		return nil, err
 	}
 	items := make([]withdrawal, len(rows))
 	for i, r := range rows {
-		items[i] = withdrawal{r.ID, r.Amount, r.Method, r.Account, r.Status, r.Note, r.TicketID, "", r.CreatedAt, r.ReviewedAt}
+		items[i] = withdrawal{r.ID, r.Amount, r.Method, r.Account, r.Status, r.Note, r.TicketID, r.CreatedAt, r.ReviewedAt}
 	}
 	return httpx.List[withdrawal]{Items: items, Total: total}, nil
 }

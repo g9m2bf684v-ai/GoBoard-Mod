@@ -286,7 +286,7 @@ func (o *Orders) Assign(ctx context.Context, operator Actor, in AssignInput) (or
 		return "", err
 	}
 	var autoApproveID int64
-	err = o.store.TxReadCommitted(ctx, func(_ *sql.Tx, q *db.Queries) error {
+	err = o.store.TxReadCommitted(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		user, err := LockUserForPlan(ctx, q, target.ID, in.PlanID)
 		if err != nil {
 			return notFound(err)
@@ -315,13 +315,20 @@ func (o *Orders) Assign(ctx context.Context, operator Actor, in AssignInput) (or
 		if orderNo, err = o.save(ctx, q, quote, ""); err != nil {
 			return err
 		}
+		saved, err := q.OrderByNo(ctx, orderNo)
+		if err != nil {
+			return err
+		}
 		if in.AutoApprove {
-			saved, err := q.OrderByNo(ctx, orderNo)
-			if err != nil {
-				return err
-			}
 			autoApproveID = saved.ID
 			if err := o.approveAdminOrder(ctx, q, &saved); err != nil {
+				return err
+			}
+			if err := setOrderApprovedBy(ctx, tx, saved.ID, operator.UserID); err != nil {
+				return err
+			}
+		} else if in.TotalAmount == 0 {
+			if err := setOrderApprovedBy(ctx, tx, saved.ID, operator.UserID); err != nil {
 				return err
 			}
 		}
@@ -634,7 +641,7 @@ func (o *Orders) process(ctx context.Context, q *db.Queries, id int64, paymentID
 
 // MarkPaid 由管理员确认已在线下收款。
 func (o *Orders) MarkPaid(ctx context.Context, operator Actor, id int64) error {
-	return o.store.TxReadCommitted(ctx, func(_ *sql.Tx, q *db.Queries) error {
+	return o.store.TxReadCommitted(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		if _, err := o.lockUser(ctx, q, id); err != nil {
 			return err
 		}
@@ -654,7 +661,10 @@ func (o *Orders) MarkPaid(ctx context.Context, operator Actor, id int64) error {
 		if err != nil {
 			return err
 		}
-		return o.process(ctx, q, id, nil, 0, string(ApprovalAdminApprove))
+		if err := o.process(ctx, q, id, nil, 0, string(ApprovalAdminApprove)); err != nil {
+			return err
+		}
+		return setOrderApprovedBy(ctx, tx, id, operator.UserID)
 	})
 }
 
@@ -743,7 +753,7 @@ func (o *Orders) RetryStuck(ctx context.Context, now time.Time) error {
 
 // addPeriod 返回从 from 起经过一个周期后的时间，按服务器时区计算月份。
 func addPeriod(from time.Time, period billing.Period) *time.Time {
-	at := billing.AddMonths(from.Local(), period.Months()).UTC().Truncate(time.Second)
+	at := billing.AddPeriod(from.Local(), period).UTC().Truncate(time.Second)
 	return &at
 }
 

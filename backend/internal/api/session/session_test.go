@@ -31,7 +31,7 @@ func newAuthTestAccounts(t *testing.T) (*service.Accounts, *auth.Tokens, sqlmock
 	return accounts, tokens, mock
 }
 
-func TestRequireAcceptsAdminTokenOnStaffAudienceRoute(t *testing.T) {
+func TestRequireRejectsAdminTokenOnStaffRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	accounts, tokens, mock := newAuthTestAccounts(t)
 	token, err := tokens.Issue(auth.AudienceAdmin, auth.Claims{
@@ -40,26 +40,26 @@ func TestRequireAcceptsAdminTokenOnStaffAudienceRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mock.ExpectQuery(`(?s)SELECT user\.id, user\.email, user\.password_hash.*FROM session\s+JOIN user ON user\.id = session\.user_id\s+WHERE session\.id = \? AND session\.audience = \? AND session\.expires_at > \?`).
-		WithArgs(int64(200), "admin", sqlmock.AnyArg()).
-		WillReturnRows(sessionUserRow(t, true))
-
-	h := &Handler{Accounts: accounts, Audiences: []auth.Audience{auth.AudienceStaff, auth.AudienceAdmin}}
+	h := &Handler{Accounts: accounts, Audience: auth.AudienceStaff}
 	r := gin.New()
-	r.GET("/staff-only", h.Require, func(c *gin.Context) { c.Status(http.StatusNoContent) })
-	req := httptest.NewRequest(http.MethodGet, "/staff-only", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("admin on widened staff route: %d %s", rec.Code, rec.Body.String())
+	for _, path := range []string{"/api/v1/staff/users", "/api/v1/staff/users/batch", "/api/v1/staff/orders"} {
+		r.GET(path, h.Require, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	}
+	for _, path := range []string{"/api/v1/staff/users", "/api/v1/staff/users/batch", "/api/v1/staff/orders"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("admin on %s: %d %s", path, rec.Code, rec.Body.String())
+		}
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestRequireRejectsStaffTokenOnAdminOnlyRoute(t *testing.T) {
+func TestRequireRejectsStaffTokenOnAdminRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	accounts, tokens, mock := newAuthTestAccounts(t)
 	token, err := tokens.Issue(auth.AudienceStaff, auth.Claims{
@@ -68,35 +68,21 @@ func TestRequireRejectsStaffTokenOnAdminOnlyRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Handler{Accounts: accounts, Audiences: []auth.Audience{auth.AudienceAdmin}}
+	h := &Handler{Accounts: accounts, Audience: auth.AudienceAdmin}
 	r := gin.New()
-	r.GET("/admin-only", h.Require, func(c *gin.Context) { c.Status(http.StatusNoContent) })
-	req := httptest.NewRequest(http.MethodGet, "/admin-only", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("staff on admin route: %d %s", rec.Code, rec.Body.String())
+	for _, path := range []string{"/api/v1/admin/users", "/api/v1/admin/users/batch", "/api/v1/admin/orders/export"} {
+		r.GET(path, h.Require, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	}
+	for _, path := range []string{"/api/v1/admin/users", "/api/v1/admin/users/batch", "/api/v1/admin/orders/export"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("staff on %s: %d %s", path, rec.Code, rec.Body.String())
+		}
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func sessionUserRow(t *testing.T, admin bool) *sqlmock.Rows {
-	t.Helper()
-	now := time.Now().UTC().Truncate(time.Second)
-	columns := make([]string, 40)
-	for i := range columns {
-		columns[i] = "c"
-	}
-	return sqlmock.NewRows(columns).AddRow(
-		int64(99), "admin@example.com", "hash", int32(1), int32(1), admin, false,
-		"uuid", "token", nil, int64(0), int64(0), int64(0), nil,
-		nil, nil, nil, now, now, int64(0),
-		int64(0), nil, "system", nil, nil,
-		nil, "", true, true, nil, nil,
-		int32(0), nil, nil, int64(0), int32(0),
-		nil, nil, nil, now,
-	)
 }

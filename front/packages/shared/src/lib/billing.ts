@@ -1,6 +1,7 @@
 import { msg } from "./i18n"
 
 export type Period =
+  | "weekly"
   | "monthly"
   | "quarterly"
   | "half_yearly"
@@ -11,6 +12,7 @@ export type Period =
   | "reset_traffic"
 
 export const periodNames: Record<Period, string> = {
+  weekly: msg("1周"),
   monthly: msg("月付"),
   quarterly: msg("季付"),
   half_yearly: msg("半年付"),
@@ -23,6 +25,26 @@ export const periodNames: Record<Period, string> = {
 
 // 按显示顺序排列
 export const periods = Object.keys(periodNames) as Period[]
+
+// 新用户/批量生成时的快捷时长名称。订单和套餐列表仍使用 periodNames。
+export const durationNames: Partial<Record<Period, string>> = {
+  weekly: msg("1周"),
+  monthly: msg("1个月"),
+  quarterly: msg("3个月"),
+  half_yearly: msg("6个月"),
+  yearly: msg("12个月"),
+  onetime: msg("长期有效"),
+}
+
+// 快捷时长按钮的顺序；没有配置价格的周期由界面过滤。
+export const durationPeriods: Period[] = [
+  "weekly",
+  "monthly",
+  "quarterly",
+  "half_yearly",
+  "yearly",
+  "onetime",
+]
 
 // 单位分，没有的周期不出售
 export type Prices = Partial<Record<Period, number>>

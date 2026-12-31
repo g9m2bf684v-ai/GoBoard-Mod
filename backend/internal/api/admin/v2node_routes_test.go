@@ -49,6 +49,8 @@ func TestV2NodeRoutesRegister(t *testing.T) {
 		"GET /api/v1/admin/plugins":                       true,
 		"POST /api/v1/admin/plugins/webhook/test":         true,
 		"GET /api/v1/admin/devices":                       true,
+		"POST /api/v1/admin/users/batch":                  true,
+		"GET /api/v1/admin/staff":                         true,
 	}
 	got := map[string]bool{}
 	for _, route := range r.Routes() {

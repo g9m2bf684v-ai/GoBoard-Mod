@@ -1,4 +1,5 @@
 import type { SubscriptionStatus } from "@goboard/shared/components/status-badge"
+import type { OrderStatus, Period } from "@goboard/shared/lib/billing"
 import { ApiClient } from "@goboard/shared/lib/api-client"
 import type { Credentials } from "@goboard/shared/lib/auth-api"
 import type { Selection } from "@goboard/shared/lib/list-state"
@@ -108,6 +109,23 @@ export type UserInput = Pick<
   inviter_email: string | null
 }
 
+export interface CreatedOrderInfo {
+  id: number
+  order_no: string
+  status: OrderStatus
+  approval_source?: "staff_create" | "admin_create"
+  plan_id: number
+  plan_name: string
+  period: Period
+}
+
+export interface CreatedUser {
+  email: string
+  password: string
+  order_id?: number
+  order?: CreatedOrderInfo
+}
+
 export type NewUser = Credentials &
   Pick<
     UserDetail,
@@ -117,7 +135,26 @@ export type NewUser = Credentials &
     | "discount"
     | "balance"
     | "remarks"
-  >
+  > & {
+    period: Period | null
+  }
+
+export interface CreateUserResult extends UserDetail {
+  password: string
+  order?: CreatedOrderInfo
+}
+
+export interface BatchCreateInput {
+  email_suffix: string
+  count: number
+  password: string
+  plan_id: number | null
+  period: Period | null
+}
+
+export interface BatchCreateResult {
+  items: CreatedUser[]
+}
 
 export interface GenerateInput {
   request_id: string
@@ -284,8 +321,12 @@ class UserResource {
     return client.get(`/users/${id}`, signal)
   }
 
-  async create(input: NewUser): Promise<void> {
-    await client.post("/users", input)
+  create(input: NewUser): Promise<CreateUserResult> {
+    return client.post("/users", input)
+  }
+
+  batchCreate(input: BatchCreateInput): Promise<BatchCreateResult> {
+    return client.post("/users/batch", input)
   }
 
   // 生成的密码只在下载的文件里出现一次

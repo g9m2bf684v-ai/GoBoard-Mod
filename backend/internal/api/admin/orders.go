@@ -113,6 +113,13 @@ func newOrderFilter(c *gin.Context) (f service.OrderFilter, err error) {
 			return f, httpx.Invalid("用户不正确")
 		}
 	}
+	if s := c.Query("staff_id"); s != "" {
+		id, parseErr := strconv.ParseInt(s, 10, 64)
+		if parseErr != nil || id <= 0 {
+			return f, httpx.Invalid("员工不正确")
+		}
+		f.StaffID = &id
+	}
 	if f.From, err = queryTime(c, "from"); err != nil {
 		return f, err
 	}

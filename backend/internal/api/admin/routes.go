@@ -78,7 +78,9 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 
 	private.GET("/users", httpx.Handler(h.listUsers).Gin)
 	private.POST("/users", httpx.Handler(h.createUser).Gin)
+	private.POST("/users/batch", httpx.Handler(h.batchCreateUsers).Gin)
 	private.POST("/users/generate", httpx.Handler(h.generateUsers).Gin)
+	private.GET("/staff", httpx.Handler(h.listStaffOptions).Gin)
 	private.POST("/users/export", httpx.Handler(h.exportUsers).Gin)
 	private.GET("/users/batches", httpx.Handler(h.listUserBatches).Gin)
 	private.POST("/users/batches", httpx.Handler(h.startUserBatch).Gin)

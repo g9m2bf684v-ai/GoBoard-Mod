@@ -36,6 +36,34 @@ func (a *Accounts) StaffIsStaff(ctx context.Context, id int64) (bool, error) {
 	return staff, err
 }
 
+// StaffOption is a Staff account option for admin filters.
+type StaffOption struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+}
+
+// StaffOptions returns real Staff accounts for Admin filters. Administrators
+// are excluded even when they also have the Staff flag.
+func (a *Accounts) StaffOptions(ctx context.Context) ([]StaffOption, error) {
+	rows, err := a.store.DB.QueryContext(ctx, `
+		SELECT id, email FROM user
+		WHERE is_staff = TRUE AND is_admin = FALSE
+		ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StaffOption{}
+	for rows.Next() {
+		var item StaffOption
+		if err := rows.Scan(&item.ID, &item.Email); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // StaffClients 是员工端客户列表服务，范围永远限定 inviter_id = staffID。
 func (a *Accounts) StaffClients(ctx context.Context, staffID int64, query string, limit, offset int32) ([]db.StaffClient, int64, error) {
 	if staffID < 0 {

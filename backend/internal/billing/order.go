@@ -43,9 +43,11 @@ func (s OrderStatus) Valid() bool {
 	}
 }
 
-// Months 返回周期的月数，长期有效和流量重置包为 0。
+// Months 返回周期的月数；1 周、长期有效和流量重置包为 0。
 func (p Period) Months() int {
 	switch p {
+	case Weekly:
+		return 0
 	case Monthly:
 		return 1
 	case Quarterly:
@@ -63,6 +65,14 @@ func (p Period) Months() int {
 	default:
 		panic("未知计费周期：" + string(p))
 	}
+}
+
+// AddPeriod 按计费周期增加时间。1 周固定为 7 天，其他周期按自然月计算。
+func AddPeriod(t time.Time, p Period) time.Time {
+	if p == Weekly {
+		return t.Add(7 * 24 * time.Hour)
+	}
+	return AddMonths(t, p.Months())
 }
 
 // AddMonths 按 t 所在时区增加月数，目标月份没有对应日期时取当月最后一天。

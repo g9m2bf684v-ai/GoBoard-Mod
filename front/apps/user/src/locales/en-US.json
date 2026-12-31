@@ -501,5 +501,10 @@
   "首页": "Home",
   "验证码已发送，请查收邮件": "Code sent. Please check your email",
   "高": "High",
-  "默认": "Default"
+  "默认": "Default",
+  "1周": "1 week",
+  "1个月": "1 month",
+  "3个月": "3 months",
+  "6个月": "6 months",
+  "12个月": "12 months"
 }

@@ -91,3 +91,26 @@ func lockedCustomerRow(inviter int64, isAdmin bool) *sqlmock.Rows {
 		nil, nil, nil,
 	)
 }
+
+func TestActivationWeeklyAddsSevenDays(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	settings := &Settings{}
+	_, expired, clears := settings.activation(&db.User{}, billing.OrderNew, 9, billing.Weekly, now)
+	if expired == nil || !expired.Equal(now.Add(7*24*time.Hour)) {
+		t.Fatalf("expired = %v, want 7 days", expired)
+	}
+	if !clears {
+		t.Fatal("new weekly order should clear traffic")
+	}
+}
+
+func TestAdminBatchCapAllowsMoreThanStaffQuota(t *testing.T) {
+	if AdminBatchCreateUserLimit < 1000 {
+		t.Fatalf("admin batch limit = %d", AdminBatchCreateUserLimit)
+	}
+	if _, err := (&Accounts{}).AdminBatchCreateUsers(context.Background(), Actor{}, AdminBatchCreateInput{
+		EmailSuffix: "@example.com", Count: 1001,
+	}); err == nil {
+		t.Fatal("count above the safety cap should be rejected")
+	}
+}

@@ -57,7 +57,7 @@ func subscriptionChain(orders []db.Order, loc *time.Location) []db.Order {
 		if o.Type != billing.OrderRenewal || immediate || o.Period == billing.Onetime || i > 0 && orders[i-1].Period == billing.Onetime || !at.Before(end) {
 			start, end = i, at
 		}
-		end = billing.AddMonths(end, o.Period.Months())
+		end = billing.AddPeriod(end, o.Period)
 	}
 	return orders[start:]
 }
@@ -114,7 +114,7 @@ func (s surplus) periodic(chain []db.Order) int64 {
 		if at := chain[i].StartedAt; at != nil {
 			g.started = *at
 		}
-		end = billing.AddMonths(end, chain[i].Period.Months())
+		end = billing.AddPeriod(end, chain[i].Period)
 		g.to = end
 	}
 	paid := *s.user.ExpiredAt
@@ -131,7 +131,7 @@ func (s surplus) periodic(chain []db.Order) int64 {
 		value := OrderValue(&chain[i])
 		part := s.left(value, g.from.Add(-missing), g.to.Add(-missing))
 		if s.user.TrafficLimit > 0 {
-			quota := s.quota(chain[i].Period.Months())
+			quota := s.quota(chain[i].Period)
 			// 每次用量都要算在某一单上，因此第一单包含它开始之前的，最后一单包含之后所有的
 			from, until := int64(math.MinInt64), int64(math.MaxInt64)
 			if i > 0 {
@@ -200,10 +200,14 @@ func moveOrders(ctx context.Context, q *db.Queries, users ...db.User) error {
 // 都从 end 减去累计的月数，因此与按到期日重置的日期一致；逐单推算会在月末漂移。
 func startsBefore(end time.Time, periods []billing.Period, now time.Time) []time.Time {
 	starts := make([]time.Time, len(periods))
-	months := 0
+	months, weeks := 0, 0
 	for i, period := range slices.Backward(periods) {
-		months += period.Months()
-		starts[i] = billing.AddMonths(end.Local(), -months).UTC()
+		if period == billing.Weekly {
+			weeks++
+		} else {
+			months += period.Months()
+		}
+		starts[i] = billing.AddMonths(end.Local(), -months).Add(-time.Duration(weeks) * 7 * 24 * time.Hour).UTC()
 		if starts[i].Before(now) {
 			starts[i] = now
 		}
@@ -217,16 +221,26 @@ func (s surplus) left(value int64, from, to time.Time) int64 {
 	return prorate(value, end-max(now, start), end-start)
 }
 
-// quota 返回若干个月内按重置方式总共能用的流量。
-func (s surplus) quota(months int) int64 {
+// quota 返回一个周期内按重置方式总共能用的流量。1 周周期在月度/年度重置
+// 方式下只经历一次初始额度，不会在中途再获得重置。
+func (s surplus) quota(period billing.Period) int64 {
+	months := period.Months()
 	var times int64
 	switch s.method {
 	case ResetNever:
 		times = 1
 	case ResetMonthlyFirst, ResetMonthlyAnniversary:
-		times = int64(months)
+		if period == billing.Weekly {
+			times = 1
+		} else {
+			times = int64(months)
+		}
 	case ResetYearlyFirst, ResetYearlyAnniversary:
-		times = int64(months+11) / 12
+		if period == billing.Weekly {
+			times = 1
+		} else {
+			times = int64(months+11) / 12
+		}
 	case ResetSystem:
 		panic("计算折抵前需要解析跟随系统的重置方式")
 	default:

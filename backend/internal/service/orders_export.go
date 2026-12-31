@@ -26,7 +26,7 @@ func (o *Orders) Export(ctx context.Context, f OrderFilter) (func(io.Writer, htt
 			return err
 		}
 		header := []httpx.Term{
-			"订单号", "邮箱", "套餐", "周期", "订单金额", "状态", "支付方式", "审批来源", "创建时间", "支付时间",
+			"订单号", "邮箱", "所属员工", "套餐", "周期", "订单金额", "状态", "支付方式", "审批来源", "审批人", "创建时间", "支付时间",
 		}
 		cells := make([]string, len(header))
 		for i, term := range header {
@@ -52,7 +52,7 @@ func (o *Orders) Export(ctx context.Context, f OrderFilter) (func(io.Writer, htt
 			if err != nil {
 				return err
 			}
-			sources, err := o.ApprovalSources(ctx, ids)
+			audits, err := o.OrderAudit(ctx, ids)
 			if err != nil {
 				return err
 			}
@@ -75,20 +75,22 @@ func (o *Orders) Export(ctx context.Context, f OrderFilter) (func(io.Writer, htt
 				if order.PaymentID != nil {
 					payment = names[*order.PaymentID]
 				}
-				approval := sources[order.ID]
-				approvalLabel := translate(approvalSourceTerm(ApprovalSource(approval)))
-				if approval == "" {
+				audit := audits[order.ID]
+				approvalLabel := translate(approvalSourceTerm(ApprovalSource(audit.ApprovalSource)))
+				if audit.ApprovalSource == "" {
 					approvalLabel = ""
 				}
 				if err := out.row(
 					order.OrderNo,
 					row.Email,
+					audit.StaffEmail,
 					order.PlanName,
 					translate(periodTerm(order.Period)),
 					csvMoney(amount),
 					translate(orderStatusTerm(order.Status)),
 					payment,
 					approvalLabel,
+					audit.ApproverEmail,
 					csvTime(&order.CreatedAt, ""),
 					csvTime(order.PaidAt, ""),
 				); err != nil {
@@ -123,6 +125,8 @@ func orderStatusTerm(status billing.OrderStatus) httpx.Term {
 
 func periodTerm(period billing.Period) httpx.Term {
 	switch period {
+	case billing.Weekly:
+		return "1周"
 	case billing.Monthly:
 		return "月付"
 	case billing.Quarterly:

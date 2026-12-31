@@ -407,6 +407,8 @@ func csvList(items []string, empty string) string {
 // periodLabel 是计费周期在导出文件中的名称。
 func periodLabel(p billing.Period) httpx.Term {
 	switch p {
+	case billing.Weekly:
+		return httpx.Term("1周")
 	case billing.Monthly:
 		return httpx.Term("月付")
 	case billing.Quarterly:
