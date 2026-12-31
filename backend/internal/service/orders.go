@@ -636,6 +636,14 @@ func (o *Orders) process(ctx context.Context, q *db.Queries, id int64, paymentID
 	if err != nil {
 		return err
 	}
+	// Admin/staff-created or manually approved orders and free orders must never
+	// carry referral commission. Any commission provisionally calculated at
+	// order creation is removed in the same transaction as approval.
+	if !commissionSourceAllowed(ApprovalSource(source)) {
+		if err := q.ClearOrderCommission(ctx, id); err != nil {
+			return err
+		}
+	}
 	return o.enqueueOpen(ctx, q, id)
 }
 

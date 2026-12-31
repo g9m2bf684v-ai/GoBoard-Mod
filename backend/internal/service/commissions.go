@@ -73,10 +73,38 @@ func (s *InviteSettings) hasShares() bool {
 	return slices.ContainsFunc(s.shares(), func(percent int32) bool { return percent > 0 })
 }
 
-// addCommission 填写新订单的邀请人和佣金，在发放前不会再变。只有仍需在线支付的金额计佣，
-// 余额抵扣和旧套餐折抵的钱在首次付款时已经计过。buyer 必须已锁定。
+// commissionSourceAllowed reports whether an order finalised by this source
+// may pay referral commission. Only customers paying themselves (payment or
+// their own balance) qualify. Unknown/empty sources can still be pending
+// customer orders; admin/staff/free sources are never eligible.
+func commissionSourceAllowed(source ApprovalSource) bool {
+	switch source {
+	case "", ApprovalPayment, ApprovalBalance:
+		return true
+	default:
+		return false
+	}
+}
+
+// addCommission 填写新订单的邀请人和佣金，在发放前不会再变。只有客户自行支付的
+// 金额计佣：在线支付按仍需支付的金额，余额全额支付按余额抵扣的金额。管理员/员工
+// 创建、员工创建和免费订单不计佣。buyer 必须已锁定。
 func (o *Orders) addCommission(ctx context.Context, q *db.Queries, buyer *db.User, order *db.CreateOrderParams) error {
-	if buyer.InviterID == nil || order.TotalAmount == 0 {
+	if buyer.InviterID == nil {
+		return nil
+	}
+	source := ApprovalSource("")
+	if order.ApprovalSource.Valid {
+		source = ApprovalSource(order.ApprovalSource.String)
+	}
+	if !commissionSourceAllowed(source) {
+		return nil
+	}
+	base := order.TotalAmount
+	if source == ApprovalBalance {
+		base = order.BalanceAmount
+	}
+	if base <= 0 {
 		return nil
 	}
 	inviter, err := q.UserByID(ctx, *buyer.InviterID)
@@ -85,7 +113,7 @@ func (o *Orders) addCommission(ctx context.Context, q *db.Queries, buyer *db.Use
 	}
 	order.InviterID = &inviter.ID
 	percent, firstOnly := o.settings.Get().Invite.commissionRule(&inviter)
-	amount := order.TotalAmount * int64(percent) / 100
+	amount := base * int64(percent) / 100
 	if amount == 0 {
 		return nil
 	}
@@ -166,6 +194,15 @@ func (c *Commissions) pay(ctx context.Context, id int64, manual bool) error {
 		}
 		if order.Status != billing.OrderCompleted && order.Status != billing.OrderSurplused {
 			return httpx.Conflict("订单完成后才能发放佣金")
+		}
+		// Defensive check for orders that received commission before the
+		// source rules existed: manual/staff/free sources must never pay out.
+		source, err := q.OrderApprovalSource(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !commissionSourceAllowed(ApprovalSource(source.String)) {
+			return q.ClearOrderCommission(ctx, id)
 		}
 		users, err := uplines(ctx, q, &order, len(shares))
 		if err != nil {

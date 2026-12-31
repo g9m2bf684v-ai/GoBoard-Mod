@@ -24,6 +24,8 @@ func TestApproveAdminOrderMarksSourceAndCreatesManualPayment(t *testing.T) {
 	mock.ExpectExec(`(?s)UPDATE orders SET status = 'processing', paid_at = \?, payment_id = \?, handling_amount = \?, approval_source = \? WHERE id = \?`).
 		WithArgs(sqlmock.AnyArg(), nil, int64(0), sql.NullString{String: "admin_create", Valid: true}, int64(77)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE orders SET commission_amount = 0, commission_paid = 0, commission_status = NULL WHERE id = \?`).
+		WithArgs(int64(77)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)INSERT INTO job \(kind, dedupe_key, payload, priority, run_at\)`).
 		WithArgs("order.open", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
@@ -59,6 +61,8 @@ func TestApproveStaffOrderMarksStaffCreateSource(t *testing.T) {
 	mock.ExpectExec(`(?s)UPDATE orders SET status = 'processing', paid_at = \?, payment_id = \?, handling_amount = \?, approval_source = \? WHERE id = \?`).
 		WithArgs(sqlmock.AnyArg(), nil, int64(0), sql.NullString{String: string(ApprovalStaffCreate), Valid: true}, int64(88)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE orders SET commission_amount = 0, commission_paid = 0, commission_status = NULL WHERE id = \?`).
+		WithArgs(int64(88)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)INSERT INTO job \(kind, dedupe_key, payload, priority, run_at\)`).
 		WithArgs("order.open", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))

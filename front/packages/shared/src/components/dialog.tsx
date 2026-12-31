@@ -78,19 +78,12 @@ export function Modal({
 
 export function ModalBody({
   className,
-  footerSpace = false,
   ...props
-}: ComponentProps<"div"> & {
-  // 表单底部有操作栏时，为移动端键盘和最后一项留出空间
-  footerSpace?: boolean
-}) {
+}: ComponentProps<"div">) {
   return (
     <div
       className={cn(
         "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4",
-        footerSpace
-          ? "pb-[calc(88px+env(safe-area-inset-bottom))] sm:pb-4"
-          : "sheet:pb-[max(1rem,env(safe-area-inset-bottom))]",
         className
       )}
       {...props}
@@ -154,13 +147,10 @@ export function FormModal({
         className="flex min-h-0 flex-1 flex-col"
         onSubmit={handleSubmit}
       >
-        <ModalBody
-          footerSpace
-          className="grid content-start gap-4 sm:grid-cols-2"
-        >
+        <ModalBody className="grid content-start gap-4 sm:grid-cols-2">
           {children}
         </ModalBody>
-        <div className="sticky bottom-0 z-10 grid shrink-0 gap-2 border-t bg-popover px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="grid shrink-0 gap-2 border-t bg-popover px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <FormError>{error}</FormError>
           <div className="flex justify-end gap-2">
             <Button variant="outline" disabled={pending} onClick={handleClose}>
