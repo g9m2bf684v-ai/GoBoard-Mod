@@ -2060,5 +2060,22 @@
   "周五": "Thứ Sáu",
   "周六": "Thứ Bảy",
   "Cron 表达式": "Biểu thức Cron",
-  "Cron 使用 5 段格式：分 时 日 月 周，例如 0 3 * * *。": "Cron dùng 5 trường: phút giờ ngày tháng thứ, ví dụ 0 3 * * *."
+  "Cron 使用 5 段格式：分 时 日 月 周，例如 0 3 * * *。": "Cron dùng 5 trường: phút giờ ngày tháng thứ, ví dụ 0 3 * * *.",
+  "Nextin 一键登录": "Đăng nhập Nextin một chạm",
+  "Nextin 卡片描述": "Mô tả thẻ Nextin",
+  "Nextin 卡片标题": "Tiêu đề thẻ Nextin",
+  "Nextin 图标网址": "URL biểu tượng Nextin",
+  "Nextin 深链模板": "Mẫu liên kết sâu Nextin",
+  "Nextin 站点标识": "Mã định danh site Nextin",
+  "仅 EZ-GoBoard 主题在首页显示该卡片。卡片会携带当前登录令牌，跳转到 Nextin App。": "Thẻ này chỉ hiển thị trên trang chủ của giao diện EZ-GoBoard. Thẻ dùng mã đăng nhập hiện tại để mở ứng dụng Nextin.",
+  "启用 Nextin 一键登录": "Bật đăng nhập Nextin một chạm",
+  "支持 {siteIdentifier}、{authData}、{apiDomain} 占位符，启用时必须包含 {authData}。深链会暴露当前登录令牌，请只配置可信地址。": "Hỗ trợ các biến {siteIdentifier}, {authData}, {apiDomain}; bắt buộc phải có {authData} khi bật. Liên kết sâu sẽ lộ mã đăng nhập hiện tại, chỉ nên cấu hình địa chỉ tin cậy.",
+  "用户端主题": "Giao diện người dùng",
+  "站点标识由 @NextinApp_bot 分配。图标留空时使用内置 Nextin 图标。": "Mã định danh site do @NextinApp_bot cấp. Để trống biểu tượng để dùng biểu tượng Nextin mặc định.",
+  "选择后点击页面底部保存立即切换，无需重新构建后端。": "Chọn giao diện rồi bấm lưu ở cuối trang để chuyển ngay, không cần build lại backend.",
+  "GoBoard 默认主题": "Giao diện GoBoard mặc định",
+  "保留当前 React 用户端的布局与交互。": "Giữ nguyên bố cục và tương tác hiện tại của giao diện React.",
+  "EZ-GoBoard 主题": "Giao diện EZ-GoBoard",
+  "采用 EZ 风格的暖色卡片、橙色强调与移动端优先布局。": "Thẻ màu ấm, nhấn màu cam và bố cục ưu tiên di động theo phong cách EZ.",
+  "配置用户端主题、站点品牌、主题色、公告、自定义 HTML 与 Nextin 一键登录。": "Cấu hình giao diện người dùng, thương hiệu, màu nhấn, thông báo, HTML tùy chỉnh và đăng nhập Nextin một chạm."
 }

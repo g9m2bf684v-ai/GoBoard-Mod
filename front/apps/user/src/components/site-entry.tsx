@@ -3,6 +3,8 @@ import type { ReactNode } from "react"
 import { Link } from "react-router"
 
 import { useSiteConfig } from "../site-config"
+import { useEzTheme } from "../theme"
+import { EzAuthShell } from "../theme/ez/auth-shell"
 import { CustomHtml } from "./custom-html"
 
 // 带站点图标和背景的未登录页面
@@ -14,6 +16,14 @@ export function SiteEntry({
   children: ReactNode
 }) {
   const config = useSiteConfig()
+  const ez = useEzTheme()
+  if (ez) {
+    return (
+      <EzAuthShell title={title} description={config?.description}>
+        {children}
+      </EzAuthShell>
+    )
+  }
   return (
     <EntryPage
       title={title}

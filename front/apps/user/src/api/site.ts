@@ -28,9 +28,23 @@ export interface SiteConfig {
     background_url: string
     custom_html: string
     custom_notice: string
+    // classic 为默认主题，ez-goboard 为 EZ-GoBoard 主题
+    theme_id: "classic" | "ez-goboard"
+    nextin_login_enabled: boolean
+    nextin_site_identifier: string
+    nextin_login_title: string
+    nextin_login_description: string
+    nextin_login_icon_url: string
+    nextin_login_deep_link: string
   }
   client_only: boolean
   clients: ClientDownload[]
+  // 后端启用第三方登录时返回；为空或缺省时不显示对应区域
+  login_providers?: {
+    id: string
+    label: string
+    url: string
+  }[]
 }
 
 // 登录后才能读取的站点配置

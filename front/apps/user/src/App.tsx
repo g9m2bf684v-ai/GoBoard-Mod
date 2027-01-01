@@ -7,10 +7,10 @@ import {
 } from "@goboard/shared/components/session"
 import { ThemeProvider } from "@goboard/shared/components/theme-provider"
 import { Toaster } from "@goboard/shared/components/toast"
-import { useQuery } from "@goboard/shared/hooks/use-query"
+import { useAutoRefresh, useQuery } from "@goboard/shared/hooks/use-query"
 import { Money } from "@goboard/shared/lib/money"
 import { page } from "@goboard/shared/lib/page"
-import { Suspense, useSyncExternalStore } from "react"
+import { Suspense, useLayoutEffect, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import {
   BrowserRouter,
@@ -27,6 +27,7 @@ import { LoginLink } from "./login-link"
 import { PrivateConfigContext, SiteConfigContext } from "./site-config"
 import { SiteDocument } from "./site-document"
 import { SiteNotice } from "./components/site-notice"
+import { EZ_THEME_ID } from "./theme"
 
 const Layout = page(() => import("./Layout"), "Layout")
 
@@ -66,9 +67,8 @@ export function App({ initialConfig }: { initialConfig?: SiteConfig }) {
   // 订阅语言变化，切换后重新渲染整棵树
   const { i18n } = useTranslation()
   const token = useSyncExternalStore(tokens.subscribe, tokens.get)
-  const { data: config = initialConfig } = useQuery(
+  const configQuery = useQuery(
     async (signal) => {
-      if (initialConfig) return initialConfig
       const config = await siteApi.config(signal)
       SiteDocument.apply(config)
       return config
@@ -76,6 +76,21 @@ export function App({ initialConfig }: { initialConfig?: SiteConfig }) {
     "",
     { retry: true }
   )
+  // 管理员在主题配置中保存后，用户端最多一分钟内刷新主题、公告和品牌信息。
+  useAutoRefresh(configQuery, false, 60_000)
+  const config = configQuery.data ?? initialConfig
+  const ezTheme = config?.appearance.theme_id === EZ_THEME_ID
+
+  // 主题样式挂在 html 上，弹窗和提示等 Portal 内容也能继承。若构建产物内嵌的
+  // 首屏配置与接口结果不同，使用接口结果覆盖。
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    if (ezTheme) root.dataset.uiTheme = EZ_THEME_ID
+    else delete root.dataset.uiTheme
+    return () => {
+      delete root.dataset.uiTheme
+    }
+  }, [ezTheme])
   const { data: privateConfig } = useQuery(
     async (signal) => {
       if (token === null) return undefined

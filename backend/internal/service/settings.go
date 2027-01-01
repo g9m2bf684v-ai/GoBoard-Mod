@@ -291,7 +291,29 @@ type AppearanceSettings struct {
 	CustomNotice string `json:"custom_notice"`
 	// ExternalOrigins 是自定义 HTML 可以加载内容的来源，形如 https://*.example.com
 	ExternalOrigins []string `json:"external_origins"`
+	// ThemeID 选择用户端主题。classic 为默认 React/TS 主题，ez-goboard 为 EZ-GoBoard 主题。
+	ThemeID string `json:"theme_id"`
+	// NextinLoginEnabled 控制用户端首页是否显示 Nextin 一键登录卡片。
+	NextinLoginEnabled bool `json:"nextin_login_enabled"`
+	// NextinSiteIdentifier 是 @NextinApp_bot 分配的站点标识，用于生成 App 深链。
+	NextinSiteIdentifier string `json:"nextin_site_identifier"`
+	// NextinLoginTitle 与 NextinLoginDescription 允许管理员调整卡片文案。
+	NextinLoginTitle       string `json:"nextin_login_title"`
+	NextinLoginDescription string `json:"nextin_login_description"`
+	// NextinLoginIconURL 为空时用户端使用内置的 Nextin 图标。
+	NextinLoginIconURL string `json:"nextin_login_icon_url"`
+	// NextinLoginDeepLink 是 App 深链模板，支持 {siteIdentifier}、{authData} 与 {apiDomain} 占位符。
+	NextinLoginDeepLink string `json:"nextin_login_deep_link"`
 }
+
+const (
+	ThemeClassic   = "classic"
+	ThemeEZGoBoard = "ez-goboard"
+
+	defaultNextinLoginTitle       = "Nextin One-Click Login"
+	defaultNextinLoginDescription = "Sign in to Nextin from the web without re-entering your password."
+	defaultNextinLoginDeepLink    = "nextin://install-config?siteIdentifier={siteIdentifier}&authData={authData}"
+)
 
 // PluginSettings 是编译进程序的安全扩展配置。只支持受控的内置 Webhook，
 // 不加载运行时可执行代码，避免任意插件获得数据库与面板权限。
@@ -448,7 +470,11 @@ func defaultSettings() *Settings {
 			AutoBanSeconds: 0, CommonUserAgents: defaultRiskUserAgents, IPAllowlist: []string{},
 			ActivityEnabled: true, ActivityRetentionDays: 30,
 		},
-		Appearance:  AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", AllowCustomTheme: true, ExternalOrigins: []string{}},
+		Appearance: AppearanceSettings{
+			ThemeColor: "#4F46E5", DefaultColorMode: "system", AllowCustomTheme: true, ExternalOrigins: []string{},
+			ThemeID: ThemeClassic, NextinLoginTitle: defaultNextinLoginTitle,
+			NextinLoginDescription: defaultNextinLoginDescription, NextinLoginDeepLink: defaultNextinLoginDeepLink,
+		},
 		Plugins:     PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
 		LegacyTheme: LegacyThemeSettings{Configs: map[string]map[string]any{}},
 		External:    ExternalSettings{Enabled: true, ScanIntervalSeconds: 15, HealthIntervalSeconds: 15, TimeoutMillis: 3000, MaxConcurrency: 4},
@@ -1063,7 +1089,74 @@ func (s *AppearanceSettings) normalize() error {
 		}
 	}
 	s.ExternalOrigins = orEmpty(s.ExternalOrigins)
-	return normalizeImageURL("背景图", &s.BackgroundURL)
+	if err := normalizeImageURL("背景图", &s.BackgroundURL); err != nil {
+		return err
+	}
+	s.ThemeID = strings.TrimSpace(s.ThemeID)
+	switch s.ThemeID {
+	case "", ThemeClassic:
+		s.ThemeID = ThemeClassic
+	case ThemeEZGoBoard:
+	default:
+		return httpx.Invalid("用户端主题不正确")
+	}
+	s.NextinLoginTitle = strings.TrimSpace(s.NextinLoginTitle)
+	if s.NextinLoginTitle == "" {
+		s.NextinLoginTitle = defaultNextinLoginTitle
+	}
+	s.NextinLoginDescription = strings.TrimSpace(s.NextinLoginDescription)
+	if s.NextinLoginDescription == "" {
+		s.NextinLoginDescription = defaultNextinLoginDescription
+	}
+	if err := firstError(
+		normalizeText("Nextin 卡片标题", &s.NextinLoginTitle, 80),
+		normalizeText("Nextin 卡片描述", &s.NextinLoginDescription, 240),
+	); err != nil {
+		return err
+	}
+	s.NextinSiteIdentifier = strings.TrimSpace(s.NextinSiteIdentifier)
+	if s.NextinSiteIdentifier != "" && !nextinSiteIdentifierPattern.MatchString(s.NextinSiteIdentifier) {
+		return httpx.Invalid("Nextin 站点标识只能包含字母、数字、点、下划线、冒号和连字符")
+	}
+	if s.NextinLoginEnabled && s.NextinSiteIdentifier == "" {
+		return httpx.Invalid("启用 Nextin 一键登录时必须填写 Nextin 站点标识")
+	}
+	s.NextinLoginDeepLink = strings.TrimSpace(s.NextinLoginDeepLink)
+	if s.NextinLoginDeepLink == "" {
+		s.NextinLoginDeepLink = defaultNextinLoginDeepLink
+	}
+	if !validNextinDeepLink(s.NextinLoginDeepLink) {
+		return httpx.Invalid("Nextin 深链模板格式不正确，只支持 nextin:// 或 https:// 地址")
+	}
+	if s.NextinLoginEnabled && !strings.Contains(s.NextinLoginDeepLink, "{authData}") {
+		return httpx.Invalid("Nextin 深链模板必须包含 {authData} 占位符")
+	}
+	if err := normalizeImageURL("Nextin 图标", &s.NextinLoginIconURL); err != nil {
+		return err
+	}
+	return nil
+}
+
+var nextinSiteIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+// validNextinDeepLink 允许 nextin:// 与 https:// 地址，并接受尚未替换的占位符。
+func validNextinDeepLink(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 1024 || strings.ContainsAny(raw, "\"'`()[]<>\\") || strings.ContainsFunc(raw, unicode.IsSpace) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "nextin":
+		return u.Host != ""
+	case "https":
+		return validOrigin(u.Scheme + "://" + u.Host)
+	default:
+		return false
+	}
 }
 
 func inRange(label httpx.Term, v, low, high int64) error {

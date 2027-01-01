@@ -143,3 +143,49 @@ func TestAdminSessionScopeChanged(t *testing.T) {
 		t.Fatal("AdminHost change must revoke other admin sessions")
 	}
 }
+
+func TestAppearanceThemeAndNextinNormalize(t *testing.T) {
+	valid := AppearanceSettings{
+		ThemeColor:             "#F97316",
+		DefaultColorMode:       "system",
+		ThemeID:                ThemeEZGoBoard,
+		NextinLoginEnabled:     true,
+		NextinSiteIdentifier:   "site_01",
+		NextinLoginDeepLink:    "nextin://install-config?siteIdentifier={siteIdentifier}&authData={authData}",
+		NextinLoginTitle:       "Nextin One-Click Login",
+		NextinLoginDescription: "Sign in to Nextin from the web without re-entering your password.",
+	}
+	if err := valid.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if valid.ThemeID != ThemeEZGoBoard || valid.NextinSiteIdentifier != "site_01" {
+		t.Fatalf("normalized appearance = %+v", valid)
+	}
+
+	empty := AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system"}
+	if err := empty.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if empty.ThemeID != ThemeClassic || empty.NextinLoginTitle == "" || empty.NextinLoginDescription == "" || empty.NextinLoginDeepLink == "" {
+		t.Fatalf("defaults = %+v", empty)
+	}
+	spaces := AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", NextinLoginTitle: "  ", NextinLoginDescription: "  ", NextinLoginDeepLink: "  "}
+	if err := spaces.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if spaces.NextinLoginTitle != defaultNextinLoginTitle || spaces.NextinLoginDescription != defaultNextinLoginDescription || spaces.NextinLoginDeepLink != defaultNextinLoginDeepLink {
+		t.Fatalf("whitespace defaults = %+v", spaces)
+	}
+
+	for _, bad := range []AppearanceSettings{
+		{ThemeColor: "#4F46E5", DefaultColorMode: "system", ThemeID: "missing"},
+		{ThemeColor: "#4F46E5", DefaultColorMode: "system", ThemeID: ThemeEZGoBoard, NextinLoginEnabled: true},
+		{ThemeColor: "#4F46E5", DefaultColorMode: "system", ThemeID: ThemeEZGoBoard, NextinLoginEnabled: true, NextinSiteIdentifier: "bad id"},
+		{ThemeColor: "#4F46E5", DefaultColorMode: "system", ThemeID: ThemeEZGoBoard, NextinLoginEnabled: true, NextinSiteIdentifier: "ok", NextinLoginDeepLink: "javascript:alert(1)"},
+		{ThemeColor: "#4F46E5", DefaultColorMode: "system", ThemeID: ThemeEZGoBoard, NextinLoginEnabled: true, NextinSiteIdentifier: "ok", NextinLoginDeepLink: "https://example.com/login?token=1"},
+	} {
+		if err := bad.normalize(); err == nil {
+			t.Errorf("invalid theme settings accepted: %+v", bad)
+		}
+	}
+}

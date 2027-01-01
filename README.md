@@ -126,6 +126,7 @@ into MySQL so the old Redis can be shut down after the App is verified.
 - [docs/migrate-v3board.md](docs/migrate-v3board.md) — bundle/direct migration of V2Board, V3Board and Xboard, including Redis-free App sessions
 - [docs/xiaov2board-api.md](docs/xiaov2board-api.md) — XiaoV2Board/Nextin iOS API compatibility, response mapping and curl checks
 - [docs/importer-v2board-v3board-xboard.md](docs/importer-v2board-v3board-xboard.md) — technical importer summary and porting handoff for V2Board/V3Board/Xboard
+- [docs/ez-goboard-theme.md](docs/ez-goboard-theme.md) — EZ-GoBoard 用户端主题、主题切换与 Nextin 一键登录配置
 
 For the original GoBoard documentation, see <https://www.yougotme.cc/en/goboard/>.
 

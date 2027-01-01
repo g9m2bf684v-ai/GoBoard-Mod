@@ -11,8 +11,14 @@ import { CaptchaField, useCaptcha } from "../components/captcha"
 import { EmailField } from "../components/email-fields"
 import { EntryLinks, SiteEntry } from "../components/site-entry"
 import { useSiteConfig } from "../site-config"
+import { useEzTheme } from "../theme"
+import { EzMailLoginPage } from "../theme/ez/ez-mail-login-page"
 
 export function MailLoginPage() {
+  return useEzTheme() ? <EzMailLoginPage /> : <ClassicMailLoginPage />
+}
+
+function ClassicMailLoginPage() {
   const config = useSiteConfig()
   const captcha = useCaptcha(config?.captcha)
   const { pending, error, run } = useAction()

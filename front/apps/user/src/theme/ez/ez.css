@@ -1,0 +1,2077 @@
+/*
+ * EZ-GoBoard 用户端主题。
+ * 只匹配 html[data-ui-theme="ez-goboard"]，不覆盖默认主题，也不影响管理端与员工端。
+ * 颜色、圆角、阴影和间距参考 EZ-Theme，但保留 GoBoard 的主色变量（--primary）。
+ */
+
+html[data-ui-theme="ez-goboard"] {
+  --ez-orange: #f97316;
+  --ez-orange-strong: #ea580c;
+  --ez-link: #c2410c;
+  --ez-card-gradient: linear-gradient(180deg, #fffdf9 0%, #fffbf5 100%);
+  --ez-card-border: rgb(116 83 50 / 12%);
+  --ez-card-shadow: 0 20px 50px -34px rgb(78 48 18 / 38%), 0 2px 8px -4px rgb(78 48 18 / 7%);
+  --ez-float-shadow: 0 34px 80px -38px rgb(66 39 12 / 48%);
+  --ez-input-bg: #fffefb;
+  --ez-input-border: #e3d7c8;
+  --ez-glass: rgb(255 252 247 / 82%);
+  --ez-sidebar-bg: rgb(253 250 245 / 94%);
+  --ez-auth-bg: #f5f0e7;
+  --ez-hover: rgb(120 79 39 / 6%);
+  --ez-nav-hover: rgb(120 79 39 / 7%);
+  --ez-selection: rgb(249 115 22 / 22%);
+  --background: #f6f2eb;
+  --foreground: #211a13;
+  --card: #fffdf9;
+  --card-foreground: #211a13;
+  --popover: #fffdf9;
+  --popover-foreground: #211a13;
+  --secondary: #f4eee4;
+  --secondary-foreground: #2c2116;
+  --muted: #f1ebe1;
+  --muted-foreground: #77695c;
+  --accent: #fdf1e4;
+  --accent-foreground: #9a3412;
+  --border: #ebe2d6;
+  --input: #dcd1c3;
+  --sidebar: #fdfaf5;
+  --sidebar-foreground: #2a2118;
+  --sidebar-border: #ece3d7;
+  --sidebar-accent: #fdf0e2;
+  --sidebar-accent-foreground: #c2410c;
+  --radius: 0.95rem;
+  font-family: "Inter", "SF Pro Text", "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+html[data-ui-theme="ez-goboard"].dark {
+  --ez-orange: #fb923c;
+  --ez-orange-strong: #f97316;
+  --ez-link: #fdba74;
+  --ez-card-gradient: linear-gradient(180deg, rgb(28 33 39 / 96%) 0%, rgb(22 26 31 / 96%) 100%);
+  --ez-card-border: rgb(255 255 255 / 8%);
+  --ez-card-shadow: 0 26px 60px -38px rgb(0 0 0 / 90%), 0 2px 10px -6px rgb(0 0 0 / 40%);
+  --ez-float-shadow: 0 38px 95px -38px rgb(0 0 0 / 85%);
+  --ez-input-bg: rgb(255 255 255 / 3.5%);
+  --ez-input-border: rgb(255 255 255 / 13%);
+  --ez-glass: rgb(17 21 26 / 74%);
+  --ez-sidebar-bg: rgb(14 18 22 / 92%);
+  --ez-auth-bg: #0b0e12;
+  --ez-hover: rgb(255 255 255 / 5%);
+  --ez-nav-hover: rgb(255 255 255 / 5.5%);
+  --ez-selection: rgb(251 146 60 / 28%);
+  --background: #0d1014;
+  --foreground: #f7f1e8;
+  --card: #151a1f;
+  --card-foreground: #f7f1e8;
+  --popover: #1b2027;
+  --popover-foreground: #f7f1e8;
+  --secondary: #232931;
+  --secondary-foreground: #f1e9de;
+  --muted: #1a2027;
+  --muted-foreground: #a29b91;
+  --accent: #241c15;
+  --accent-foreground: #fdba74;
+  --border: rgb(255 255 255 / 9%);
+  --input: rgb(255 255 255 / 22%);
+  --destructive: #fda4a2;
+  --sidebar: #11151a;
+  --sidebar-foreground: #f7f1e8;
+  --sidebar-border: rgb(255 255 255 / 7%);
+  --sidebar-accent: rgb(249 115 22 / 15%);
+  --sidebar-accent-foreground: #fdba74;
+}
+
+html[data-ui-theme="ez-goboard"] ::selection {
+  background: var(--ez-selection);
+}
+
+html[data-ui-theme="ez-goboard"] body {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  letter-spacing: -0.011em;
+  background-color: var(--background);
+  background-image:
+    radial-gradient(52rem 30rem at 102% -6%, color-mix(in oklab, var(--ez-orange) 11%, transparent), transparent 66%),
+    radial-gradient(42rem 26rem at -8% 100%, color-mix(in oklab, var(--primary) 7%, transparent), transparent 68%);
+  background-attachment: fixed;
+}
+
+html[data-ui-theme="ez-goboard"] .dark body {
+  background-image:
+    radial-gradient(52rem 30rem at 102% -6%, color-mix(in oklab, var(--ez-orange) 9%, transparent), transparent 64%),
+    radial-gradient(42rem 26rem at -8% 100%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 66%);
+}
+
+/* 数字和货币统一使用等宽数字，避免统计卡片抖动 */
+html[data-ui-theme="ez-goboard"] :where(time, .tabular-nums) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 站点公告 */
+html[data-ui-theme="ez-goboard"] [role="note"] {
+  border-bottom: 1px solid color-mix(in oklab, var(--ez-orange) 24%, var(--border));
+  background:
+    linear-gradient(90deg, color-mix(in oklab, var(--ez-orange) 15%, var(--background)), color-mix(in oklab, var(--ez-orange) 6%, var(--background)));
+  color: color-mix(in oklab, var(--foreground) 78%, var(--ez-orange-strong));
+  box-shadow: 0 8px 24px -22px rgb(154 52 18 / 60%);
+}
+
+/* 通用页面层级 */
+html[data-ui-theme="ez-goboard"] .ez-content h1:not(.sr-only) {
+  font-size: clamp(1.45rem, 1.2vw + 1.1rem, 1.8rem);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+
+html[data-ui-theme="ez-goboard"] .ez-content h2 {
+  letter-spacing: -0.02em;
+}
+
+html[data-ui-theme="ez-goboard"] [data-slot="card"] {
+  border: 1px solid var(--ez-card-border);
+  border-radius: 1.25rem;
+  background: var(--ez-card-gradient);
+  box-shadow: var(--ez-card-shadow);
+}
+
+html[data-ui-theme="ez-goboard"] [data-slot="card"][class~="ring-2"] {
+  box-shadow: 0 0 0 2px var(--primary), var(--ez-card-shadow);
+}
+
+html[data-ui-theme="ez-goboard"] [data-slot="button"] {
+  border-radius: 0.85rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+html[data-ui-theme="ez-goboard"] [data-slot="button"][class~="bg-primary"],
+html[data-ui-theme="ez-goboard"] a[class~="bg-primary"] {
+  box-shadow: 0 14px 26px -18px color-mix(in oklab, var(--primary) 75%, transparent);
+}
+
+html[data-ui-theme="ez-goboard"] [data-slot="input"],
+html[data-ui-theme="ez-goboard"] textarea {
+  border-radius: 0.85rem;
+  border-color: var(--ez-input-border);
+  background: var(--ez-input-bg);
+}
+
+html[data-ui-theme="ez-goboard"] [data-slot="input"]:focus-visible,
+html[data-ui-theme="ez-goboard"] textarea:focus-visible {
+  border-color: color-mix(in oklab, var(--primary) 65%, var(--ez-orange));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--primary) 15%, transparent);
+}
+
+html[data-ui-theme="ez-goboard"] .ez-content .border-dashed {
+  border-radius: 1.15rem;
+  background: color-mix(in oklab, var(--card) 72%, transparent);
+}
+
+html[data-ui-theme="ez-goboard"] .ez-content table thead {
+  background: color-mix(in oklab, var(--muted) 65%, transparent);
+}
+
+html[data-ui-theme="ez-goboard"] .markdown {
+  line-height: 1.75;
+}
+
+html[data-ui-theme="ez-goboard"] .markdown :where(img, video, iframe) {
+  max-width: 100%;
+}
+
+/* 顶部浅色卡片微光与阴影，保持页面层次 */
+html[data-ui-theme="ez-goboard"] .ez-content > div {
+  min-width: 0;
+}
+
+/* ============================== 壳层 ============================== */
+.ez-shell {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  min-height: 100svh;
+}
+
+.ez-background {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ez-background-image {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: cover;
+  opacity: 0.72;
+}
+
+.ez-background-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60rem 40rem at 100% 0%, color-mix(in oklab, var(--ez-orange) 13%, transparent), transparent 65%),
+    linear-gradient(135deg, color-mix(in oklab, var(--background) 90%, transparent), color-mix(in oklab, var(--background) 76%, transparent));
+  backdrop-filter: blur(2px);
+}
+
+.ez-sidebar {
+  position: sticky;
+  z-index: 30;
+  top: 0;
+  display: none;
+  width: 17.75rem;
+  height: 100svh;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.85rem;
+  border-inline-end: 1px solid var(--sidebar-border);
+  background: var(--ez-sidebar-bg);
+  padding: 1rem;
+  color: var(--sidebar-foreground);
+  backdrop-filter: blur(22px) saturate(1.15);
+}
+
+.ez-sidebar-brand {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+  border-radius: 1rem;
+  padding: 0.45rem 0.55rem 0.75rem;
+}
+
+.ez-sidebar-brand:hover {
+  background: var(--ez-nav-hover);
+}
+
+.ez-brand {
+  min-width: 0;
+  gap: 0.65rem;
+}
+
+.ez-brand > img {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.9rem;
+  background: color-mix(in oklab, var(--card) 84%, transparent);
+  padding: 0.22rem;
+  object-fit: contain;
+  box-shadow: 0 8px 18px -12px rgb(45 26 8 / 55%);
+}
+
+.ez-brand > span:first-child {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.9rem;
+  background: linear-gradient(135deg, #fb923c 0%, #ea580c 100%);
+  color: #fff;
+  font-size: 0.95rem;
+  box-shadow: 0 10px 20px -14px rgb(154 52 18 / 65%);
+}
+
+.ez-brand > bdi {
+  font-size: 1.04rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.ez-sidebar-tagline {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  padding-inline: 0.65rem;
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  line-height: 1.55;
+}
+
+.ez-nav {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.15rem 0.1rem;
+  scrollbar-width: thin;
+}
+
+.ez-nav-group {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.ez-nav-group + .ez-nav-group {
+  margin-top: 0.95rem;
+}
+
+.ez-nav-label {
+  padding: 0.25rem 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.ez-nav-link {
+  position: relative;
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.7rem;
+  border-radius: 0.9rem;
+  padding: 0.48rem 0.75rem;
+  color: color-mix(in oklab, var(--sidebar-foreground) 76%, transparent);
+  font-size: 0.84rem;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.ez-nav-link:hover {
+  background: var(--ez-nav-hover);
+  color: var(--sidebar-foreground);
+}
+
+.ez-nav-link[aria-current="page"] {
+  background: linear-gradient(100deg, color-mix(in oklab, var(--primary) 11%, transparent), color-mix(in oklab, var(--ez-orange) 7%, transparent));
+  color: var(--sidebar-accent-foreground);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 10%, transparent);
+}
+
+.ez-nav-link[aria-current="page"]::before {
+  position: absolute;
+  inset-block: 25%;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, var(--ez-orange), var(--ez-orange-strong));
+  content: "";
+  box-shadow: 0 0 12px color-mix(in oklab, var(--ez-orange) 60%, transparent);
+}
+
+.ez-nav-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+  flex-shrink: 0;
+}
+
+.ez-nav-link[aria-current="page"] .ez-nav-icon {
+  color: var(--primary);
+}
+
+.ez-nav-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ez-nav-count {
+  min-width: 1.35rem;
+  border-radius: 99px;
+  background: var(--ez-orange);
+  padding: 0.1rem 0.42rem;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ez-sidebar-support {
+  display: grid;
+  gap: 0.35rem;
+  border: 1px solid color-mix(in oklab, var(--ez-orange) 21%, var(--border));
+  border-radius: 1.15rem;
+  background:
+    radial-gradient(90% 120% at 100% 0%, color-mix(in oklab, var(--ez-orange) 17%, transparent), transparent 60%),
+    color-mix(in oklab, var(--card) 60%, transparent);
+  padding: 0.9rem;
+}
+
+.ez-support-icon {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border-radius: 0.7rem;
+  background: color-mix(in oklab, var(--ez-orange) 16%, transparent);
+  color: var(--ez-orange-strong);
+}
+
+.dark .ez-support-icon {
+  color: var(--ez-orange);
+}
+
+.ez-support-icon svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.ez-support-title {
+  margin-top: 0.15rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.ez-support-text {
+  color: var(--muted-foreground);
+  font-size: 0.7rem;
+  line-height: 1.55;
+}
+
+.ez-support-link {
+  margin-top: 0.15rem;
+  color: var(--ez-link);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.ez-support-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ez-sidebar-logout {
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.65rem;
+  border-radius: 0.85rem;
+  padding: 0.45rem 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.ez-sidebar-logout:hover {
+  background: color-mix(in oklab, var(--destructive) 10%, transparent);
+  color: var(--destructive);
+}
+
+.ez-sidebar-logout svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.ez-main-column {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.ez-header {
+  position: sticky;
+  z-index: 40;
+  top: 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  background: color-mix(in oklab, var(--background) 78%, transparent);
+  padding-top: env(safe-area-inset-top);
+  backdrop-filter: blur(20px) saturate(1.25);
+}
+
+.ez-header-inner {
+  display: flex;
+  min-height: 4.25rem;
+  align-items: center;
+  gap: 0.75rem;
+  padding-inline: 1rem;
+}
+
+.ez-mobile-brand {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+}
+
+.ez-mobile-brand .ez-brand > img {
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.75rem;
+}
+
+.ez-mobile-brand .ez-brand > span:first-child {
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.75rem;
+}
+
+.ez-header-title {
+  display: none;
+  min-width: 0;
+  gap: 0.1rem;
+}
+
+.ez-header-eyebrow {
+  color: var(--muted-foreground);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.ez-header-heading {
+  overflow: hidden;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ez-header-actions {
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.ez-header-actions-desktop {
+  display: none;
+}
+
+.ez-header-actions-mobile {
+  display: flex;
+}
+
+.ez-icon-btn {
+  position: relative;
+  display: inline-grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1px solid color-mix(in oklab, var(--border) 92%, transparent);
+  border-radius: 99px;
+  background: var(--ez-glass);
+  color: color-mix(in oklab, var(--foreground) 84%, transparent);
+  box-shadow: 0 8px 18px -16px rgb(50 30 10 / 42%);
+  backdrop-filter: blur(14px);
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.ez-icon-btn:hover {
+  border-color: color-mix(in oklab, var(--ez-orange) 40%, var(--border));
+  background: color-mix(in oklab, var(--ez-orange) 9%, var(--card));
+  color: var(--ez-orange-strong);
+}
+
+.dark .ez-icon-btn:hover {
+  color: var(--ez-orange);
+}
+
+.ez-icon-btn svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.ez-icon-btn:focus-visible {
+  outline: 3px solid color-mix(in oklab, var(--primary) 30%, transparent);
+  outline-offset: 2px;
+}
+
+.ez-flag {
+  width: 1.28rem;
+  height: 1.28rem;
+  flex-shrink: 0;
+  border-radius: 99px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 8%);
+}
+
+.ez-icon-dot {
+  position: absolute;
+  top: 0.5rem;
+  inset-inline-end: 0.5rem;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 99px;
+  background: var(--ez-orange);
+  box-shadow: 0 0 0 2px var(--card);
+}
+
+.ez-main {
+  min-width: 0;
+  flex: 1;
+  padding: 1rem 1rem calc(5.8rem + env(safe-area-inset-bottom));
+}
+
+.ez-content {
+  width: 100%;
+  max-width: 82rem;
+  margin-inline: auto;
+  min-width: 0;
+}
+
+.ez-mobile-nav {
+  position: sticky;
+  z-index: 45;
+  bottom: 0;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  border-top: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
+  background: color-mix(in oklab, var(--card) 90%, transparent);
+  padding: 0.25rem 0.35rem max(0.25rem, env(safe-area-inset-bottom));
+  backdrop-filter: blur(22px) saturate(1.2);
+}
+
+.ez-mobile-tab {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 3.65rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  border-radius: 0.9rem;
+  padding: 0.35rem 0.15rem;
+  color: var(--muted-foreground);
+  font-size: 0.65rem;
+  font-weight: 500;
+  transition: color 0.18s ease, background-color 0.18s ease;
+}
+
+.ez-mobile-tab:hover {
+  background: var(--ez-hover);
+  color: var(--foreground);
+}
+
+.ez-mobile-tab svg {
+  width: 1.22rem;
+  height: 1.22rem;
+}
+
+.ez-mobile-tab[aria-current="page"],
+.ez-mobile-tab.is-current {
+  background: color-mix(in oklab, var(--primary) 9%, transparent);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.ez-mobile-tab[aria-current="page"]::before,
+.ez-mobile-tab.is-current::before {
+  position: absolute;
+  top: 0.28rem;
+  width: 1rem;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--ez-orange);
+  content: "";
+}
+
+.ez-mobile-count {
+  position: absolute;
+  top: 0.55rem;
+  inset-inline-end: calc(50% - 1.1rem);
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 99px;
+  background: var(--ez-orange);
+  box-shadow: 0 0 0 2px var(--card);
+}
+
+/* 通用弹层 */
+.ez-popover {
+  min-width: 13.5rem;
+  max-width: min(20rem, calc(100vw - 1.5rem));
+  border: 1px solid var(--ez-card-border);
+  border-radius: 1.15rem;
+  background: var(--popover);
+  padding: 0.7rem;
+  color: var(--popover-foreground);
+  box-shadow: var(--ez-float-shadow);
+  outline: none;
+}
+
+.ez-popover-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.2rem 0.45rem 0.55rem;
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ez-lang-option {
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.65rem;
+  border-radius: 0.75rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.82rem;
+  transition: background-color 0.16s ease;
+}
+
+.ez-lang-option:hover,
+.ez-lang-option[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+}
+
+.ez-lang-option .ez-flag {
+  width: 1.45rem;
+  height: 1.45rem;
+}
+
+/* 移动端抽屉 */
+.ez-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgb(10 7 4 / 52%);
+  backdrop-filter: blur(4px);
+}
+
+.ez-drawer {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 90;
+  display: flex;
+  width: min(21.5rem, 88vw);
+  flex-direction: column;
+  gap: 0.65rem;
+  border-inline-end: 1px solid var(--sidebar-border);
+  background: var(--ez-sidebar-bg);
+  padding-top: max(0.8rem, env(safe-area-inset-top));
+  padding-bottom: max(0.8rem, env(safe-area-inset-bottom));
+  padding-inline-start: max(0.85rem, env(safe-area-inset-left));
+  padding-inline-end: 0.85rem;
+  color: var(--sidebar-foreground);
+  box-shadow: var(--ez-float-shadow);
+  outline: none;
+  backdrop-filter: blur(22px);
+}
+
+.ez-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-inline: 0.2rem;
+}
+
+.ez-drawer-brand {
+  min-width: 0;
+}
+
+.ez-drawer-footer {
+  display: grid;
+  gap: 0.65rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.ez-drawer-support {
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.55rem;
+  border-radius: 0.85rem;
+  padding: 0.5rem 0.65rem;
+  color: var(--ez-link);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.ez-drawer-prefs {
+  display: grid;
+  gap: 0.3rem;
+  border-radius: 0.95rem;
+  background: color-mix(in oklab, var(--card) 52%, transparent);
+  padding: 0.65rem;
+}
+
+.ez-drawer-prefs-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted-foreground);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ez-drawer-prefs > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.ez-drawer-logout {
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.6rem;
+  border-radius: 0.85rem;
+  padding: 0.5rem 0.65rem;
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+}
+
+.ez-drawer-logout:hover {
+  background: color-mix(in oklab, var(--destructive) 10%, transparent);
+  color: var(--destructive);
+}
+
+.ez-drawer-logout svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+/* ============================== 认证页 ============================== */
+.ez-auth {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  min-height: 100svh;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.15rem;
+  overflow: hidden;
+  background-color: var(--ez-auth-bg);
+  background-image:
+    linear-gradient(135deg, color-mix(in oklab, var(--ez-auth-bg) 93%, transparent), color-mix(in oklab, var(--ez-auth-bg) 82%, transparent)),
+    var(--ez-auth-image, none),
+    radial-gradient(48rem 32rem at 105% 0%, color-mix(in oklab, var(--ez-orange) 17%, transparent), transparent 66%),
+    radial-gradient(44rem 30rem at -8% 100%, color-mix(in oklab, var(--primary) 13%, transparent), transparent 64%);
+  background-position: center;
+  background-size: cover;
+  padding: max(1.15rem, env(safe-area-inset-top)) 1rem max(1.15rem, env(safe-area-inset-bottom));
+}
+
+.ez-auth-orb {
+  position: absolute;
+  z-index: -1;
+  border-radius: 99px;
+  filter: blur(26px);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.ez-auth-orb-one {
+  top: -8rem;
+  inset-inline-end: -7rem;
+  width: 24rem;
+  height: 24rem;
+  background: radial-gradient(circle, var(--ez-orange), transparent 70%);
+}
+
+.ez-auth-orb-two {
+  bottom: -10rem;
+  inset-inline-start: -8rem;
+  width: 26rem;
+  height: 26rem;
+  background: radial-gradient(circle, var(--primary), transparent 70%);
+  opacity: 0.24;
+}
+
+.ez-auth-toolbar {
+  position: fixed;
+  z-index: 60;
+  top: max(1rem, env(safe-area-inset-top));
+  inset-inline-end: max(1rem, env(safe-area-inset-right));
+  display: flex;
+  gap: 0.5rem;
+}
+
+.ez-auth-card {
+  position: relative;
+  width: min(100%, 28rem);
+  border: 1px solid var(--ez-card-border);
+  border-radius: 1.75rem;
+  background: color-mix(in oklab, var(--card) 90%, transparent);
+  padding: clamp(1.35rem, 4vw, 2.35rem);
+  box-shadow: var(--ez-float-shadow);
+  backdrop-filter: blur(22px) saturate(1.25);
+}
+
+.ez-auth-header {
+  display: grid;
+  justify-items: center;
+  gap: 0.45rem;
+  margin-bottom: 1.35rem;
+  text-align: center;
+}
+
+.ez-auth-logo-mark {
+  display: grid;
+  width: 4.2rem;
+  height: 4.2rem;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--ez-orange) 26%, var(--border));
+  border-radius: 1.35rem;
+  background: color-mix(in oklab, var(--card) 80%, transparent);
+  color: var(--ez-orange-strong);
+  font-size: 1.45rem;
+  font-weight: 800;
+  box-shadow: 0 18px 34px -24px rgb(154 52 18 / 65%);
+}
+
+.ez-auth-logo-mark img {
+  padding: 0.35rem;
+}
+
+.ez-auth-header h1 {
+  margin-top: 0.3rem;
+  font-size: clamp(1.55rem, 4vw, 1.9rem);
+  font-weight: 750;
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+
+.ez-auth-header p {
+  max-width: 22rem;
+  color: var(--muted-foreground);
+  font-size: 0.86rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.ez-auth-form {
+  display: grid;
+  gap: 1.05rem;
+}
+
+.ez-field {
+  display: grid;
+  min-width: 0;
+  gap: 0.38rem;
+}
+
+.ez-field > label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  color: color-mix(in oklab, var(--foreground) 88%, transparent);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.ez-required {
+  color: #ef4444;
+  font-weight: 700;
+}
+
+.ez-control-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.ez-auth-input {
+  width: 100%;
+  height: 3.1rem;
+  border: 1px solid var(--ez-input-border);
+  border-radius: 0.95rem;
+  background: var(--ez-input-bg);
+  padding-inline: 1rem;
+  color: var(--foreground);
+  /* 16px 以上可避免 iOS 聚焦输入框时自动放大页面 */
+  font-size: 1rem;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.ez-auth-input.has-leading {
+  padding-inline-start: 2.7rem;
+}
+
+.ez-auth-input.has-trailing {
+  padding-inline-end: 2.8rem;
+}
+
+.ez-auth-input::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+}
+
+.ez-auth-input:hover {
+  border-color: color-mix(in oklab, var(--primary) 26%, var(--ez-input-border));
+}
+
+.ez-auth-input:focus {
+  border-color: color-mix(in oklab, var(--primary) 62%, var(--ez-orange));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--primary) 15%, transparent);
+}
+
+.ez-auth-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.ez-control-icon {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 0.95rem;
+  width: 1.08rem;
+  height: 1.08rem;
+  transform: translateY(-50%);
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+
+.ez-eye {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 0.18rem;
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  transform: translateY(-50%);
+  border-radius: 0.7rem;
+  color: var(--muted-foreground);
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.ez-eye:hover {
+  background: var(--ez-hover);
+  color: var(--foreground);
+}
+
+.ez-eye svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.ez-auth-options {
+  display: flex;
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.ez-check {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  gap: 0.55rem;
+  color: color-mix(in oklab, var(--foreground) 76%, transparent);
+  cursor: pointer;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.ez-check input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ez-check-box {
+  position: relative;
+  display: inline-grid;
+  width: 1.14rem;
+  height: 1.14rem;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1.5px solid color-mix(in oklab, var(--input) 90%, var(--ez-input-border));
+  border-radius: 0.38rem;
+  background: var(--ez-input-bg);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ez-check input:checked + .ez-check-box {
+  border-color: var(--ez-orange-strong);
+  background: linear-gradient(135deg, var(--ez-orange), var(--ez-orange-strong));
+  box-shadow: 0 7px 14px -9px rgb(234 88 12 / 65%);
+}
+
+.ez-check input:checked + .ez-check-box::after {
+  width: 0.34rem;
+  height: 0.62rem;
+  border-right: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  content: "";
+  transform: translateY(-0.05rem) rotate(45deg);
+}
+
+.ez-check input:focus-visible + .ez-check-box {
+  outline: 3px solid color-mix(in oklab, var(--primary) 28%, transparent);
+  outline-offset: 2px;
+}
+
+.ez-check a {
+  display: inline;
+  min-height: 0;
+}
+
+.ez-auth-link {
+  color: var(--ez-link);
+  font-weight: 650;
+  text-decoration: none;
+  transition: color 0.16s ease;
+}
+
+.ez-auth-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ez-auth-link.subtle {
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.ez-cta {
+  display: inline-flex;
+  width: 100%;
+  height: 3.25rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 0;
+  border-radius: 1rem;
+  background: linear-gradient(135deg, #fb923c 0%, #f97316 45%, #ea580c 100%);
+  color: #fff;
+  font-size: 0.94rem;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  box-shadow: 0 18px 34px -18px rgb(234 88 12 / 75%), inset 0 1px 0 rgb(255 255 255 / 22%);
+  transition: filter 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.ez-cta:hover {
+  filter: brightness(1.04);
+  box-shadow: 0 22px 40px -18px rgb(234 88 12 / 80%);
+  transform: translateY(-1px);
+}
+
+.ez-cta:active {
+  transform: translateY(0);
+}
+
+.ez-cta:disabled {
+  cursor: not-allowed;
+  filter: saturate(0.7);
+  opacity: 0.65;
+  transform: none;
+}
+
+.ez-cta:focus-visible {
+  outline: 3px solid color-mix(in oklab, var(--ez-orange) 38%, transparent);
+  outline-offset: 3px;
+}
+
+.ez-auth-form .text-destructive {
+  border-radius: 0.75rem;
+  background: color-mix(in oklab, var(--destructive) 8%, transparent);
+  padding: 0.55rem 0.75rem;
+  font-size: 0.78rem;
+}
+
+.ez-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin: 1.15rem 0 0.85rem;
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.ez-auth-divider::before,
+.ez-auth-divider::after {
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+  content: "";
+}
+
+.ez-provider-row {
+  display: flex;
+  justify-content: center;
+  gap: 0.85rem;
+}
+
+.ez-provider-button {
+  display: grid;
+  width: 3.1rem;
+  height: 3.1rem;
+  place-items: center;
+  border: 1px solid var(--ez-card-border);
+  border-radius: 0.95rem;
+  background: color-mix(in oklab, var(--card) 72%, transparent);
+  box-shadow: 0 10px 24px -20px rgb(50 30 10 / 45%);
+  transition: transform 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.ez-provider-button:hover {
+  border-color: color-mix(in oklab, var(--ez-orange) 35%, var(--border));
+  background: color-mix(in oklab, var(--card) 90%, transparent);
+  transform: translateY(-2px);
+}
+
+.ez-auth-switch {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  margin-top: 1.15rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+
+.ez-auth-switch p {
+  margin: 0;
+}
+
+.ez-auth-sent {
+  display: grid;
+  justify-items: center;
+  gap: 0.8rem;
+  padding: 1.25rem 0.25rem;
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: 0.86rem;
+  line-height: 1.65;
+}
+
+.ez-auth-sent-icon {
+  display: grid;
+  width: 3.35rem;
+  height: 3.35rem;
+  place-items: center;
+  border-radius: 1rem;
+  background: color-mix(in oklab, var(--ez-orange) 14%, transparent);
+  color: var(--ez-orange-strong);
+}
+
+.dark .ez-auth-sent-icon {
+  color: var(--ez-orange);
+}
+
+.ez-auth-sent-icon svg {
+  width: 1.35rem;
+  height: 1.35rem;
+}
+
+.ez-auth-footer {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: color-mix(in oklab, var(--foreground) 50%, transparent);
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+}
+
+.ez-auth-custom {
+  width: min(100%, 28rem);
+  min-width: 0;
+}
+
+.ez-auth-custom > div {
+  margin-top: 0;
+}
+
+.ez-success,
+.ez-auth-form .ez-code-field .text-destructive {
+  font-size: 0.75rem;
+}
+
+/* 邮箱后缀与验证码 */
+.ez-code-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.ez-code-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.ez-code-button {
+  height: 3.1rem;
+  min-width: 6.8rem;
+  border: 1px solid color-mix(in oklab, var(--ez-orange) 30%, var(--border));
+  border-radius: 0.95rem;
+  background: color-mix(in oklab, var(--ez-orange) 9%, var(--card));
+  padding-inline: 0.75rem;
+  color: var(--ez-orange-strong);
+  font-size: 0.8rem;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.dark .ez-code-button {
+  color: var(--ez-orange);
+}
+
+.ez-code-button:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--ez-orange) 55%, var(--border));
+  background: color-mix(in oklab, var(--ez-orange) 15%, var(--card));
+}
+
+.ez-code-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.ez-suffix-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr);
+  gap: 0.45rem;
+}
+
+.ez-suffix-grid > div {
+  min-width: 0;
+}
+
+.ez-suffix-grid > input[type="hidden"] {
+  display: none;
+}
+
+.ez-terms {
+  align-items: flex-start;
+  padding-block: 0.2rem;
+}
+
+.ez-terms .ez-check-box {
+  margin-top: 0.14rem;
+}
+
+/* ============================== Nextin 卡片 ============================== */
+.ez-nextin {
+  position: relative;
+  display: grid;
+  gap: 1.15rem;
+  overflow: hidden;
+  border: 1px solid rgb(251 146 60 / 28%);
+  border-radius: 1.45rem;
+  background:
+    radial-gradient(120% 150% at 100% 0%, rgb(249 115 22 / 24%), transparent 55%),
+    radial-gradient(90% 130% at 0% 120%, rgb(234 88 12 / 12%), transparent 58%),
+    linear-gradient(135deg, #251b12 0%, #1a1511 62%, #2a190d 100%);
+  padding: 1.3rem;
+  color: #fff7ed;
+  box-shadow: 0 28px 70px -38px rgb(124 63 18 / 75%), inset 0 1px 0 rgb(255 255 255 / 7%);
+}
+
+.ez-nextin::after {
+  position: absolute;
+  top: -30%;
+  inset-inline-end: -8%;
+  width: 18rem;
+  height: 18rem;
+  border-radius: 99px;
+  background: radial-gradient(circle, rgb(251 146 60 / 22%), transparent 68%);
+  content: "";
+  pointer-events: none;
+}
+
+.ez-nextin-accent {
+  position: absolute;
+  inset-block: 1.15rem;
+  inset-inline-start: 0;
+  width: 4px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #fdba74 0%, var(--ez-orange-strong) 55%, #7c2d12 100%);
+  box-shadow: 0 0 18px rgb(249 115 22 / 60%);
+}
+
+.ez-nextin-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 1rem;
+}
+
+.ez-nextin-icon {
+  display: grid;
+  width: 4.4rem;
+  height: 4.4rem;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1px solid rgb(255 237 213 / 14%);
+  border-radius: 1.25rem;
+  background: rgb(255 255 255 / 8%);
+  padding: 0.28rem;
+  box-shadow: 0 16px 28px -20px rgb(0 0 0 / 75%), inset 0 1px 0 rgb(255 255 255 / 14%);
+  backdrop-filter: blur(10px);
+}
+
+.ez-nextin-copy {
+  min-width: 0;
+}
+
+.ez-nextin-kicker {
+  display: block;
+  color: #fdba74;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.ez-nextin-title {
+  margin-top: 0.18rem;
+  color: #fffaf3;
+  font-size: clamp(1.16rem, 1.2vw + 0.95rem, 1.48rem);
+  font-weight: 750;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+
+.ez-nextin-desc {
+  margin-top: 0.32rem;
+  color: rgb(255 237 213 / 72%);
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
+.ez-nextin-button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  width: 100%;
+  min-height: 3.25rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 0;
+  border-radius: 1rem;
+  background: linear-gradient(135deg, #fb923c 0%, #f97316 48%, #ea580c 100%);
+  padding-inline: 1rem;
+  color: #fff;
+  font-size: 0.94rem;
+  font-weight: 750;
+  box-shadow: 0 20px 36px -20px rgb(234 88 12 / 82%), inset 0 1px 0 rgb(255 255 255 / 24%);
+  transition: filter 0.18s ease, transform 0.18s ease;
+}
+
+.ez-nextin-button:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+
+.ez-nextin-button:disabled {
+  cursor: wait;
+  opacity: 0.75;
+}
+
+.ez-nextin-button:focus-visible {
+  outline: 3px solid rgb(253 186 116 / 55%);
+  outline-offset: 3px;
+}
+
+/* ============================== 首页卡片 ============================== */
+.ez-home {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.ez-overview {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.ez-panel {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--ez-card-border);
+  border-radius: 1.35rem;
+  background: var(--ez-card-gradient);
+  padding: 1.35rem;
+  box-shadow: var(--ez-card-shadow);
+}
+
+.ez-plan-card::before {
+  position: absolute;
+  top: -60%;
+  inset-inline-end: -12%;
+  width: 18rem;
+  height: 18rem;
+  border-radius: 99px;
+  background: radial-gradient(circle, color-mix(in oklab, var(--primary) 10%, transparent), transparent 70%);
+  content: "";
+  pointer-events: none;
+}
+
+.ez-plan-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.ez-plan-head,
+.ez-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.ez-plan-name {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.ez-plan-icon {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 0.95rem;
+  background: linear-gradient(140deg, color-mix(in oklab, var(--primary) 15%, transparent), color-mix(in oklab, var(--ez-orange) 9%, transparent));
+  color: var(--primary);
+}
+
+.ez-plan-icon svg {
+  width: 1.22rem;
+  height: 1.22rem;
+}
+
+.ez-eyebrow {
+  margin-bottom: 0.18rem;
+  color: var(--muted-foreground);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.ez-plan-card h2,
+.ez-panel h2 {
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+}
+
+.ez-usage {
+  margin-top: 1.3rem;
+}
+
+.ez-usage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+}
+
+.ez-usage-head .is-danger,
+.ez-meter > span.is-danger {
+  color: var(--destructive);
+}
+
+.ez-usage-value {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.18rem 0.45rem;
+  margin-top: 0.15rem;
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+}
+
+.ez-usage-value strong {
+  color: var(--foreground);
+  font-size: clamp(2rem, 5vw, 2.85rem);
+  font-weight: 750;
+  letter-spacing: -0.055em;
+  line-height: 1.05;
+}
+
+.ez-meter {
+  height: 0.58rem;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+  margin-top: 0.65rem;
+}
+
+.ez-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--primary) 80%, var(--ez-orange)), var(--primary));
+  box-shadow: 0 0 16px color-mix(in oklab, var(--primary) 35%, transparent);
+  transition: width 0.35s ease;
+}
+
+.ez-meter > span.is-danger {
+  background: linear-gradient(90deg, #f87171, #ef4444);
+  box-shadow: 0 0 16px rgb(239 68 68 / 35%);
+}
+
+.ez-plan-meta {
+  display: grid;
+  gap: 0.85rem;
+  border-top: 1px solid var(--border);
+  margin-top: 1.2rem;
+  padding-top: 1rem;
+}
+
+.ez-plan-meta dt {
+  color: var(--muted-foreground);
+  font-size: 0.7rem;
+}
+
+.ez-plan-meta dd {
+  margin-top: 0.12rem;
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+.ez-plan-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.25rem;
+  border-top: 1px solid var(--border);
+  margin-top: 1.1rem;
+  padding-top: 1rem;
+}
+
+.ez-plan-stats > span {
+  display: grid;
+  gap: 0.15rem;
+  color: color-mix(in oklab, var(--foreground) 82%, transparent);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.ez-plan-stats small {
+  color: var(--muted-foreground);
+  font-size: 0.66rem;
+  font-weight: 500;
+}
+
+.ez-access-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.ez-access-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  border-top: 1px dashed var(--border);
+  margin-top: auto;
+  padding-top: 0.85rem;
+  color: var(--muted-foreground);
+  font-size: 0.7rem;
+  line-height: 1.55;
+}
+
+.ez-access-note svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  color: var(--ez-orange-strong);
+}
+
+.dark .ez-access-note svg {
+  color: var(--ez-orange);
+}
+
+.ez-access-note .ez-auth-link {
+  margin-inline-start: 0.3rem;
+  white-space: nowrap;
+}
+
+.ez-access-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+  margin-top: 1rem;
+}
+
+.ez-access-actions > * {
+  min-width: 0;
+  padding-inline: 0.45rem;
+}
+
+.ez-access-actions [data-slot="button"] {
+  width: 100%;
+}
+
+.ez-subscribe-url {
+  overflow-wrap: anywhere;
+  border-radius: 0.9rem;
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+  margin-top: 0.85rem;
+  padding: 0.7rem 0.8rem;
+  color: var(--muted-foreground);
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
+  font-size: 0.7rem;
+  line-height: 1.5;
+  user-select: all;
+}
+
+.ez-client-card {
+  display: grid;
+  gap: 0.95rem;
+}
+
+.ez-empty-line {
+  border: 1px dashed var(--border);
+  border-radius: 0.95rem;
+  padding: 1.15rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.ez-platform-grid {
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ez-platform-card {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.95rem;
+  background: color-mix(in oklab, var(--card) 60%, transparent);
+  padding: 0.75rem;
+  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+}
+
+.ez-platform-card:hover {
+  border-color: color-mix(in oklab, var(--ez-orange) 24%, var(--border));
+  background: color-mix(in oklab, var(--card) 78%, transparent);
+  transform: translateY(-1px);
+}
+
+.ez-platform-icon {
+  display: grid;
+  width: 2.3rem;
+  height: 2.3rem;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 0.8rem;
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+  color: var(--primary);
+}
+
+.ez-platform-icon svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.ez-platform-card h3 {
+  color: var(--foreground);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.ez-platform-links {
+  display: grid;
+  gap: 0.18rem;
+  margin-top: 0.25rem;
+}
+
+.ez-platform-links a {
+  display: flex;
+  min-height: 1.85rem;
+  align-items: center;
+  gap: 0.32rem;
+  color: var(--muted-foreground);
+  font-size: 0.7rem;
+  transition: color 0.16s ease;
+}
+
+.ez-platform-links a:hover {
+  color: var(--ez-link);
+}
+
+.ez-platform-links a span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ez-client-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.95rem;
+}
+
+.ez-client-actions-label {
+  color: var(--muted-foreground);
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.ez-plan-actions {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 16rem;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  justify-content: flex-end;
+}
+
+.ez-plan-actions > a {
+  flex: 0 1 auto;
+  min-width: 7rem;
+}
+
+.ez-analytics {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.ez-rate-card {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+}
+
+.ez-rate-list {
+  display: grid;
+  gap: 0.65rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.8rem;
+}
+
+.ez-rate-list > div {
+  display: grid;
+  gap: 0.18rem;
+}
+
+.ez-rate-list dt {
+  color: var(--ez-link);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.ez-rate-list dd {
+  color: var(--muted-foreground);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+/* 对话框与弹出层保持 EZ 圆角，移动端仍沿用原有全屏行为。 */
+@media (min-width: 40rem) and (min-height: 31.26rem) {
+  html[data-ui-theme="ez-goboard"] [role="dialog"]:not(.ez-drawer),
+  html[data-ui-theme="ez-goboard"] [role="alertdialog"] {
+    border: 1px solid var(--ez-card-border);
+    border-radius: 1.35rem;
+    box-shadow: var(--ez-float-shadow);
+  }
+}
+
+@media (min-width: 40rem) {
+  .ez-platform-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* 窗口较矮时优先保证导航完整可见，支持卡片由分组里的 Telegram 链接继续提供。 */
+@media (min-width: 1024px) and (max-height: 960px) {
+  .ez-sidebar-support {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .ez-sidebar {
+    display: flex;
+  }
+
+  .ez-mobile-brand {
+    display: none;
+  }
+
+  .ez-header-title {
+    display: grid;
+  }
+
+  .ez-header-actions-desktop {
+    display: flex;
+  }
+
+  .ez-header-actions-mobile {
+    display: none;
+  }
+
+  .ez-main {
+    padding: 1.5rem 2rem 2rem;
+  }
+
+  .ez-header-inner {
+    padding-inline: 2rem;
+  }
+
+  .ez-mobile-nav {
+    display: none;
+  }
+}
+
+@media (min-width: 1200px) {
+  .ez-overview {
+    grid-template-columns: minmax(0, 1.4fr) minmax(20rem, 0.95fr);
+    align-items: stretch;
+  }
+
+  .ez-analytics {
+    grid-template-columns: minmax(0, 1.65fr) minmax(18rem, 1fr);
+    align-items: stretch;
+  }
+
+  .ez-analytics.is-single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1023.99px) {
+  .ez-sidebar {
+    display: none;
+  }
+
+  .ez-shell {
+    display: block;
+  }
+
+  .ez-main-column {
+    min-height: 100svh;
+  }
+}
+
+@media (max-width: 639.99px) {
+  .ez-nextin {
+    gap: 0.95rem;
+    border-radius: 1.25rem;
+    padding: 1rem 0.95rem 0.95rem 1rem;
+  }
+
+  .ez-nextin-icon {
+    width: 3.6rem;
+    height: 3.6rem;
+    border-radius: 1.05rem;
+  }
+
+  .ez-nextin-head {
+    gap: 0.8rem;
+  }
+
+  .ez-nextin-desc {
+    font-size: 0.78rem;
+  }
+
+  .ez-panel {
+    padding: 1.05rem;
+    border-radius: 1.2rem;
+  }
+
+  .ez-auth {
+    justify-content: flex-start;
+    padding-top: max(4.8rem, calc(env(safe-area-inset-top) + 4.6rem));
+  }
+
+  .ez-auth-card {
+    border-radius: 1.4rem;
+    padding: 1.35rem 1.1rem;
+  }
+
+  .ez-auth-logo-mark {
+    width: 3.6rem;
+    height: 3.6rem;
+    border-radius: 1.1rem;
+  }
+
+  .ez-auth-toolbar {
+    top: max(0.85rem, env(safe-area-inset-top));
+    inset-inline-end: max(0.85rem, env(safe-area-inset-right));
+  }
+
+  .ez-plan-actions {
+    justify-content: stretch;
+  }
+
+  .ez-plan-actions > a {
+    flex: 1 1 100%;
+  }
+
+  .ez-client-actions {
+    align-items: stretch;
+  }
+
+  .ez-client-actions-label {
+    width: 100%;
+  }
+
+  .ez-platform-grid,
+  .ez-access-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .ez-access-actions > * {
+    width: 100%;
+  }
+
+  .ez-code-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ez-code-button {
+    height: 2.75rem;
+    width: 100%;
+  }
+
+  .ez-suffix-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  }
+
+  .ez-auth-options {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+}
+
+@media (max-width: 359.99px) {
+  .ez-suffix-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui-theme="ez-goboard"] *,
+  html[data-ui-theme="ez-goboard"] *::before,
+  html[data-ui-theme="ez-goboard"] *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

@@ -1,4 +1,5 @@
 import "@goboard/shared/globals.css"
+import "./theme/ez/ez.css"
 
 import { ErrorBoundary } from "@goboard/shared/components/error-boundary"
 import { I18n, type Messages } from "@goboard/shared/lib/i18n"

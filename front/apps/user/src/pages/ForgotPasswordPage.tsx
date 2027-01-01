@@ -14,8 +14,14 @@ import { EmailCodeField, EmailField } from "../components/email-fields"
 import { NewPasswordFields } from "../components/new-password-fields"
 import { EntryLinks, SiteEntry } from "../components/site-entry"
 import { useSiteConfig } from "../site-config"
+import { useEzTheme } from "../theme"
+import { EzForgotPasswordPage } from "../theme/ez/ez-forgot-password-page"
 
 export function ForgotPasswordPage() {
+  return useEzTheme() ? <EzForgotPasswordPage /> : <ClassicForgotPasswordPage />
+}
+
+function ClassicForgotPasswordPage() {
   const config = useSiteConfig()
   const captcha = useCaptcha(config?.captcha)
   const navigate = useNavigate()

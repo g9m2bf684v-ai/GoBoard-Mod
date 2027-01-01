@@ -9,6 +9,12 @@
   } catch {
     site = null
   }
+  // 首屏绘制前应用用户端主题，避免默认主题闪烁。当前构建仅在用户端加载主题样式。
+  if (site?.appearance?.theme_id === "ez-goboard") {
+    root.dataset.uiTheme = "ez-goboard"
+  } else {
+    delete root.dataset.uiTheme
+  }
   const apply = () => {
     const saved = localStorage.getItem("goboard.appearance")
     const fallback = site?.appearance?.default_color_mode

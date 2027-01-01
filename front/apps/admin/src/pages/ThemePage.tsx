@@ -37,7 +37,7 @@ export function ThemePage() {
       <PageHeader
         title={t("主题配置")}
         description={t(
-          "直接配置 React 用户端可用的站点名称、图标、主题色、默认深浅色与顶部公告。"
+          "配置用户端主题、站点品牌、主题色、公告、自定义 HTML 与 Nextin 一键登录。"
         )}
       />
       <QueryView query={query}>

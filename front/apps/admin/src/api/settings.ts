@@ -144,6 +144,14 @@ export interface AppearanceSettings {
   custom_html: string
   custom_notice: string
   external_origins: string[]
+  // 用户端主题：classic 为默认 React/TS 主题，ez-goboard 为 EZ-GoBoard 主题
+  theme_id: "classic" | "ez-goboard"
+  nextin_login_enabled: boolean
+  nextin_site_identifier: string
+  nextin_login_title: string
+  nextin_login_description: string
+  nextin_login_icon_url: string
+  nextin_login_deep_link: string
 }
 
 export interface ExternalSettings {

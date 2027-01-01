@@ -19,12 +19,18 @@ import { CustomHtml } from "./components/custom-html"
 import { Crisp } from "./crisp"
 import { navigation, type UserNavGroup, type UserNavItem } from "./navigation"
 import { usePrivateConfig, useSiteConfig } from "./site-config"
+import { useEzTheme } from "./theme"
+import { EzLayout } from "./theme/ez/ez-layout"
 
 const tabClass =
   "relative flex h-14 min-w-0 flex-col items-center justify-center gap-1 px-1 text-xs text-muted-foreground -outline-offset-2 aria-[current=page]:font-medium aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-primary"
 
 // 顶栏始终显示。1024px 以上另有侧栏；手机竖屏为底部栏加“更多”；介于两者之间用顶栏的菜单按钮打开抽屉
 export function Layout() {
+  return useEzTheme() ? <EzLayout /> : <ClassicLayout />
+}
+
+function ClassicLayout() {
   const [open, setOpen] = useState(false)
   const config = useSiteConfig()
   const discussLink = usePrivateConfig()?.telegram_discuss_link

@@ -30,6 +30,8 @@ import { RateUsages, trafficApi, type UserTrafficDay } from "../api/traffic"
 import { ResetSubscriptionButton } from "../components/reset-subscription"
 import { PlanPeriods } from "../plan-periods"
 import { usePrivateConfig, useSiteConfig } from "../site-config"
+import { useEzTheme } from "../theme"
+import { EzHomePage } from "../theme/ez/ez-home-page"
 import { UnfinishedOrderNotice, useUnfinishedOrder } from "../UnfinishedOrder"
 import { HomeNotices } from "./HomeNotices"
 import { OpenTicketNotice } from "./OpenTicketNotice"
@@ -38,6 +40,10 @@ const ImportModal = page(() => import("./ImportModal"), "ImportModal")
 const QrCodeModal = page(() => import("./QrCodeModal"), "QrCodeModal")
 
 export function HomePage() {
+  return useEzTheme() ? <EzHomePage /> : <ClassicHomePage />
+}
+
+function ClassicHomePage() {
   const subscription = useQuery((signal) => subscriptionApi.get(signal))
   const traffic = useQuery((signal) => trafficApi.recent(signal))
   const unfinished = useUnfinishedOrder()

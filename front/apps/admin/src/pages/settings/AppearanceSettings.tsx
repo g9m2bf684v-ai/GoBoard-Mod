@@ -12,6 +12,7 @@ import { useState } from "react"
 import type { SiteSettings } from "../../api/settings"
 import { AppearancePreview } from "./AppearancePreview"
 import { Section, SettingsForm, type GroupProps } from "./SettingsForm"
+import { ThemeFamilyField } from "./ThemeFamilyField"
 
 export function AppearanceSettings({
   site,
@@ -30,6 +31,12 @@ export function AppearanceSettings({
     <SettingsForm {...props}>
       {(fields) => (
         <>
+          <Section title={t("用户端主题")}>
+            <ThemeFamilyField
+              name="theme_id"
+              value={props.settings.theme_id}
+            />
+          </Section>
           <Section title={t("用户端外观")}>
             <fieldset className="min-w-0 sm:col-span-2">
               <legend className="mb-2 text-sm font-medium">{t("主题色")}</legend>
@@ -102,6 +109,69 @@ export function AppearanceSettings({
                 {...fields.list("external_origins")}
               />
             )}
+          </Section>
+          <Section title={t("Nextin 一键登录")}>
+            <SwitchField
+              label={t("启用 Nextin 一键登录")}
+              {...fields.checked("nextin_login_enabled")}
+            />
+            <p className="text-sm text-muted-foreground sm:col-span-2">
+              {t(
+                "仅 EZ-GoBoard 主题在首页显示该卡片。卡片会携带当前登录令牌，跳转到 Nextin App。"
+              )}
+            </p>
+            <InputField
+              label={t("Nextin 站点标识")}
+              {...fields.value("nextin_site_identifier")}
+              maxLength={128}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="site_identifier"
+              aria-describedby="nextin-site-hint"
+            />
+            <InputField
+              label={t("Nextin 图标网址")}
+              {...fields.value("nextin_login_icon_url")}
+              type="url"
+              maxLength={2048}
+              placeholder="https://"
+            />
+            <p id="nextin-site-hint" className="text-xs text-muted-foreground sm:col-span-2">
+              {t(
+                "站点标识由 @NextinApp_bot 分配。图标留空时使用内置 Nextin 图标。"
+              )}
+            </p>
+            <InputField
+              fieldClassName="sm:col-span-2"
+              label={t("Nextin 卡片标题")}
+              {...fields.value("nextin_login_title")}
+              maxLength={80}
+              placeholder="Nextin One-Click Login"
+            />
+            <TextareaField
+              fieldClassName="sm:col-span-2"
+              label={t("Nextin 卡片描述")}
+              {...fields.value("nextin_login_description")}
+              rows={2}
+              maxLength={240}
+              placeholder="Sign in to Nextin from the web without re-entering your password."
+            />
+            <InputField
+              fieldClassName="sm:col-span-2"
+              label={t("Nextin 深链模板")}
+              {...fields.value("nextin_login_deep_link")}
+              className="font-mono text-sm"
+              maxLength={1024}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="nextin://install-config?siteIdentifier={siteIdentifier}&authData={authData}"
+              aria-describedby="nextin-link-hint"
+            />
+            <p id="nextin-link-hint" className="text-xs text-muted-foreground sm:col-span-2">
+              {t(
+                "支持 {siteIdentifier}、{authData}、{apiDomain} 占位符，启用时必须包含 {authData}。深链会暴露当前登录令牌，请只配置可信地址。"
+              )}
+            </p>
           </Section>
         </>
       )}

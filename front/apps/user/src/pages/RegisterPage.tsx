@@ -17,8 +17,14 @@ import { EmailCodeField, EmailField } from "../components/email-fields"
 import { NewPasswordFields } from "../components/new-password-fields"
 import { EntryLinks, SiteEntry } from "../components/site-entry"
 import { useSiteConfig } from "../site-config"
+import { useEzTheme } from "../theme"
+import { EzRegisterPage } from "../theme/ez/ez-register-page"
 
 export function RegisterPage() {
+  return useEzTheme() ? <EzRegisterPage /> : <ClassicRegisterPage />
+}
+
+function ClassicRegisterPage() {
   const config = useSiteConfig()
   // 邀请链接形如 /register?code=…
   const inviteCode = useSearchParams()[0].get("code") ?? ""

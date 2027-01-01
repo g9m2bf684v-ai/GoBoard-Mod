@@ -12,12 +12,20 @@ import { CustomHtml } from "../components/custom-html"
 import { EntryLinks, SiteEntry } from "../components/site-entry"
 import { LoginLink } from "../login-link"
 import { useSiteConfig } from "../site-config"
+import { useEzTheme } from "../theme"
+import { EzLoginPage } from "../theme/ez/ez-login-page"
 
 export function LoginPage() {
-  const config = useSiteConfig()
   const { token } = new LoginLink(useLocation().hash)
+  const ez = useEzTheme()
 
   if (token) return <LinkLogin token={token} />
+  if (ez) return <EzLoginPage />
+  return <ClassicLoginPage />
+}
+
+function ClassicLoginPage() {
+  const config = useSiteConfig()
 
   const links: [string, string][] = []
   if (config?.registration_enabled) links.push(["/register", t("注册账号")])

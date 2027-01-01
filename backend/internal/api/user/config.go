@@ -39,6 +39,14 @@ type appearance struct {
 	BackgroundURL    string             `json:"background_url"`
 	CustomHTML       string             `json:"custom_html"`
 	CustomNotice     string             `json:"custom_notice"`
+	ThemeID          string             `json:"theme_id"`
+	// Nextin 一键登录配置不包含任何密钥，站点标识本就会写进 App 深链。
+	NextinLoginEnabled     bool   `json:"nextin_login_enabled"`
+	NextinSiteIdentifier   string `json:"nextin_site_identifier"`
+	NextinLoginTitle       string `json:"nextin_login_title"`
+	NextinLoginDescription string `json:"nextin_login_description"`
+	NextinLoginIconURL     string `json:"nextin_login_icon_url"`
+	NextinLoginDeepLink    string `json:"nextin_login_deep_link"`
 }
 
 func (h *Handler) config(*gin.Context) (any, error) { return PublicConfig(h.Settings.Get()), nil }
@@ -55,6 +63,10 @@ func PublicConfig(s *service.Settings) any {
 			AllowCustomTheme: s.Appearance.AllowCustomTheme, ThemeColor: s.Appearance.ThemeColor,
 			DefaultColorMode: s.Appearance.DefaultColorMode, BackgroundURL: s.Appearance.BackgroundURL,
 			CustomHTML: s.Appearance.CustomHTML, CustomNotice: s.Appearance.CustomNotice,
+			ThemeID: s.Appearance.ThemeID, NextinLoginEnabled: s.Appearance.NextinLoginEnabled,
+			NextinSiteIdentifier: s.Appearance.NextinSiteIdentifier, NextinLoginTitle: s.Appearance.NextinLoginTitle,
+			NextinLoginDescription: s.Appearance.NextinLoginDescription, NextinLoginIconURL: s.Appearance.NextinLoginIconURL,
+			NextinLoginDeepLink: s.Appearance.NextinLoginDeepLink,
 		},
 		ClientOnly: s.Client.ClientOnlyMode,
 		Clients:    s.Client.Downloads,

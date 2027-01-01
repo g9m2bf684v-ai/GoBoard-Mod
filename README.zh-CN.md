@@ -25,6 +25,8 @@
 
 安装、设置、更新和备份见 [GoBoard 使用文档](https://www.yougotme.cc/goboard/)。
 
+用户端主题与 Nextin 一键登录见 [EZ-GoBoard 主题说明](docs/ez-goboard-theme.md)。
+
 ## 从源码编译
 
 需要 Go 1.27.5 以上、Node.js 22.22 以上和 pnpm 11。

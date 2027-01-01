@@ -2060,5 +2060,22 @@
   "周五": "Friday",
   "周六": "Saturday",
   "Cron 表达式": "Cron expression",
-  "Cron 使用 5 段格式：分 时 日 月 周，例如 0 3 * * *。": "Cron uses 5 fields: minute hour day month weekday, for example 0 3 * * *."
+  "Cron 使用 5 段格式：分 时 日 月 周，例如 0 3 * * *。": "Cron uses 5 fields: minute hour day month weekday, for example 0 3 * * *.",
+  "Nextin 一键登录": "Nextin one-click login",
+  "Nextin 卡片描述": "Nextin card description",
+  "Nextin 卡片标题": "Nextin card title",
+  "Nextin 图标网址": "Nextin icon URL",
+  "Nextin 深链模板": "Nextin deep-link template",
+  "Nextin 站点标识": "Nextin site identifier",
+  "仅 EZ-GoBoard 主题在首页显示该卡片。卡片会携带当前登录令牌，跳转到 Nextin App。": "This card is only shown on the home page of the EZ-GoBoard theme. It uses the current sign-in token to open the Nextin app.",
+  "启用 Nextin 一键登录": "Enable Nextin one-click login",
+  "支持 {siteIdentifier}、{authData}、{apiDomain} 占位符，启用时必须包含 {authData}。深链会暴露当前登录令牌，请只配置可信地址。": "Supports the {siteIdentifier}, {authData} and {apiDomain} placeholders. {authData} is required when enabled. The deep link exposes the current sign-in token, so only use a trusted address.",
+  "用户端主题": "User site theme",
+  "站点标识由 @NextinApp_bot 分配。图标留空时使用内置 Nextin 图标。": "The site identifier is issued by @NextinApp_bot. Leave the icon empty to use the built-in Nextin icon.",
+  "选择后点击页面底部保存立即切换，无需重新构建后端。": "Choose a theme, then save at the bottom of the page to switch immediately. No backend rebuild is needed.",
+  "GoBoard 默认主题": "GoBoard default theme",
+  "保留当前 React 用户端的布局与交互。": "Keep the current React user site layout and interactions.",
+  "EZ-GoBoard 主题": "EZ-GoBoard theme",
+  "采用 EZ 风格的暖色卡片、橙色强调与移动端优先布局。": "Use EZ-style warm cards, orange accents and a mobile-first layout.",
+  "配置用户端主题、站点品牌、主题色、公告、自定义 HTML 与 Nextin 一键登录。": "Configure the user site theme, branding, accent color, notices, custom HTML and Nextin one-click login."
 }
