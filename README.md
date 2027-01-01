@@ -120,6 +120,7 @@ into MySQL so the old Redis can be shut down after the App is verified.
 - [docs/operations.md](docs/operations.md) — installer menu, updates, rollback, backups and restores
 - [docs/compat.md](docs/compat.md) — V2Board/V3Board compatibility switches and legacy sessions
 - [docs/migrate-v3board.md](docs/migrate-v3board.md) — bundle/direct migration of V2Board, V3Board and Xboard, including Redis-free App sessions
+- [docs/importer-v2board-v3board-xboard.md](docs/importer-v2board-v3board-xboard.md) — technical importer summary and porting handoff for V2Board/V3Board/Xboard
 
 For the original GoBoard documentation, see <https://www.yougotme.cc/en/goboard/>.
 
