@@ -18,6 +18,20 @@ import (
 	"goboard/internal/store"
 )
 
+// stringListFlag collects a repeatable (or comma-separated) CLI option.
+type stringListFlag []string
+
+func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
+
+func (s *stringListFlag) Set(value string) error {
+	for _, part := range strings.Split(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			*s = append(*s, part)
+		}
+	}
+	return nil
+}
+
 // maintenanceCommand 返回 args 对应的维护命令，不是维护命令或参数不正确时返回 nil。
 func maintenanceCommand(args []string) func() error {
 	if len(args) == 0 {
@@ -49,9 +63,27 @@ func maintenanceCommand(args []string) func() error {
 		valid = func() bool { return *after >= 0 }
 		command = func() error { return resetSubscriptions(*after) }
 	case "import":
-		from := flags.String("from", "", "")
-		confirmed := flags.Bool("yes", false, "")
-		command = func() error { return importLegacy(*from, *confirmed) }
+		var o legacyImportOptions
+		var prefixes stringListFlag
+		flags.StringVar(&o.from, "from", "", "旧面板 SQLite 或 MySQL DSN")
+		flags.BoolVar(&o.confirmed, "yes", false, "确认写入目标库")
+		flags.BoolVar(&o.dryRun, "dry-run", false, "只做只读检查，不写目标库")
+		flags.StringVar(&o.v3boardEnv, "v3board-env", "", "V3Board .env 路径，用于推导 compat Redis 配置")
+		flags.StringVar(&o.settingsJSON, "settings-json", "", "V3Board config/v2board.php 导出的 settings.json")
+		flags.StringVar(&o.bundlePath, "bundle", "", "panel-to-goboard-backup .tar.gz bundle")
+		flags.StringVar(&o.sqlFile, "sql", "", "旧面板 .sql/.sql.gz dump")
+		flags.StringVar(&o.sessionsJSON, "sessions-json", "", "sessions.json (bundle 布局或 JSON Lines)")
+		flags.StringVar(&o.redisAddr, "redis-addr", "", "旧会话 Redis host:port（直接只读导出）")
+		flags.IntVar(&o.redisDB, "redis-db", -1, "旧会话 Redis DB（默认 1）")
+		flags.Var(&prefixes, "redis-prefix", "旧会话 Redis 前缀，可重复")
+		flags.StringVar(&o.redisPassword, "redis-password", "", "旧会话 Redis 密码；建议使用 GOBOARD_IMPORT_REDIS_PASSWORD")
+		flags.StringVar(&o.allowDuplicateEmail, "allow-duplicate-email", string(service.DuplicateEmailError), "重复邮箱处理: error|skip|rename")
+		flags.StringVar(&o.unmappedOut, "unmapped-out", "", "unmapped_external_nodes.json 输出路径")
+		flags.BoolVar(&o.skipSessions, "skip-sessions", false, "不导入旧登录会话（需要保留 Redis fallback）")
+		command = func() error {
+			o.redisPrefixes = []string(prefixes)
+			return importLegacy(o)
+		}
 	default:
 		return nil
 	}
@@ -110,6 +142,14 @@ func withStore(run func(ctx context.Context, s *store.Store) error) error {
 	if err != nil {
 		return err
 	}
+	return withStoreConfigLoaded(cfg, func(ctx context.Context, s *store.Store, _ *config.Config) error {
+		return run(ctx, s)
+	})
+}
+
+// withStoreConfigLoaded 使用已经加载的配置打开目标库并执行迁移。导入命令需要
+// 在打开前比较源/目标 DSN，避免把同一个库当成源库导入自己。
+func withStoreConfigLoaded(cfg *config.Config, run func(ctx context.Context, s *store.Store, cfg *config.Config) error) error {
 	// 导入等大事务的提交和回滚可能超过一分钟，不限读写时间，需要时按 Ctrl+C 结束
 	cfg.MySQL.ReadTimeout, cfg.MySQL.WriteTimeout = 0, 0
 	ctx, stop := interruptible()
@@ -119,7 +159,7 @@ func withStore(run func(ctx context.Context, s *store.Store) error) error {
 		return err
 	}
 	defer s.DB.Close()
-	return run(ctx, s)
+	return run(ctx, s, cfg)
 }
 
 func clearUsers(days int, confirmed bool) error {

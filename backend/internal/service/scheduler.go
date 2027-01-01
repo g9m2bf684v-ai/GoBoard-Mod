@@ -22,12 +22,17 @@ type Scheduler struct {
 type scheduledTask struct {
 	status TaskStatus
 	run    func(context.Context) error
+	// initialDelay 大于 0 时，启动后先等待该时长再执行第一次，避免迁移站点在
+	// 启动瞬间被设备清理任务误释放旧设备。
+	initialDelay time.Duration
 }
 
 // TaskStatus 是周期任务最近一次执行的情况。
 type TaskStatus struct {
 	Name     string
 	Interval time.Duration
+	// InitialDelay 是启动后第一次执行前的等待时间，0 表示启动时立即执行。
+	InitialDelay time.Duration
 	// LastRunAt 是最近一次执行结束的时间，尚未执行过时为 nil
 	LastRunAt *time.Time
 	// LastError 为空表示最近一次执行成功
@@ -48,7 +53,17 @@ func NewScheduler() *Scheduler { return &Scheduler{} }
 
 // Every 注册周期任务，启动时先执行一次。必须在 Run 之前调用。
 func (s *Scheduler) Every(interval time.Duration, name string, run func(context.Context) error) {
-	s.tasks = append(s.tasks, &scheduledTask{status: TaskStatus{Name: name, Interval: interval}, run: run})
+	s.EveryAfter(interval, 0, name, run)
+}
+
+// EveryAfter 注册周期任务，启动后先等待 delay 再执行第一次。delay 为 0 时与 Every 相同。
+// 用于迁移站点：设备清理不能省略，但不应在服务刚启动时立即执行。
+func (s *Scheduler) EveryAfter(interval, delay time.Duration, name string, run func(context.Context) error) {
+	s.tasks = append(s.tasks, &scheduledTask{
+		status:       TaskStatus{Name: name, Interval: interval, InitialDelay: delay},
+		run:          run,
+		initialDelay: delay,
+	})
 }
 
 // Run 执行所有周期任务，ctx 结束后等待执行中的任务再返回。
@@ -60,6 +75,15 @@ func (s *Scheduler) Run(ctx context.Context) {
 	defer running.Wait()
 	for _, task := range s.tasks {
 		running.Go(func() {
+			if task.initialDelay > 0 {
+				timer := time.NewTimer(task.initialDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
 			ticker := time.NewTicker(task.status.Interval)
 			defer ticker.Stop()
 			for {

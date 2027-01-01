@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,6 +20,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"goboard/internal/billing"
+	"goboard/internal/compat"
 	"goboard/internal/httpx"
 	"goboard/internal/legacy"
 	"goboard/internal/node"
@@ -30,16 +32,53 @@ import (
 type Importer struct {
 	store    *store.Store
 	settings *SettingsStore
+	// legacyConfig 是 V3Board 的 config/v2board.php 通过旧迁移工具导出的
+	// settings.json（或等价映射）。非 nil 时不再要求旧库有 v2_settings 表。
+	legacyConfig map[string]string
+	// legacySessions are exported USER_SESSIONS_* records (bundle sessions.json
+	// or a direct Redis snapshot). nil means no session source was supplied.
+	legacySessions []compat.ExportedSession
+	// duplicateEmails is the policy for the effective duplicate preflight and
+	// the transaction. The safe default is to stop and let the admin decide.
+	duplicateEmails DuplicateEmailPolicy
 }
 
 func NewImporter(s *store.Store, settings *SettingsStore) *Importer {
-	return &Importer{store: s, settings: settings}
+	return &Importer{store: s, settings: settings, duplicateEmails: DuplicateEmailError}
+}
+
+// SetDuplicateEmailPolicy configures skip/rename/error handling for users whose
+// normalized emails collide.
+func (i *Importer) SetDuplicateEmailPolicy(policy DuplicateEmailPolicy) error {
+	normalized, err := normalizeDuplicatePolicy(policy)
+	if err != nil {
+		return err
+	}
+	i.duplicateEmails = normalized
+	return nil
+}
+
+// SetLegacyConfig 注入从 V3Board config/v2board.php 导出的设置。传入空 map
+// 表示明确没有设置可导入；nil 表示仍从旧库 v2_settings 表读取。
+func (i *Importer) SetLegacyConfig(settings map[string]string) {
+	i.legacyConfig = settings
+}
+
+// SetLegacySessions injects the old panel's login sessions. They are imported
+// inside the same transaction as the users, so a failed migration leaves no
+// half-imported auth state behind.
+func (i *Importer) SetLegacySessions(sessions []compat.ExportedSession) {
+	i.legacySessions = sessions
 }
 
 // ImportReport 是导入的结果。
 type ImportReport struct {
 	Counts []ImportCount
 	Notes  []ImportNote
+	// UnmappedExternal holds rows that need manual conversion. The CLI writes
+	// them to unmapped_external_nodes.json; the database transaction still
+	// succeeds for every row that was converted.
+	UnmappedExternal []UnmappedExternalNode
 }
 
 // ImportCount 是一类数据的数量。
@@ -83,6 +122,10 @@ func (i *Importer) Run(ctx context.Context, source *legacy.Source, commit bool) 
 			groups: map[int64]bool{}, plans: map[int64]importedPlan{}, users: map[int64]string{}, coupons: map[int64]bool{}, orders: map[string]int64{},
 			refunds: map[int64]int64{}, payments: map[int64]string{}, servers: map[legacyServerKey]int64{}, routes: map[int64][]int64{},
 			giftTemplates: map[int64]GiftTemplateInput{}, giftBatches: map[string]int64{}, giftCodes: map[int64]int64{},
+			legacySessions: i.legacySessions, duplicateEmails: i.duplicateEmails,
+		}
+		if i.legacyConfig != nil {
+			run.config = legacyConfig(i.legacyConfig)
 		}
 		if err := run.all(); err != nil {
 			return err
@@ -141,6 +184,10 @@ type importRun struct {
 	giftBatches   map[string]int64
 	// giftCodes 的值是模板 ID
 	giftCodes map[int64]int64
+	// legacySessions 是旧面板导出的登录会话，在用户和安装管理员处理完后写入
+	legacySessions []compat.ExportedSession
+	// duplicateEmails controls normalized-email collisions in v2_user.
+	duplicateEmails DuplicateEmailPolicy
 }
 
 func (r *importRun) all() error {
@@ -153,8 +200,8 @@ func (r *importRun) all() error {
 	}
 	for _, step := range []func() error{
 		// 用户的重置时间取决于系统设置，系统设置又引用套餐
-		r.readConfig, r.importGroups, r.importPlans, r.importSettings, r.importServers, r.importRoutes, r.importUsers,
-		func() error { return r.restoreAdmins(admins) }, r.importCoupons, r.importPayments, r.importOrders, r.importTransactions, r.importResets,
+		r.readConfig, r.importGroups, r.importPlans, r.importSettings, r.importServers, r.importRoutes, r.importExternalNodes, r.importUsers,
+		func() error { return r.restoreAdmins(admins) }, r.importLegacySessions, r.importDevices, r.importCoupons, r.importPayments, r.importOrders, r.importTransactions, r.importResets,
 		r.importCommissions, r.importInviteCodes, r.openBalances, r.importTickets, r.importNotices, r.importKnowledge, r.importGifts,
 		r.importMailTemplates, r.importSubscribeTemplates, r.importServerStats, r.importUserStats, r.importMailLogs, r.importAdminLogs,
 		r.keepManualCommission,
@@ -171,7 +218,7 @@ func (r *importRun) requireEmpty() error {
 	for _, check := range []struct{ name, from string }{
 		{"用户", "user WHERE NOT is_admin"}, {"权限组", "server_group"}, {"套餐", "plan"}, {"节点", "server"}, {"优惠券", "coupon"}, {"订单", "orders"},
 		{"邀请码", "invite_code"}, {"工单", "ticket"}, {"公告", "notice"}, {"知识库文章", "knowledge"}, {"支付方式", "payment"},
-		{"路由规则", "audit_rule"}, {"礼品卡", "gift_card_template"}, {"流量统计", "stat_server"},
+		{"路由规则", "audit_rule"}, {"礼品卡", "gift_card_template"}, {"流量统计", "stat_server"}, {"外部节点", "v2_server_external"},
 	} {
 		var exists bool
 		if err := r.tx.QueryRowContext(r.ctx, "SELECT EXISTS (SELECT 1 FROM "+check.from+")").Scan(&exists); err != nil {
@@ -367,11 +414,66 @@ func legacyPeriod(name string) (billing.Period, bool) {
 }
 
 var legacyPeriods = map[string]billing.Period{
-	"month_price": billing.Monthly, "quarter_price": billing.Quarterly, "half_year_price": billing.HalfYearly, "year_price": billing.Yearly,
-	"two_year_price": billing.TwoYearly, "three_year_price": billing.ThreeYearly, "onetime_price": billing.Onetime, "reset_price": billing.ResetTraffic,
+	"week_price": billing.Weekly, "month_price": billing.Monthly, "quarter_price": billing.Quarterly, "half_year_price": billing.HalfYearly,
+	"year_price": billing.Yearly, "two_year_price": billing.TwoYearly, "three_year_price": billing.ThreeYearly,
+	"onetime_price": billing.Onetime, "reset_price": billing.ResetTraffic,
 }
 
 // legacyPrices 返回套餐的价格。v2board 每个周期一列，单位为分；Xboard 保存在 prices 中，单位为元。
+// legacyIDs reads a single ID column that some forks store as an integer, a
+// JSON array or a comma-separated string. IDs are returned in source order and
+// deduplicated.
+func legacyIDs(row legacy.Row, column string) []int64 {
+	text := strings.TrimSpace(row.Text(column))
+	if text == "" {
+		return nil
+	}
+	var values []any
+	if strings.HasPrefix(text, "[") {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		if decoder.Decode(&values) != nil {
+			values = nil
+		}
+	}
+	if values == nil {
+		for _, part := range strings.Split(text, ",") {
+			part = strings.Trim(strings.TrimSpace(part), `"`)
+			if part != "" {
+				values = append(values, part)
+			}
+		}
+	}
+	var out []int64
+	seen := map[int64]bool{}
+	for _, value := range values {
+		var id int64
+		switch v := value.(type) {
+		case json.Number:
+			n, err := v.Int64()
+			if err != nil {
+				continue
+			}
+			id = n
+		case float64:
+			id = int64(v)
+		case string:
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				continue
+			}
+			id = n
+		default:
+			continue
+		}
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func legacyPrices(row legacy.Row) (billing.Prices, error) {
 	prices := billing.Prices{}
 	if row.Has("prices") {
@@ -458,7 +560,18 @@ const (
 
 func (r *importRun) importPlans() error {
 	return r.each("套餐", "v2_plan", []string{"group_id", "transfer_enable"}, func(row legacy.Row) (bool, error) {
-		id, group := row.Int("id"), row.Int("group_id")
+		id := row.Int("id")
+		groupIDs := legacyIDs(row, "group_id")
+		group := int64(0)
+		for _, groupID := range groupIDs {
+			if r.groups[groupID] {
+				group = groupID
+				break
+			}
+		}
+		if len(groupIDs) > 1 {
+			r.report.note("套餐指定多个权限组，GoBoard 只保留一个", fmt.Sprintf("套餐 %d：%v", id, groupIDs))
+		}
 		if !r.groups[group] {
 			if r.noGroup == 0 {
 				result, err := r.tx.ExecContext(r.ctx, "INSERT INTO server_group (name) VALUES (?)", "未分组")
@@ -504,7 +617,7 @@ func (r *importRun) importPlans() error {
 				legacyLimit(row.Optional("device_limit"), maxDeviceLimit), string(reset), prices, visible, sellable, row.Bool("renew"),
 				capacity, legacyTags(row), description, row.Int("sort"), r.time(row, "created_at"))
 		})
-		r.plans[id] = importedPlan{name, row.Int("group_id"), reset, legacyLimit(row.Optional("device_limit"), maxDeviceLimit) == nil}
+		r.plans[id] = importedPlan{name, group, reset, legacyLimit(row.Optional("device_limit"), maxDeviceLimit) == nil}
 		return true, err
 	})
 }
@@ -524,7 +637,11 @@ func (r *importRun) importUsers() error {
 		return err
 	}
 	emails, tokens, telegrams, inviters := map[string]bool{}, map[string]bool{}, map[int64]bool{}, map[int64]int64{}
-	users := r.insert(`user (id, email, password_hash, is_admin, banned, uuid, subscribe_token, plan_id, upload, download, traffic_limit,
+	duplicatePolicy := r.duplicateEmails
+	if duplicatePolicy == "" {
+		duplicatePolicy = DuplicateEmailError
+	}
+	users := r.insert(`user (id, email, password_hash, is_admin, is_staff, banned, uuid, subscribe_token, plan_id, upload, download, traffic_limit,
 		speed_limit, device_limit, expired_at, next_reset_at, balance, commission_balance, discount, commission_mode, commission_rate, telegram_id,
 		remarks, remind_expire, remind_traffic, last_login_at, created_at)`)
 	err = r.each("用户", "v2_user", []string{"email", "password", "uuid", "token", "transfer_enable", "expired_at"}, func(row legacy.Row) (bool, error) {
@@ -536,8 +653,20 @@ func (r *importRun) importUsers() error {
 			return false, nil
 		}
 		if emails[email] {
-			r.report.note("邮箱与其他用户只有大小写不同的用户，没有导入", example)
-			return false, nil
+			switch duplicatePolicy {
+			case DuplicateEmailError:
+				return false, fmt.Errorf("邮箱与其他用户重复：%s", email)
+			case DuplicateEmailRename:
+				renamed, err := legacyUniqueEmail(email, id, emails)
+				if err != nil {
+					return false, err
+				}
+				r.report.note("邮箱与其他用户重复的用户，已改名后导入", fmt.Sprintf("%s → %s", email, renamed))
+				email = renamed
+			default:
+				r.report.note("邮箱与其他用户重复的用户，没有导入", example)
+				return false, nil
+			}
 		}
 		emails[email] = true
 
@@ -596,11 +725,15 @@ func (r *importRun) importUsers() error {
 			return false, err
 		}
 		remind := func(column string) bool { return row.Optional(column) == nil || row.Bool(column) }
-		if inviter := row.Int("invite_user_id"); inviter > 0 && inviter != id {
+		inviter := row.Int("invite_user_id")
+		if inviter <= 0 {
+			inviter = row.Int("inviter_id")
+		}
+		if inviter > 0 && inviter != id {
 			inviters[id] = inviter
 		}
 		r.users[id] = email
-		return true, users.add(id, email, hash, row.Bool("is_admin"), row.Bool("banned"), credential, token, planID,
+		return true, users.add(id, email, hash, row.Bool("is_admin"), row.Bool("is_staff"), row.Bool("banned"), credential, token, planID,
 			max(row.Int("u"), 0), max(row.Int("d"), 0), traffic, legacyLimit(row.Optional("speed_limit"), maxSpeedLimit),
 			legacyLimit(row.Optional("device_limit"), maxDeviceLimit), expiredAt, nextResetAt, balance, commission,
 			legacyLimit(row.Optional("discount"), 100), string(mode), legacyLimit(row.Optional("commission_rate"), 100), telegram,
@@ -729,6 +862,28 @@ func legacyOrderType(value int64, period billing.Period) (billing.OrderType, err
 	}
 }
 
+// legacyOrderApprovalSource 推断旧订单在 GoBoard 中的审批/开通来源。
+// 旧库没有 approval_source 列；有在线支付记录记为 payment，余额抵扣记为
+// balance，纯优惠券/0 元记为 free_coupon，其余无法判断的保持 NULL。
+// 它只影响佣金资格判断，不会改变订单金额或状态。
+func legacyOrderApprovalSource(row legacy.Row, status billing.OrderStatus, total, balance, couponDiscount int64) any {
+	switch status {
+	case billing.OrderProcessing, billing.OrderCompleted, billing.OrderSurplused:
+	default:
+		return nil
+	}
+	if total > 0 && row.Int("payment_id") > 0 {
+		return string(ApprovalPayment)
+	}
+	if balance > 0 {
+		return string(ApprovalBalance)
+	}
+	if couponDiscount > 0 || row.Int("coupon_id") > 0 {
+		return string(ApprovalFreeCoupon)
+	}
+	return nil
+}
+
 // 旧面板的订单状态与佣金状态。
 const (
 	legacyOrderPending = iota
@@ -749,7 +904,7 @@ const (
 func (r *importRun) importOrders() error {
 	orders := r.insert(`orders (id, order_no, user_id, user_email, plan_id, plan_name, type, period, status, price, coupon_id, coupon_discount, user_discount,
 		surplus_amount, surplus_credit, balance_amount, total_amount, handling_amount, inviter_id, commission_status, commission_amount, commission_paid,
-		created_at, paid_at, completed_at, payment_id)`)
+		created_at, paid_at, completed_at, payment_id, approval_source)`)
 	sources, unopened := map[int64][]int64{}, []int64{}
 	err := r.each("订单", "v2_order", []string{"period", "status", "total_amount"}, func(row legacy.Row) (bool, error) {
 		id, userID := row.Int("id"), row.Int("user_id")
@@ -848,7 +1003,8 @@ func (r *importRun) importOrders() error {
 		r.orders[no] = id
 		return true, orders.add(id, no, userID, email, row.Int("plan_id"), plan.name, string(kind), string(period), string(status), price, couponID,
 			couponDiscount, userDiscount, surplus, credit, balance, total, handling, commission.inviter, commission.status,
-			commission.amount, commission.paid, r.time(row, "created_at"), paidAt, completedAt, paymentID)
+			commission.amount, commission.paid, r.time(row, "created_at"), paidAt, completedAt, paymentID,
+			legacyOrderApprovalSource(row, status, total, balance, couponDiscount))
 	})
 	if err := firstError(err, orders.flush()); err != nil {
 		return err

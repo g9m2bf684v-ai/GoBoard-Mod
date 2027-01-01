@@ -58,6 +58,8 @@ PROXY_CORE_TMP=""
 PROXY_CORE_TARGET_TMP=""
 PROXY_CORE_SYSTEMD_ENV=""
 PROXY_CORE_SYSTEMD_ENV_LOADED=0
+IMPORT_STAGE=""
+IMPORT_STAGE_SEQ=0
 
 cleanup() {
     [[ -n ${tmp:-} && -d $tmp ]] && rm -rf "$tmp"
@@ -66,6 +68,7 @@ cleanup() {
     [[ -n ${ROUTINES_WRAPPER:-} && -f $ROUTINES_WRAPPER ]] && rm -f "$ROUTINES_WRAPPER" || true
     if [[ -n ${PROXY_CORE_TMP:-} && -d $PROXY_CORE_TMP ]]; then rm -rf "$PROXY_CORE_TMP"; fi
     if [[ -n ${PROXY_CORE_TARGET_TMP:-} && -f $PROXY_CORE_TARGET_TMP ]]; then rm -f "$PROXY_CORE_TARGET_TMP"; fi
+    if [[ -n ${IMPORT_STAGE:-} && -d $IMPORT_STAGE ]]; then rm -rf "$IMPORT_STAGE"; fi
     return 0
 }
 trap cleanup EXIT
@@ -1378,6 +1381,8 @@ CREATE USER IF NOT EXISTS '$chosen'@'127.0.0.1' IDENTIFIED BY '$password';
 CREATE USER IF NOT EXISTS '$chosen'@'localhost' IDENTIFIED BY '$password';
 GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$chosen'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$chosen'@'localhost';
+GRANT ALL PRIVILEGES ON \`goboard\\_import\\_%\`.* TO '$chosen'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON \`goboard\\_import\\_%\`.* TO '$chosen'@'localhost';
 FLUSH PRIVILEGES;
 SQL
 )
@@ -2667,6 +2672,175 @@ import_xboard() {
     fi
 }
 
+# The GoBoard importer runs as the unprivileged goboard user. Copy root-owned
+# bundles/SQL/JSON into a private directory it can read, and clean it up on exit.
+import_stage_new() {
+    IMPORT_STAGE=$(mktemp -d /var/tmp/goboard-import.XXXXXX) || die "无法创建导入临时目录"
+    IMPORT_STAGE_SEQ=0
+    chmod 700 "$IMPORT_STAGE"
+    chown goboard:goboard "$IMPORT_STAGE" 2>/dev/null || chown goboard "$IMPORT_STAGE" 2>/dev/null || true
+}
+
+clear_import_stage() {
+    if [[ -n ${IMPORT_STAGE:-} && -d $IMPORT_STAGE ]]; then
+        rm -rf -- "$IMPORT_STAGE"
+    fi
+    IMPORT_STAGE=""
+    IMPORT_STAGE_SEQ=0
+}
+
+stage_import_file() {
+    local source=$1 name target
+    [[ $source == /* ]] || die "请使用绝对路径：$source"
+    [[ -f $source ]] || die "文件不存在：$source"
+    [[ -n ${IMPORT_STAGE:-} && -d $IMPORT_STAGE ]] || die "导入临时目录尚未创建"
+    name=$(basename "$source")
+    IMPORT_STAGE_SEQ=$((IMPORT_STAGE_SEQ + 1))
+    target="$IMPORT_STAGE/${IMPORT_STAGE_SEQ}-${name}"
+    cp -- "$source" "$target" || die "复制文件失败：$source"
+    chown goboard:goboard "$target" 2>/dev/null || chown goboard "$target" 2>/dev/null || true
+    chmod 600 "$target"
+    printf '%s' "$target"
+}
+
+# Preflight is a real read-only --dry-run. Only after it succeeds does the menu
+# create a backup, stop GoBoard and run the actual import with --yes.
+run_import_flow() {
+    local label=$1 pre
+    shift
+    require_tty
+    echo "正在预检 $label（只读，不写目标数据库）..."
+    if ! run_goboard_tty import "$@" --dry-run; then
+        echo "预检失败，没有写入数据库。" >&2
+        return 1
+    fi
+    confirm "预检通过。现在开始导入？会先自动备份数据库、停止 GoBoard，完成后启动。" || return 0
+    pre=$(backup_now) || die "导入前备份失败，已中止导入"
+    echo "导入前备份：$pre"
+    stop_service
+    RECOVERY_HINT=$(recovery_commands "$pre")
+    if run_goboard_tty import "$@" --yes; then
+        if ! start_service; then
+            RECOVERY_HINT=""
+            die "导入完成，但服务启动/健康检查失败"
+        fi
+        RECOVERY_HINT=""
+        echo "导入完成。"
+    else
+        RECOVERY_HINT=""
+        echo "导入失败或已取消；正在尝试重新启动服务。" >&2
+        start_service || true
+        return 1
+    fi
+}
+
+# Best effort for installations created before the goboard_import_% grant was
+# added to the installer. Without the grant the importer cannot create its
+# disposable database. Only local MySQL is touched; external DBs stay manual.
+ensure_import_database_grants() {
+    local dsn user host addr statement re_tcp re_unix grant_remote grant_local
+    dsn=$(env_value GOBOARD_DSN)
+    re_tcp='^([^:]+):(.*)@tcp\(([^)]+)\)/([^?]+)'
+    re_unix='^([^:]+):(.*)@unix\(([^)]+)\)/([^?]+)'
+    if [[ $dsn =~ $re_tcp ]]; then
+        user=${BASH_REMATCH[1]}
+        addr=${BASH_REMATCH[3]}
+        host=${addr%:*}
+        host=${host#[}; host=${host%]}
+    elif [[ $dsn =~ $re_unix ]]; then
+        user=${BASH_REMATCH[1]}
+        host=localhost
+    else
+        return 1
+    fi
+    [[ $user =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+    case $host in
+        127.0.0.1|localhost|::1) ;;
+        *) return 1 ;;
+    esac
+    command -v mysql >/dev/null 2>&1 || return 1
+    grant_remote="GRANT ALL PRIVILEGES ON \`goboard\\_import\\_%\`.* TO '$user'@'127.0.0.1'"
+    grant_local="GRANT ALL PRIVILEGES ON \`goboard\\_import\\_%\`.* TO '$user'@'localhost'"
+    if [[ -r /etc/mysql/debian.cnf ]] &&
+        mysql --defaults-extra-file=/etc/mysql/debian.cnf -e 'SELECT 1' >/dev/null 2>&1; then
+        for statement in "$grant_remote" "$grant_local"; do
+            mysql --defaults-extra-file=/etc/mysql/debian.cnf -e "$statement" >/dev/null 2>&1 || true
+        done
+        return 0
+    fi
+    if mysql --protocol=socket -uroot -e 'SELECT 1' >/dev/null 2>&1; then
+        for statement in "$grant_remote" "$grant_local"; do
+            mysql --protocol=socket -uroot -e "$statement" >/dev/null 2>&1 || true
+        done
+        return 0
+    fi
+    return 1
+}
+
+import_bundle_flow() {
+    local file staged
+    require_tty
+    read -rp "bundle .tar.gz 的绝对路径: " file </dev/tty || return 0
+    [[ $file == /* ]] || die "请使用绝对路径：$file"
+    [[ -f $file ]] || die "bundle 不存在：$file"
+    case $file in
+        *.tar.gz|*.tgz) ;;
+        *) die "bundle 应为 .tar.gz: $file" ;;
+    esac
+    ensure_import_database_grants || true
+    import_stage_new
+    staged=$(stage_import_file "$file")
+    if run_import_flow "bundle ${file##*/}" --bundle "$staged"; then
+        clear_import_stage
+        return 0
+    fi
+    clear_import_stage
+    return 1
+}
+
+import_sql_flow() {
+    local sql settings sessions staged_sql staged_settings staged_sessions
+    local args=()
+    require_tty
+    read -rp "旧面板 .sql / .sql.gz 的绝对路径: " sql </dev/tty || return 0
+    [[ $sql == /* ]] || die "请使用绝对路径：$sql"
+    [[ -f $sql ]] || die "SQL 文件不存在：$sql"
+    case $sql in
+        *.sql|*.sql.gz) ;;
+        *) die "只支持 .sql 或 .sql.gz：$sql" ;;
+    esac
+    read -rp "settings.json 绝对路径（没有则直接回车）: " settings </dev/tty || return 0
+    if [[ -n $settings ]]; then
+        [[ $settings == /* ]] || die "请使用绝对路径：$settings"
+        [[ -f $settings ]] || die "settings.json 不存在：$settings"
+        case $settings in *.json) ;; *) die "settings 文件应为 .json：$settings" ;; esac
+    fi
+    read -rp "sessions.json 绝对路径（没有则直接回车）: " sessions </dev/tty || return 0
+    if [[ -n $sessions ]]; then
+        [[ $sessions == /* ]] || die "请使用绝对路径：$sessions"
+        [[ -f $sessions ]] || die "sessions.json 不存在：$sessions"
+        case $sessions in *.json) ;; *) die "sessions 文件应为 .json：$sessions" ;; esac
+    fi
+    ensure_import_database_grants || true
+    import_stage_new
+    staged_sql=$(stage_import_file "$sql")
+    args+=(--sql "$staged_sql")
+    if [[ -n $settings ]]; then
+        staged_settings=$(stage_import_file "$settings")
+        args+=(--settings-json "$staged_settings")
+    fi
+    if [[ -n $sessions ]]; then
+        staged_sessions=$(stage_import_file "$sessions")
+        args+=(--sessions-json "$staged_sessions")
+    fi
+    if run_import_flow "散文件 ${sql##*/}" "${args[@]}"; then
+        clear_import_stage
+        return 0
+    fi
+    clear_import_stage
+    return 1
+}
+
 data_menu() {
     local choice file
     require_tty
@@ -2675,8 +2849,10 @@ data_menu() {
         echo "=== 数据导入 / 恢复 ==="
         cat <<'MENU'
   1) 从备份目录选择一个 .sql.gz 恢复
-  2) 输入外部 .sql / .sql.gz 绝对路径恢复
-  3) 从 Xboard / v2board 导入（原有导入器）
+  2) 从 bundle .tar.gz 导入（V2Board/V3Board/Xboard，推荐）
+  3) 从散文件导入 .sql/.sql.gz（可选 settings.json/sessions.json）
+  4) 输入外部 .sql / .sql.gz 绝对路径恢复
+  5) 直接连接旧面板数据库导入（交互输入 DSN）
   0) 返回
 MENU
         read -rp "请选择: " choice </dev/tty || return 0
@@ -2687,15 +2863,15 @@ MENU
                 confirm "确认用 $(basename "$file") 覆盖当前数据库？会先自动备份。" || continue
                 restore_database_file "$file"
                 ;;
-            2)
+            2) import_bundle_flow ;;
+            3) import_sql_flow ;;
+            4)
                 read -rp "输入 .sql / .sql.gz 的绝对路径: " file </dev/tty || continue
                 validate_restore_file "$file"
                 confirm "确认用 $file 覆盖当前数据库？会先自动备份。" || continue
                 restore_database_file "$file"
                 ;;
-            3)
-                import_xboard
-                ;;
+            5) import_xboard ;;
             0) return 0 ;;
             *) echo "无效选择。" ;;
         esac
@@ -3570,7 +3746,7 @@ menu() {
   1) 更新 GoBoard-Mod 到最新版/指定标签（SHA-256 + 回滚点 + 自动回滚）
   2) 回滚（可选保留当前 DB 或连同 DB 快照）
   3) 数据库备份（手动/自动 03:30/保留份数/S3/列表）
-  4) 数据库导入/恢复（备份列表/外部路径/Xboard/v2board）
+  4) 数据库导入/恢复 (备份列表/外部路径/V2Board/V3Board/Xboard)
   5) 更新 MySQL 8.0（检查版本 + 备份后升级）
   6) 更新 RabbitMQ（仅已安装）
   7) 更新其他系统组件（Nginx/Caddy/SSL/OS/脚本/All-in-one）

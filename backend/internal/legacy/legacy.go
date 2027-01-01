@@ -22,13 +22,14 @@ import (
 
 // Source 是旧面板的数据库。全部读取在同一个只读事务中，读到的是同一时刻的数据。
 type Source struct {
-	db *sql.DB
-	tx *sql.Tx
+	db    *sql.DB
+	tx    *sql.Tx
+	mysql bool
 }
 
 // Open 打开旧面板的数据库，from 是 SQLite 文件的路径或 MySQL 连接串。
 func Open(ctx context.Context, from string) (*Source, error) {
-	db, err := connect(from)
+	db, isMySQL, err := connect(from)
 	if err != nil {
 		return nil, err
 	}
@@ -37,31 +38,32 @@ func Open(ctx context.Context, from string) (*Source, error) {
 		db.Close()
 		return nil, fmt.Errorf("无法打开旧面板的数据库：%w", err)
 	}
-	return &Source{db, tx}, nil
+	return &Source{db: db, tx: tx, mysql: isMySQL}, nil
 }
 
-func connect(from string) (*sql.DB, error) {
+func connect(from string) (*sql.DB, bool, error) {
 	if file, err := os.Stat(from); err == nil && !file.IsDir() {
 		path, err := filepath.Abs(from)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
+		db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
+		return db, false, err
 	}
 	// /old.sqlite 这样的路径也是合法的连接串，表示本机的数据库
 	if !strings.Contains(from, "@") {
-		return nil, errors.New("没有找到旧面板的 SQLite 文件")
+		return nil, false, errors.New("没有找到旧面板的 SQLite 文件")
 	}
 	cfg, err := config.ParseDSN(from)
 	if err != nil {
 		// 解析错误中可能含有密码，不返回
-		return nil, errors.New("旧面板的数据库应为已有的 SQLite 文件，或“用户名:密码@tcp(地址:端口)/数据库名”格式的 MySQL 连接串")
+		return nil, false, errors.New("旧面板的数据库应为已有的 SQLite 文件，或“用户名:密码@tcp(地址:端口)/数据库名”格式的 MySQL 连接串")
 	}
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return sql.OpenDB(connector), nil
+	return sql.OpenDB(connector), true, nil
 }
 
 // Close 结束读取。
@@ -71,7 +73,20 @@ func (s *Source) Close() error {
 
 // Each 按 ID 顺序逐行读取一张表。各版本的列不同，因此读取全部列，缺少 required 中的列时报错。
 func (s *Source) Each(ctx context.Context, table string, required []string, fn func(Row) error) error {
-	rows, err := s.tx.QueryContext(ctx, "SELECT * FROM "+table+" ORDER BY id")
+	return s.each(ctx, table, true, required, fn)
+}
+
+// EachUnordered 读取没有 id 列的表（例如 Xboard 的 v2_settings 键值表）。
+func (s *Source) EachUnordered(ctx context.Context, table string, required []string, fn func(Row) error) error {
+	return s.each(ctx, table, false, required, fn)
+}
+
+func (s *Source) each(ctx context.Context, table string, ordered bool, required []string, fn func(Row) error) error {
+	query := "SELECT * FROM " + table
+	if ordered {
+		query += " ORDER BY id"
+	}
+	rows, err := s.tx.QueryContext(ctx, query)
 	if err != nil {
 		return fmt.Errorf("读取旧面板的 %s 失败：%w", table, err)
 	}
@@ -258,4 +273,107 @@ func (r Row) decode(column string, out any) error {
 	d := json.NewDecoder(strings.NewReader(r.Text(column)))
 	d.UseNumber()
 	return d.Decode(out)
+}
+
+// validIdentifier 只允许旧面板的普通表名/列名。供 Count、Columns、CountDuplicates
+// 拼接标识符时使用；这些名字都来自本程序内部的固定列表，不接受 HTTP 输入。
+func validIdentifier(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		letter := c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		digit := c >= '0' && c <= '9'
+		if !letter && !(i > 0 && digit) {
+			return false
+		}
+	}
+	return true
+}
+
+func quoteIdentifier(name string) (string, error) {
+	if !validIdentifier(name) {
+		return "", fmt.Errorf("旧面板的表名/列名不正确：%q", name)
+	}
+	return "`" + name + "`", nil
+}
+
+// Count 返回旧面板一张表的行数。读取仍在只读事务中，不会修改数据。
+func (s *Source) Count(ctx context.Context, table string) (int64, error) {
+	qtable, err := quoteIdentifier(table)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	if err := s.tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+qtable).Scan(&n); err != nil {
+		return 0, fmt.Errorf("读取旧面板的 %s 行数失败：%w", table, err)
+	}
+	return n, nil
+}
+
+// Columns 返回旧面板一张表的列名，按定义顺序排列。
+func (s *Source) Columns(ctx context.Context, table string) ([]string, error) {
+	qtable, err := quoteIdentifier(table)
+	if err != nil {
+		return nil, err
+	}
+	var rows *sql.Rows
+	if s.mysql {
+		rows, err = s.tx.QueryContext(ctx, `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION`, table)
+	} else {
+		rows, err = s.tx.QueryContext(ctx, "PRAGMA table_info("+qtable+")")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取旧面板的 %s 列失败：%w", table, err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		if s.mysql {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, name)
+			continue
+		}
+		var (
+			cid     int
+			name    string
+			typ     string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// CountDuplicates 统计按 groupBy 分组后出现多次的组数。where/groupBy 是调用方
+// 给出的固定 SQL 片段，不接受请求参数；在这里用于把旧面板的潜在唯一键冲突
+// 在写入前报告出来。
+func (s *Source) CountDuplicates(ctx context.Context, table, where, groupBy string) (int64, error) {
+	qtable, err := quoteIdentifier(table)
+	if err != nil {
+		return 0, err
+	}
+	if strings.TrimSpace(groupBy) == "" {
+		return 0, errors.New("缺少分组列")
+	}
+	query := "SELECT COUNT(*) FROM (SELECT 1 FROM " + qtable
+	if strings.TrimSpace(where) != "" {
+		query += " WHERE " + where
+	}
+	query += " GROUP BY " + groupBy + " HAVING COUNT(*) > 1) d"
+	var n int64
+	if err := s.tx.QueryRowContext(ctx, query).Scan(&n); err != nil {
+		return 0, fmt.Errorf("检查旧面板的 %s 重复键失败：%w", table, err)
+	}
+	return n, nil
 }

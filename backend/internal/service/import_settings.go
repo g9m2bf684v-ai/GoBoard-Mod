@@ -22,20 +22,37 @@ import (
 type legacyConfig map[string]string
 
 func (r *importRun) readConfig() error {
+	if r.config != nil {
+		return nil
+	}
 	const table = "v2_settings"
 	if ok, err := r.source.Exists(r.ctx, table); err != nil {
 		return err
 	} else if !ok {
-		r.report.note("保存在旧面板文件中的系统设置、订阅模板和邮件模板没有导入，请在后台重新填写", "config/v2board.php")
+		r.report.note("旧库没有 v2_settings；请用 --settings-json 导入 config/v2board.php 导出的设置，或在后台重新填写", "config/v2board.php")
 		return nil
 	}
 	r.config = legacyConfig{}
-	return r.source.Each(r.ctx, table, []string{"name", "value"}, func(row legacy.Row) error {
-		if value := strings.TrimSpace(row.Text("value")); value != "" && value != "null" {
+	return r.source.EachUnordered(r.ctx, table, []string{"name", "value"}, func(row legacy.Row) error {
+		if value := legacySettingValue(row.Text("value")); value != "" && value != "null" {
 			r.config[row.Text("name")] = value
 		}
 		return nil
 	})
+}
+
+// legacySettingValue accepts both plain Xboard values and JSON-encoded scalar
+// strings. A stored value such as ""Xboard"" becomes "Xboard", while arrays
+// and objects stay JSON text for legacyConfig.list/fields to consume.
+func legacySettingValue(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		var decoded string
+		if json.Unmarshal([]byte(raw), &decoded) == nil {
+			return decoded
+		}
+	}
+	return raw
 }
 
 // list 解析列表，旧面板保存为 JSON 数组或用逗号分隔的文字。
@@ -387,6 +404,7 @@ func (g legacyGateway) config(row legacy.Row) pay.Config {
 func (r *importRun) importPayments() error {
 	return r.optional("支付方式", "v2_payment", []string{"payment", "config"}, func(row legacy.Row) (bool, error) {
 		id, platform := row.Int("id"), row.Text("payment")
+		legacyUUID, legacyMethod := row.Text("uuid"), platform
 		in := PaymentInput{
 			Name: cmp.Or(clip(row.Text("name"), 64), platform), IconURL: row.Text("icon"), NotifyOrigin: row.Text("notify_domain"),
 			FeeFixed: max(row.Int("handling_fee_fixed"), 0), Enabled: row.Bool("enable"),
@@ -436,9 +454,9 @@ func (r *importRun) importPayments() error {
 			return false, err
 		}
 		r.payments[id] = in.Gateway
-		return true, r.exec(`INSERT INTO payment (id, token, gateway, name, icon_url, gateway_config, notify_origin, fee_fixed, fee_rate, enabled, sort, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, rand.Text(), in.Gateway, in.Name, in.IconURL, string(config), in.NotifyOrigin, in.FeeFixed,
-			in.FeeRate, in.Enabled, row.Int("sort"), r.time(row, "created_at"))
+		return true, r.exec(`INSERT INTO payment (id, token, gateway, name, icon_url, gateway_config, notify_origin, fee_fixed, fee_rate, enabled, sort, created_at, legacy_uuid, legacy_method)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, rand.Text(), in.Gateway, in.Name, in.IconURL, string(config), in.NotifyOrigin, in.FeeFixed,
+			in.FeeRate, in.Enabled, row.Int("sort"), r.time(row, "created_at"), legacyUUID, legacyMethod)
 	})
 }
 

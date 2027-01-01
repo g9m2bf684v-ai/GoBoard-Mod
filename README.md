@@ -15,6 +15,7 @@ A management panel for proxy services. Users buy plans and get their subscriptio
 - **Devices and risk**: per-user device limits with eight warning nodes, MySQL-session revocation, concurrent-safe device quota, IP/CIDR blacklist, bounded-memory auto-ban and offline IP geolocation. Device limits are enforced by the panel by default; nodes can still receive the plan limit when the setting is turned off
 - **Subscription guard**: merge external Clash YAML subscriptions by plan/group/user, prefix/filter and cache full node lists, plus node UA whitelist rules applied after merge to internal and external nodes. Fetches reject private/reserved addresses and redirects (SSRF); the cache is bounded in memory with no Redis
 - **v2node machines**: admin UI for machine enrollment, revoke/re-enroll, teardown and sort; per-node v2node settings, machine assignment and node token copy
+- **Compatibility & migration**: optional V2Board/V3Board `/api/v1` compatibility routes and legacy subscription/payment/Telegram paths; `goboard import` migrates V2Board/V3Board/Xboard from a verified `panel-to-goboard-backup` bundle, SQL dump, live DB or Redis, imports old App sessions into the `session` table so users stay logged in after the old Redis is retired, converts settings and basic external nodes, and supports `--dry-run`, duplicate-email policy and post-import counts. Redis is only an optional fallback before sessions are imported
 - **Operations**: one-click GitHub installer with blank-VPS bootstrap (MySQL 8, optional RabbitMQ, Caddy/Nginx + HTTPS), update rollback points (binary + web + database), automatic 03:30 backups with configurable retention and S3/MinIO upload, manual backup, guarded restore/import, MySQL/RabbitMQ/proxy/SSL update checks and a systemd service menu
 - **Interface**: works on phones and has a dark mode. The user site is available in English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Vietnamese, Russian and Persian; the admin and staff sites in English, Simplified Chinese and Russian (the admin pages added in this port use Chinese source strings with English/Russian coverage for the new guard/risk/machine controls; older untranslated admin strings fall back to Chinese)
 
@@ -22,7 +23,7 @@ A management panel for proxy services. Users buy plans and get their subscriptio
 
 - Ubuntu/Debian Linux with systemd, amd64 or arm64, root access and outbound network
 - MySQL 8.0.19 or later, plus the MySQL 8 `mysqldump` and `mysql` clients. The one-click installer can install and configure MySQL 8.0 on a blank Ubuntu/Debian VPS; MariaDB is detected and rejected without overwriting data.
-- RabbitMQ is optional in the code (`GOBOARD_AMQP_URL`): when configured, traffic reports go through a durable queue before batch database writes. The installer installs and configures RabbitMQ by default; `--no-rabbitmq` disables it and uses direct database writes. Redis is not used.
+- RabbitMQ is optional in the code (`GOBOARD_AMQP_URL`): when configured, traffic reports go through a durable queue before batch database writes. The installer installs and configures RabbitMQ by default; `--no-rabbitmq` disables it and uses direct database writes. Redis is not required; it is used read-only only when `compat.legacy_sessions` is enabled and `compat.legacy_session_prefixes` is configured as a fallback. Imported sessions are stored in MySQL.
 - A reverse proxy with HTTPS. The installer uses an existing Nginx/Caddy, or installs Caddy by default; Nginx + Certbot is used when Nginx is selected/available.
 - One or more servers running GoBoardNode or soga, or a gvboard-compatible v2node/v2node machine node
 - A TTY for interactive installs; fully non-interactive fresh installs use `--domain` and `--email`
@@ -104,12 +105,21 @@ goboard backup-settings --time 03:30 --keep 7
 goboard restore --file /usr/local/goboard/backups/goboard-....sql.gz --yes   # stop the service first
 ```
 
+Migration backups can be produced on the old VPS with the separate
+`panel-to-goboard-backup` tool and imported on the new VPS through menu
+`4) 数据库导入/恢复` (option `2` for a bundle). The import verifies `SHA256SUMS`,
+loads SQL into a temporary `goboard_import_*` database (the installer grants this
+privilege), backs up the target, stops the service, and migrates old login sessions
+into MySQL so the old Redis can be shut down after the App is verified.
+
 ## Documentation
 
 - [docs/v2node.md](docs/v2node.md) — v2node/machine protocol and admin operations
 - [docs/device-risk.md](docs/device-risk.md) — device quota, blacklist, auto-ban, login scan and activity
 - [docs/staff-and-guard.md](docs/staff-and-guard.md) — staff access model, external Clash merge and UA rules
 - [docs/operations.md](docs/operations.md) — installer menu, updates, rollback, backups and restores
+- [docs/compat.md](docs/compat.md) — V2Board/V3Board compatibility switches and legacy sessions
+- [docs/migrate-v3board.md](docs/migrate-v3board.md) — bundle/direct migration of V2Board, V3Board and Xboard, including Redis-free App sessions
 
 For the original GoBoard documentation, see <https://www.yougotme.cc/en/goboard/>.
 

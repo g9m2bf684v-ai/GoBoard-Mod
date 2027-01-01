@@ -27,12 +27,15 @@ type Handler struct {
 }
 
 // Register 注册订阅路由。第一段路径由系统设置决定，可以随时修改，所以在处理时比较。
-func (h *Handler) Register(r *gin.Engine) {
+// legacySubscribe 为 false 时不挂载 Xboard/v2board 的旧订阅地址。
+func (h *Handler) Register(r *gin.Engine, legacySubscribe bool) {
 	private := r.Group("/:path/:token", h.checkPath)
 	private.GET("", func(c *gin.Context) { h.subscribe(c, c.Param("token")) })
 	private.GET("/app-version", httpx.Handler(h.appVersion).Gin)
-	// Xboard 与 v2board 的订阅地址，从它们迁移来的用户不需要重新导入订阅
-	r.GET("/api/v1/client/subscribe", func(c *gin.Context) { h.subscribe(c, c.Query("token")) })
+	if legacySubscribe {
+		// Xboard 与 v2board 的订阅地址，从它们迁移来的用户不需要重新导入订阅
+		r.GET("/api/v1/client/subscribe", func(c *gin.Context) { h.subscribe(c, c.Query("token")) })
+	}
 }
 
 func (h *Handler) checkPath(c *gin.Context) {

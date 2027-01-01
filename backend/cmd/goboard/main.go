@@ -17,6 +17,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"goboard/internal/api"
+	"goboard/internal/compat"
 	"goboard/internal/config"
 	"goboard/internal/httpx"
 	"goboard/internal/store"
@@ -36,9 +37,20 @@ const usage = `用法：
                                   删除注册超过指定天数、从未登录，且没有套餐、流量、余额、订单和其他记录的用户，--yes 跳过确认
   goboard reset-subscriptions [--after ID]
                                   更换全部用户的订阅地址和 UUID，--after 只处理 ID 更大的用户，用于中断后继续
-  goboard import [--from 旧面板的数据库] [--yes]
-                                  从 Xboard 或 v2board 导入数据，先显示检查结果，确认后导入。
-                                  --from 是 SQLite 文件或 MySQL 连接串，不指定时逐项询问；--yes 跳过检查和确认
+  goboard import [--from 旧面板的数据库 | --bundle 文件.tar.gz | --sql 文件.sql[.gz]]
+                 [--sessions-json sessions.json] [--redis-addr host:port]
+                 [--redis-db 1] [--redis-prefix 前缀] [--redis-password 密码]
+                 [--settings-json settings.json] [--v3board-env .env]
+                 [--allow-duplicate-email error|skip|rename] [--unmapped-out 文件]
+                 [--skip-sessions] [--yes] [--dry-run]
+                                  从 Xboard/V2Board/V3Board/Xboard 导入数据，先显示检查结果，确认后导入。
+                                  --bundle 自动解压、校验 SHA256SUMS、证明来源并导入 bundle
+                                  --sql 把 SQL dump 载入临时库再导入；--from 是 SQLite/MySQL DSN
+                                  --sessions-json 或 --redis-* 把旧登录会话写入 GoBoard session 表
+                                  --v3board-env 从 V3Board .env 推导 compat Redis 配置和会话来源
+                                  --dry-run 只读检查；--yes 跳过确认
+                                  --redis-password 建议改用 GOBOARD_IMPORT_REDIS_PASSWORD
+                                  --skip-sessions 不导入会话，继续使用 Redis fallback
   goboard admin-path              查看后台路径
   goboard reset-admin-path        重新生成后台路径，并取消后台域名和“只允许通过用户端网址访问”
   goboard version                 查看版本`
@@ -80,12 +92,21 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// 只有 compat.legacy_sessions 开启时才连接 v3board 的 Redis，且只读。
+	// 连接失败只警告，不阻止启动，也不影响 GoBoard 的原生 JWT 登录。
+	sessions, err := compat.OpenStore(ctx, cfg.Compat, cfg.Redis)
+	if err != nil {
+		slog.Warn("无法连接原项目会话 Redis，将只使用 GoBoard 中已导入的旧版会话", "err", err)
+	} else if sessions != nil {
+		defer sessions.Close()
+		slog.Info("已启用旧版登录会话兼容", "redis_db", cfg.Compat.LegacySessionDB)
+	}
 	s, err := store.Open(ctx, cfg.MySQL, cfg.MaxDBConns)
 	if err != nil {
 		return err
 	}
 	defer s.DB.Close()
-	app, err := api.New(ctx, s, cfg.JWTSecret, cfg.TrustedProxies, cfg.ThemeDir)
+	app, err := api.NewWithOptions(ctx, s, cfg.JWTSecret, cfg.TrustedProxies, cfg.ThemeDir, api.Options{Compat: cfg.Compat, Sessions: sessions})
 	if err != nil {
 		return err
 	}

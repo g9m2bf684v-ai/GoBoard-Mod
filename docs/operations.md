@@ -174,15 +174,18 @@ sudo bash install.sh admin-path
 sudo bash install.sh menu
 ```
 
-The menu has ten top-level entries:
+The menu has eleven top-level entries:
 
 1. Update GoBoard-Mod to latest or a specific release.
 2. Rollback: choose a rollback point, then binary+web only (keeps current DB) or
    binary+web+DB snapshot (red warning). The default is the newest point.
 3. Backup submenu: immediate manual backup, automatic-backup settings (time, retention,
    S3/MinIO, `.json` records), and backup listing.
-4. Import/restore: backup list, arbitrary absolute `.sql`/`.sql.gz`, or the existing
-   Xboard/v2board importer.
+4. Import/restore: internal SQL backup list, a verified `.tar.gz` bundle from
+   `panel-to-goboard-backup`, loose `.sql`/`.sql.gz` plus optional
+   `settings.json`/`sessions.json`, arbitrary absolute SQL restore, or the direct
+   Xboard/V2Board/V3Board DSN importer. Bundle and loose-file paths run a
+   read-only `--dry-run` before the mandatory backup/stop/import/start sequence.
 5. Update MySQL 8.0: shows current and apt/dnf candidate, blocks MariaDB and non-8.0
    major versions, requires a full DB backup, upgrades packages while preserving
    `my.cnf`/data, restarts MySQL, then restarts and health-checks GoBoard-Mod.
@@ -314,9 +317,21 @@ health. On failure it prints the exact `systemctl stop` / `goboard restore --fil
 
 `goboard restore` normally refuses to run while the service is active and creates its own
 pre-restore backup. The installer stops/starts the service around it and falls back to
-the MySQL client for older binaries that lack the restore command. The Xboard/v2board
-importer is menu item 4 option 3, or `goboard import-xboard`; it runs the existing
-backend `import` flow and also gets a mandatory pre-import backup and service stop/start.
+the MySQL client for older binaries that lack the restore command.
+
+Menu item 4 option 2 imports a bundle from `panel-to-goboard-backup`; option 3 imports
+loose SQL/settings/sessions; option 5 runs the legacy direct-DSN importer. Bundle and
+loose-file imports verify data before writing, show a real dry-run, back up the target,
+stop the service, run `goboard import --yes`, then start and health-check it. Old
+sessions are written into the `session` table (`legacy_guid`) and do not need the old
+Redis after import. See [migrate-v3board.md](migrate-v3board.md).
+
+Bundle/loose imports use a disposable MySQL database named `goboard_import_*`. The
+installer grants the GoBoard DB user privileges on `goboard\_import\_%` during fresh
+install and makes a best-effort local grant before those menu actions. For an external
+DB, grant it manually or set `GOBOARD_IMPORT_ADMIN_DSN` for the import command.
+`goboard import-xboard` remains a direct-DSN shortcut and runs the existing backend
+import flow with its own pre-import backup and service stop/start.
 
 ## CI
 

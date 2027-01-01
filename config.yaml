@@ -1,0 +1,29 @@
+# GoBoard-Mod config.yaml
+#
+# Chép file này tới /etc/goboard/config.yaml (hoặc đặt GOBOARD_CONFIG=/đường/dẫn)
+# rồi khởi động lại goboard. Database, JWT secret, WebDir, RabbitMQ vẫn lấy từ
+# /etc/goboard/goboard.env như cũ; file này chỉ đọc hai khối `compat` và `redis`.
+#
+# Đây là cấu hình dùng cho site chuyển đổi từ V3Board. Site mới nên để tất cả false.
+
+compat:
+  # Mount lớp tương thích /api/v1/passport, /api/v1/guest, /api/v1/user, /api/v1/admin
+  v2board_api: true
+  # Cho phép link đăng ký cũ /api/v1/client/subscribe?token=...
+  legacy_subscribe: true
+  # Giữ webhook thanh toán và Telegram webhook cũ
+  legacy_callback: true
+  # Giữ trạng thái thiết bị online/idle từ v3board; không dọn thiết bị lúc khởi động
+  v3board_migration: true
+  # Chấp nhận auth_data cũ. Session đã import vào bảng session được tra trước;
+  # Redis chỉ là fallback nếu còn legacy_session_prefixes.
+  legacy_sessions: true
+  # Hai dòng dưới chỉ cần khi còn muốn đọc Redis cũ (chưa import session).
+  # legacy_session_db: 1
+  # legacy_session_prefixes: ["v2board_database_v2board_cache:"]
+
+# Chỉ dùng khi legacy_session_prefixes được đặt. Ghi đè bằng
+# GOBOARD_REDIS_ADDR / GOBOARD_REDIS_PASSWORD nếu cần.
+# redis:
+#   addr: "127.0.0.1:6379"
+#   password: ""

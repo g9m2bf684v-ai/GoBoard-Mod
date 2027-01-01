@@ -13,8 +13,40 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/goccy/go-yaml"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
+
+// CompatConfig 是与 V2Board / V3Board 旧客户端和旧面板对接的兼容开关。
+//
+// 默认值全部关闭，缺省时现有安装的行为不变。需要在 config.yaml 的 compat
+// 段中开启；仅当开启 legacy_sessions 时才会连接读取原项目的 Redis。
+type CompatConfig struct {
+	// V2BoardAPI 挂载原 /api/v1/passport、/api/v1/guest、/api/v1/user 和
+	// /api/v1/admin 兼容路由。用户与管理员仍分别经过 GoBoard 的 JWT/RBAC 校验。
+	V2BoardAPI bool `yaml:"v2board_api"`
+	// LegacySubscribe 保留 /api/v1/client/subscribe?token=... 旧订阅地址。
+	LegacySubscribe bool `yaml:"legacy_subscribe"`
+	// LegacyCallback 保留旧支付回调与 Telegram Webhook 地址。
+	LegacyCallback bool `yaml:"legacy_callback"`
+	// V3boardMigration 标记本站由 v3board 迁移而来：启动时不执行会释放旧设备的
+	// 清理任务，保留 v2_user_devices 中迁移过来的在线/空闲状态。
+	V3boardMigration bool `yaml:"v3board_migration"`
+	// LegacySessions 允许使用 v3board 的 auth_data（JWT + 已导入的数据库会话，
+	// 或 legacy_session_prefixes 指定的 Redis 会话）登录旧客户端。会话已导入
+	// session 表时，前缀可以留空；前缀只用于 Redis 回退。
+	LegacySessions bool `yaml:"legacy_sessions"`
+	// LegacySessionDB 是 v3board Laravel 缓存使用的 Redis DB（REDIS_CACHE_DB）。
+	LegacySessionDB int `yaml:"legacy_session_db"`
+	// LegacySessionPrefixes 是 USER_SESSIONS_ 之前的键前缀，按顺序尝试。
+	LegacySessionPrefixes []string `yaml:"legacy_session_prefixes"`
+}
+
+// RedisConfig 只用于读取 v3board 会话；GoBoard 本身不依赖 Redis。
+type RedisConfig struct {
+	Addr     string `yaml:"addr"`
+	Password string `yaml:"password"`
+}
 
 type Config struct {
 	Listen         string
@@ -34,6 +66,10 @@ type Config struct {
 	WebDir string
 	// ThemeDir 是旧 Vue 主题目录；为空时使用 WebDir/themes
 	ThemeDir string
+	// Compat 是旧面板兼容开关。来自 config.yaml 的 compat 段。
+	Compat CompatConfig
+	// Redis 只用于 compat.legacy_sessions 读取 v3board 会话。
+	Redis RedisConfig
 }
 
 func Load() (*Config, error) {
@@ -46,6 +82,11 @@ func Load() (*Config, error) {
 		WebDir:      os.Getenv("GOBOARD_WEB_DIR"),
 		ThemeDir:    os.Getenv("GOBOARD_THEME_DIR"),
 		AMQPURL:     os.Getenv("GOBOARD_AMQP_URL"),
+		Compat:      CompatConfig{LegacySessionDB: 1},
+		Redis: RedisConfig{
+			Addr:     os.Getenv("GOBOARD_REDIS_ADDR"),
+			Password: os.Getenv("GOBOARD_REDIS_PASSWORD"),
+		},
 	}
 	// HS256 的密钥短于哈希输出长度（32 字节）时可被离线暴力破解
 	if len(c.JWTSecret) < 32 {
@@ -73,10 +114,105 @@ func Load() (*Config, error) {
 	if c.ThemeDir == "" && c.WebDir != "" {
 		c.ThemeDir = filepath.Join(c.WebDir, "themes")
 	}
+	if err := c.loadCompat(); err != nil {
+		return nil, err
+	}
+	if c.Redis.Addr == "" {
+		c.Redis.Addr = "127.0.0.1:6379"
+	}
 	if err := c.checkBackupDir(); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+// configFile 是兼容配置的位置。旧安装没有该文件时按默认值（全部关闭）运行。
+const configFile = "/etc/goboard/config.yaml"
+
+// compatFile 只解析 config.yaml 中本版本支持的字段；其余配置仍来自环境变量，
+// 以免把数据库密码等敏感项迁移到另一个文件。
+type compatFile struct {
+	Compat *struct {
+		V2BoardAPI            *bool     `yaml:"v2board_api"`
+		LegacySubscribe       *bool     `yaml:"legacy_subscribe"`
+		LegacyCallback        *bool     `yaml:"legacy_callback"`
+		V3boardMigration      *bool     `yaml:"v3board_migration"`
+		LegacySessions        *bool     `yaml:"legacy_sessions"`
+		LegacySessionDB       *int      `yaml:"legacy_session_db"`
+		LegacySessionPrefixes *[]string `yaml:"legacy_session_prefixes"`
+	} `yaml:"compat"`
+	Redis *struct {
+		Addr     *string `yaml:"addr"`
+		Password *string `yaml:"password"`
+	} `yaml:"redis"`
+}
+
+// loadCompat 读取 GOBOARD_CONFIG 指定或 /etc/goboard/config.yaml 的 compat/redis 段。
+// 文件不存在时保持默认值；显式指定但读取失败时返回错误。
+func (c *Config) loadCompat() error {
+	path, explicit := strings.TrimSpace(os.Getenv("GOBOARD_CONFIG")), false
+	if path == "" {
+		path = configFile
+	} else {
+		explicit = true
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) && !explicit {
+		return c.Compat.normalize()
+	}
+	if err != nil {
+		return fmt.Errorf("读取配置文件 %s 失败：%w", path, err)
+	}
+	var file compatFile
+	if err := yaml.Unmarshal(data, &file); err != nil {
+		return fmt.Errorf("配置文件 %s 的格式不正确", path)
+	}
+	if file.Compat != nil {
+		setBool(&c.Compat.V2BoardAPI, file.Compat.V2BoardAPI)
+		setBool(&c.Compat.LegacySubscribe, file.Compat.LegacySubscribe)
+		setBool(&c.Compat.LegacyCallback, file.Compat.LegacyCallback)
+		setBool(&c.Compat.V3boardMigration, file.Compat.V3boardMigration)
+		setBool(&c.Compat.LegacySessions, file.Compat.LegacySessions)
+		if file.Compat.LegacySessionDB != nil {
+			c.Compat.LegacySessionDB = *file.Compat.LegacySessionDB
+		}
+		if file.Compat.LegacySessionPrefixes != nil {
+			c.Compat.LegacySessionPrefixes = append([]string(nil), (*file.Compat.LegacySessionPrefixes)...)
+		}
+	}
+	if file.Redis != nil {
+		// 环境变量优先，便于容器或 systemd 在不改文件的情况下覆盖。
+		if _, set := os.LookupEnv("GOBOARD_REDIS_ADDR"); !set && file.Redis.Addr != nil {
+			c.Redis.Addr = *file.Redis.Addr
+		}
+		if _, set := os.LookupEnv("GOBOARD_REDIS_PASSWORD"); !set && file.Redis.Password != nil {
+			c.Redis.Password = *file.Redis.Password
+		}
+	}
+	return c.Compat.normalize()
+}
+
+func setBool(dst *bool, src *bool) {
+	if src != nil {
+		*dst = *src
+	}
+}
+
+// normalize 清理前缀并拒绝无法工作的组合，避免服务启动后才发现旧会话不会命中。
+func (c *CompatConfig) normalize() error {
+	if c.LegacySessionDB < 0 {
+		return errors.New("compat.legacy_session_db 不能为负数")
+	}
+	prefixes := make([]string, 0, len(c.LegacySessionPrefixes))
+	for _, p := range c.LegacySessionPrefixes {
+		if p = strings.TrimSpace(p); p != "" {
+			prefixes = append(prefixes, p)
+		}
+	}
+	c.LegacySessionPrefixes = prefixes
+	// legacy_session_prefixes 是可选的 Redis 回退配置。导入 GoBoard session
+	// 表之后，旧的 Rust/App token 由 legacy_guid 校验，不需要再连接 Redis。
+	return nil
 }
 
 // checkBackupDir 防止备份被网页访问：备份目录与网页目录不能互相包含。

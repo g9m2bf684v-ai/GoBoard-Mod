@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,5 +20,103 @@ func TestParseDSNForcesUTF8MB4AndParseTime(t *testing.T) {
 	}
 	if strings.Contains(dsn, "utf8mb3") {
 		t.Errorf("DSN kept an unsafe charset: %q", dsn)
+	}
+}
+
+// loadTestConfig 写入一份 config.yaml 并执行 Load。测试不读取宿主机
+// /etc/goboard/config.yaml，GOBOARD_CONFIG 始终指向临时文件。
+func loadTestConfig(t *testing.T, content string) (*Config, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if content != "" {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOBOARD_CONFIG", path)
+	t.Setenv("GOBOARD_JWT_SECRET", strings.Repeat("s", 32))
+	t.Setenv("GOBOARD_DSN", "user:pass@tcp(127.0.0.1:3306)/goboard")
+	t.Setenv("GOBOARD_REDIS_ADDR", "127.0.0.1:6379")
+	t.Setenv("GOBOARD_REDIS_PASSWORD", "")
+	return Load()
+}
+
+func TestLoadCompatAllFields(t *testing.T) {
+	cfg, err := loadTestConfig(t, `
+compat:
+  v2board_api: true
+  legacy_subscribe: true
+  legacy_callback: true
+  v3board_migration: true
+  legacy_sessions: true
+  legacy_session_db: 3
+  legacy_session_prefixes: ["v2board_database_v2board_cache:", "other_cache:"]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := CompatConfig{
+		V2BoardAPI: true, LegacySubscribe: true, LegacyCallback: true, V3boardMigration: true,
+		LegacySessions: true, LegacySessionDB: 3,
+		LegacySessionPrefixes: []string{"v2board_database_v2board_cache:", "other_cache:"},
+	}
+	if got := cfg.Compat; got.V2BoardAPI != want.V2BoardAPI || got.LegacySubscribe != want.LegacySubscribe ||
+		got.LegacyCallback != want.LegacyCallback || got.V3boardMigration != want.V3boardMigration ||
+		got.LegacySessions != want.LegacySessions || got.LegacySessionDB != want.LegacySessionDB ||
+		strings.Join(got.LegacySessionPrefixes, ",") != strings.Join(want.LegacySessionPrefixes, ",") {
+		t.Fatalf("compat = %+v, want %+v", got, want)
+	}
+}
+
+func TestLoadCompatDefaultsWithoutBlock(t *testing.T) {
+	cfg, err := loadTestConfig(t, "redis:\n  addr: \"127.0.0.1:6380\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Compat.V2BoardAPI || cfg.Compat.LegacySubscribe || cfg.Compat.LegacyCallback ||
+		cfg.Compat.V3boardMigration || cfg.Compat.LegacySessions {
+		t.Fatalf("compat flags must default to false: %+v", cfg.Compat)
+	}
+	if cfg.Compat.LegacySessionDB != 1 || len(cfg.Compat.LegacySessionPrefixes) != 0 {
+		t.Fatalf("legacy session defaults = %+v", cfg.Compat)
+	}
+	if cfg.Redis.Addr != "127.0.0.1:6379" {
+		t.Fatalf("redis.addr = %q, environment variable must win", cfg.Redis.Addr)
+	}
+}
+
+func TestLoadCompatRedisFromFileWhenEnvUnset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("redis:\n  addr: \"10.0.0.2:6379\"\n  password: \"secret\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOBOARD_CONFIG", path)
+	t.Setenv("GOBOARD_JWT_SECRET", strings.Repeat("s", 32))
+	t.Setenv("GOBOARD_DSN", "user:pass@tcp(127.0.0.1:3306)/goboard")
+	// 清掉环境变量，验证文件值生效。t.Setenv 负责在测试结束后恢复原值。
+	t.Setenv("GOBOARD_REDIS_ADDR", "")
+	t.Setenv("GOBOARD_REDIS_PASSWORD", "")
+	if err := os.Unsetenv("GOBOARD_REDIS_ADDR"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Unsetenv("GOBOARD_REDIS_PASSWORD"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Redis.Addr != "10.0.0.2:6379" || cfg.Redis.Password != "secret" {
+		t.Fatalf("redis = %+v, want values from config.yaml", cfg.Redis)
+	}
+}
+
+func TestLoadCompatAllowsLegacySessionsWithoutRedisPrefix(t *testing.T) {
+	cfg, err := loadTestConfig(t, "compat:\n  legacy_sessions: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Compat.LegacySessions || len(cfg.Compat.LegacySessionPrefixes) != 0 {
+		t.Fatalf("legacy sessions config = %+v", cfg.Compat)
 	}
 }

@@ -13,11 +13,14 @@ import (
 
 	"goboard/internal/api/admin"
 	"goboard/internal/api/client"
+	legacyapi "goboard/internal/api/legacy"
 	"goboard/internal/api/soga"
 	"goboard/internal/api/staff"
 	"goboard/internal/api/user"
 	v2nodeapi "goboard/internal/api/v2node"
 	"goboard/internal/auth"
+	"goboard/internal/compat"
+	"goboard/internal/config"
 	"goboard/internal/device"
 	"goboard/internal/geoip"
 	"goboard/internal/guard"
@@ -82,7 +85,19 @@ func (a *App) Run(ctx context.Context) {
 	running.Wait()
 }
 
+// Options 是兼容层的启动选项。原生 API 不依赖这些字段。
+type Options struct {
+	Compat   config.CompatConfig
+	Sessions compat.SessionStore
+}
+
+// New 保留原有调用方式（不启用任何兼容开关）。
 func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies []string, themeDir string) (*App, error) {
+	return NewWithOptions(ctx, s, jwtSecret, trustedProxies, themeDir, Options{})
+}
+
+// NewWithOptions 创建应用并按 Options 挂载兼容层。
+func NewWithOptions(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies []string, themeDir string, opts Options) (*App, error) {
 	if err := service.EnsurePublicIDs(ctx, s); err != nil {
 		return nil, err
 	}
@@ -192,8 +207,7 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 	scheduler.Every(time.Hour, "清理操作日志", logs.Purge)
 	scheduler.Every(time.Hour, "清理任务记录", jobs.Purge)
 	scheduler.Every(time.Hour, "清理会话与验证码", accounts.PurgeExpired)
-	scheduler.Every(time.Hour, "释放会话过期的设备", devices.SweepExpiredSessions)
-	scheduler.Every(time.Hour, "释放长时间未活跃的设备", devices.SweepIdle)
+	registerDeviceSweeps(scheduler, devices, opts.Compat.V3boardMigration)
 	scheduler.Every(time.Hour, "清理邮件发送日志", mailer.Purge)
 	scheduler.Every(time.Hour, "清理批量操作记录", batches.Purge)
 	scheduler.Every(time.Hour, "清理支付异常记录", payments.PurgeIssues)
@@ -233,13 +247,21 @@ func New(ctx context.Context, s *store.Store, jwtSecret []byte, trustedProxies [
 		Commissions: commissions, Withdrawals: withdrawals, TelegramBot: bot, V2Node: v2node, Risk: riskSvc, Devices: devices, Guard: guardSvc,
 		SubSites: subSites, Webhooks: webhooks, LegacyThemes: legacyThemes, ExternalNodes: externalNodes,
 	}).Register(r.Group("/api/v1/admin"))
-	(&client.Handler{Subscriptions: subscriptions, Settings: settings, Devices: devices, Risk: riskSvc}).Register(r)
+	(&client.Handler{Subscriptions: subscriptions, Settings: settings, Devices: devices, Risk: riskSvc}).Register(r, opts.Compat.LegacySubscribe)
 	(&staff.Handler{
 		Accounts: accounts, Devices: devices, Orders: orders, Invites: invites, Commissions: commissions,
 		Withdrawals: withdrawals, Tickets: tickets, SubSites: subSites, Settings: settings, Tracker: tracker,
 	}).Register(r.Group("/api/v1/staff"))
 	soga.NewHandler(nodes, loads, tracker).Register(r)
 	v2nodeapi.NewHandler(v2node, settings).Register(r)
+	if opts.Compat.V2BoardAPI || opts.Compat.LegacyCallback {
+		(&legacyapi.Handler{
+			Accounts: accounts, Subscriptions: subscriptions, Orders: orders, Users: users, Settings: settings,
+			Notices: notices, Knowledge: knowledge, Invites: invites, Telegram: telegram, TelegramBot: bot,
+			Payments: payments, Devices: devices, Tracker: tracker, Store: s,
+			Sessions: opts.Sessions, JWTSecret: jwtSecret, Compat: opts.Compat,
+		}).Register(r)
+	}
 	return &App{
 		Handler: r, Accounts: accounts, Settings: settings, Resets: resets, Catalog: catalog, Orders: orders, Jobs: jobs, Scheduler: scheduler,
 		Payments: payments, Mailer: mailer, Captcha: captcha, Tickets: tickets, Loads: loads, Commissions: commissions, TelegramBot: bot, Backups: backups,
