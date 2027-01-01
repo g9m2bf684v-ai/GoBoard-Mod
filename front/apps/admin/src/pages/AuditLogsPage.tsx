@@ -2,6 +2,7 @@ import { DataList } from "@goboard/shared/components/data-list"
 import { DateTimeText, PageHeader } from "@goboard/shared/components/page"
 import { Pagination } from "@goboard/shared/components/pagination"
 import { QueryView } from "@goboard/shared/components/query-view"
+import { Badge } from "@goboard/shared/components/status-badge"
 import { useQuery } from "@goboard/shared/hooks/use-query"
 import { t } from "@goboard/shared/lib/i18n"
 
@@ -30,6 +31,26 @@ export function AuditLogsPage() {
                 {
                   header: t("用户", { context: "item" }),
                   cell: (log) => log.email,
+                },
+                {
+                  header: t("动作"),
+                  cell: (log) => (
+                    <Badge
+                      tone={
+                        log.action === "ban"
+                          ? "danger"
+                          : log.action === "log"
+                            ? "neutral"
+                            : "warning"
+                      }
+                    >
+                      {log.action === "ban"
+                        ? t("封禁")
+                        : log.action === "log"
+                          ? t("仅记录")
+                          : t("拦截")}
+                    </Badge>
+                  ),
                 },
                 { header: t("规则"), long: true, cell: (log) => log.rule_name },
                 {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ type fakeBackend struct {
 	nodeErrors   []v2.NodeError
 	auditRules   []v2.AuditRule
 	auditRecords []v2.AuditRecord
+	metrics      map[int64]v2.Metrics
 	seenToken    string
 	seenNodeID   int64
 	seenNodeType string
@@ -102,6 +104,17 @@ func (f *fakeBackend) AuditRules(context.Context, *db.Server) ([]v2.AuditRule, e
 }
 func (f *fakeBackend) ReportAudit(_ context.Context, _ *db.Server, records []v2.AuditRecord) error {
 	f.auditRecords = records
+	return nil
+}
+func (f *fakeBackend) ReportMetrics(_ context.Context, serverID int64, metrics *v2.Metrics) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.metrics == nil {
+		f.metrics = map[int64]v2.Metrics{}
+	}
+	if metrics != nil {
+		f.metrics[serverID] = *metrics
+	}
 	return nil
 }
 
@@ -475,5 +488,83 @@ func TestUniProxyPushMapsServiceInvalidReportTo400(t *testing.T) {
 	w := request(t, r, http.MethodPost, "/api/v1/server/UniProxy/push"+nodeQuery, `{"1":[4398046511104,0]}`, nil)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestNodeConfigOxriftFieldsAndETag(t *testing.T) {
+	b := newFake()
+	b.config = &v2.NodeConfig{
+		Protocol: "vless", ServerPort: 443,
+		OxriftRouting:   json.RawMessage(`{"schema_version":1,"outbounds":{"direct":{"protocol":"direct"}},"routing":{"default_outbound":"direct"}}`),
+		OxriftMultiplex: json.RawMessage(`{"enabled":true,"protocols":["h2mux"]}`),
+	}
+	r := testRouter(t, b)
+	w := request(t, r, http.MethodGet, "/api/v2/server/config"+nodeQuery, "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	routing, ok := body["oxrift_routing"].(map[string]any)
+	if !ok || routing["schema_version"] != float64(1) {
+		t.Fatalf("oxrift_routing = %#v", body["oxrift_routing"])
+	}
+	if _, ok := body["oxrift_multiplex"].(map[string]any); !ok {
+		t.Fatalf("oxrift_multiplex = %#v", body["oxrift_multiplex"])
+	}
+	first := w.Header().Get("ETag")
+	if first == "" {
+		t.Fatal("missing ETag")
+	}
+	b.config = &v2.NodeConfig{
+		Protocol: "vless", ServerPort: 443,
+		OxriftRouting: json.RawMessage(`{"schema_version":1,"outbounds":{"direct":{"protocol":"direct"},"block":{"protocol":"reject"}},"routing":{"default_outbound":"direct"}}`),
+	}
+	w = request(t, r, http.MethodGet, "/api/v2/server/config"+nodeQuery, "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("second status=%d body=%s", w.Code, w.Body.String())
+	}
+	if second := w.Header().Get("ETag"); second == "" || second == first {
+		t.Fatalf("ETag did not change after policy update: %q -> %q", first, second)
+	}
+}
+
+func TestConfigMetricsQueryIsRecorded(t *testing.T) {
+	b := newFake()
+	r := testRouter(t, b)
+	metrics := `{"cpu":12.5,"cpu_cores":4,"mem_used":100,"mem_total":200,"disk_used":10,"disk_total":20,"uptime":30,"v4":"203.0.113.9"}`
+	w := request(t, r, http.MethodGet, "/api/v2/server/config"+nodeQuery+"&metrics="+url.QueryEscape(metrics), "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	got, ok := b.metrics[7]
+	if !ok || got.CPU != 12.5 || got.MemUsed != 100 || got.MemTotal != 200 || got.DiskUsed != 10 || got.DiskTotal != 20 || got.Uptime != 30 {
+		t.Fatalf("node metrics = %+v", got)
+	}
+	// Malformed or oversized metrics must not break the config response.
+	for _, raw := range []string{"%7Bbad", strings.Repeat("x", maxMetricsQuery+1)} {
+		w = request(t, r, http.MethodGet, "/api/v2/server/config"+nodeQuery+"&metrics="+raw, "", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("bad metrics status=%d body=%s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestMachineConfigMetricsRecordedForAssignedNodes(t *testing.T) {
+	b := newFake()
+	b.machineCfg = &v2.MachineConfig{LogLevel: "info", PullInterval: 60, Nodes: []v2.MachineNode{{NodeID: 7}, {NodeID: 8}}}
+	r := testRouter(t, b)
+	metrics := `{"cpu":33.3,"mem_used":1,"mem_total":2,"disk_used":3,"disk_total":4,"uptime":5}`
+	w := request(t, r, http.MethodGet, "/api/v2/server/machine/config?metrics="+url.QueryEscape(metrics), "", map[string]string{"Authorization": "Bearer gvm_abc"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	for _, id := range []int64{7, 8} {
+		got, ok := b.metrics[id]
+		if !ok || got.CPU != 33.3 || got.Uptime != 5 {
+			t.Fatalf("machine metrics[%d] = %+v", id, got)
+		}
 	}
 }

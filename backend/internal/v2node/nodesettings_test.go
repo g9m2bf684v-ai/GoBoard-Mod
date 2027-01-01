@@ -160,3 +160,38 @@ func TestNormalizeNodeSettingsAuditEnabled(t *testing.T) {
 		t.Fatal("audit_enable must be accepted")
 	}
 }
+
+func TestNormalizeNodeSettingsOxriftFields(t *testing.T) {
+	vless := testServer(node.VLess, node.Config{Port: 443, StreamType: node.StreamTCP, TLSType: node.TLS})
+	in := NodeSettingsInput{
+		ListenIP: "0.0.0.0", CertMode: "http",
+		OxriftRouting:   json.RawMessage(`{"schema_version":1,"outbounds":{"direct":{"protocol":"direct"}},"routing":{"default_outbound":"direct"}}`),
+		OxriftMultiplex: json.RawMessage(`{"enabled":true,"protocols":["h2mux"],"max_streams_per_connection":16}`),
+	}
+	got, err := normalizeNodeSettings(vless, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.OxriftRouting) == 0 || len(got.OxriftMultiplex) == 0 || got.OxriftTuic != nil {
+		t.Fatalf("oxrift settings = %s / %s / %s", got.OxriftRouting, got.OxriftMultiplex, got.OxriftTuic)
+	}
+	if _, err := normalizeNodeSettings(vless, NodeSettingsInput{ListenIP: "0.0.0.0", CertMode: "http", OxriftTuic: json.RawMessage(`{"brutal_mbps":100}`)}); err == nil {
+		t.Fatal("oxrift_tuic accepted on a VLESS node")
+	}
+	if _, err := normalizeNodeSettings(vless, NodeSettingsInput{ListenIP: "0.0.0.0", CertMode: "http", OxriftMultiplex: json.RawMessage(`{"protocols":["h2mux","h2mux"]}`)}); err == nil {
+		t.Fatal("duplicate multiplex protocols accepted")
+	}
+
+	tuic := testServer(node.TUIC, node.Config{Port: 443, TLSType: node.TLS})
+	got, err = normalizeNodeSettings(tuic, NodeSettingsInput{ListenIP: "0.0.0.0", CertMode: "http", OxriftTuic: json.RawMessage(`{"brutal_mbps":100}`)})
+	if err != nil || len(got.OxriftTuic) == 0 {
+		t.Fatalf("tuic settings = %s, %v", got.OxriftTuic, err)
+	}
+	if _, err := normalizeNodeSettings(tuic, NodeSettingsInput{ListenIP: "0.0.0.0", CertMode: "http", OxriftMultiplex: json.RawMessage(`{"enabled":true}`)}); err == nil {
+		t.Fatal("oxrift_multiplex accepted on a TUIC node")
+	}
+	empty, err := normalizeNodeSettings(vless, NodeSettingsInput{ListenIP: "0.0.0.0", CertMode: "http", OxriftRouting: json.RawMessage("null")})
+	if err != nil || empty.OxriftRouting != nil {
+		t.Fatalf("null routing = %#v, %v", empty.OxriftRouting, err)
+	}
+}

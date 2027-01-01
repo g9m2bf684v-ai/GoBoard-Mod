@@ -1,5 +1,8 @@
 import { client } from "./client"
 
+// Oxrift policy documents are always JSON objects in the API, never JSON text.
+export type JsonObject = Record<string, unknown>
+
 export interface NodeError {
   node_id: number
   error: string
@@ -67,6 +70,9 @@ export interface NodeSettings {
   user_hint_is_mandatory: boolean
   audit_enable: boolean
   ss2022_mode: string
+  oxrift_routing?: JsonObject
+  oxrift_multiplex?: JsonObject
+  oxrift_tuic?: JsonObject
   sort: number
   created_at?: string
   updated_at?: string
@@ -88,6 +94,9 @@ export interface NodeSettingsInput {
   user_hint_is_mandatory: boolean
   audit_enable: boolean
   ss2022_mode: string
+  oxrift_routing?: JsonObject
+  oxrift_multiplex?: JsonObject
+  oxrift_tuic?: JsonObject
 }
 
 export interface NodeSettingsView {
@@ -112,6 +121,9 @@ export interface NodeSettingsView {
   user_hint_is_mandatory: boolean
   audit_enable: boolean
   ss2022_mode: string
+  oxrift_routing?: JsonObject
+  oxrift_multiplex?: JsonObject
+  oxrift_tuic?: JsonObject
   sort: number
 }
 

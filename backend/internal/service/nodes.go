@@ -243,6 +243,9 @@ type nodeBasic struct {
 type nodeRule struct {
 	ID   int64  `json:"id"`
 	Rule string `json:"rule"`
+	// Action is internal to the panel; soga's audit_rules payload must keep its
+	// historical id/rule-only shape.
+	Action RouteAction `json:"-"`
 }
 
 func (n *Nodes) Config(server *db.Server) (*Payload, error) {
@@ -265,7 +268,7 @@ func (n *Nodes) Config(server *db.Server) (*Payload, error) {
 	return encodePayload(map[string]any{"basic": basic, "config": config})
 }
 
-// AuditRules 返回该节点的拦截规则。
+// AuditRules 返回该节点的 block 审计规则。
 func (n *Nodes) AuditRules(ctx context.Context, server *db.Server) (*Payload, error) {
 	rules, err := n.routes.matches(ctx, server, RouteBlock)
 	if err != nil {
@@ -281,7 +284,8 @@ type AuditNodeRule struct {
 	Match  []string `json:"match"`
 }
 
-// AuditRulesForV2 返回 v2node 的审计规则：当前 GoBoard 的审计规则都是 block。
+// AuditRulesForV2 返回 v2node 的审计规则，包含 log、block 与 ban。
+// soga 的 AuditRules 仍然只下发 block 规则。
 func (n *Nodes) AuditRulesForV2(ctx context.Context, server *db.Server) ([]AuditNodeRule, error) {
 	rules, err := n.routes.Rules(ctx)
 	if err != nil {
@@ -289,10 +293,10 @@ func (n *Nodes) AuditRulesForV2(ctx context.Context, server *db.Server) ([]Audit
 	}
 	out := make([]AuditNodeRule, 0, len(rules))
 	for _, rule := range rules {
-		if rule.Action != RouteBlock || !rule.appliesTo(server) {
+		if !isAuditAction(rule.Action) || !rule.appliesTo(server) {
 			continue
 		}
-		out = append(out, AuditNodeRule{ID: rule.ID, Action: string(RouteBlock), Match: append([]string{}, rule.Matches...)})
+		out = append(out, AuditNodeRule{ID: rule.ID, Action: string(rule.Action), Match: append([]string{}, rule.Matches...)})
 	}
 	return out, nil
 }
@@ -489,8 +493,9 @@ func (n *Nodes) SetAlive(ctx context.Context, server *db.Server, items []AliveIP
 }
 
 type AuditEvent struct {
-	UserID  int64 `json:"user_id"`
-	AuditID int64 `json:"audit_id"`
+	UserID  int64       `json:"user_id"`
+	AuditID int64       `json:"audit_id"`
+	Action  RouteAction `json:"action,omitempty"`
 	// Count 是一次上报中的命中次数；soga 旧节点不传时为 1。
 	Count int64 `json:"count,omitempty"`
 }
@@ -500,16 +505,22 @@ const maxAuditEvents = 20_000
 
 type auditEvents []AuditEvent
 
-// accept 留下用户和规则都属于该节点的记录，并合并、限制单次命中次数。
+// accept 留下用户和规则都属于该节点的记录，补齐动作并限制单次命中次数。
 func (l auditEvents) accept(users map[int64]bool, rules []nodeRule) auditEvents {
-	ids := map[int64]bool{}
+	ruleActions := map[int64]RouteAction{}
 	for _, r := range rules {
-		ids[r.ID] = true
+		ruleActions[r.ID] = r.Action
 	}
 	out := make(auditEvents, 0, len(l))
 	for _, e := range l {
-		if !users[e.UserID] || !ids[e.AuditID] {
+		action, ok := ruleActions[e.AuditID]
+		if !users[e.UserID] || !ok {
 			continue
+		}
+		if !isAuditAction(e.Action) {
+			// Older soga nodes do not send an action. The stored rule is the
+			// source of truth; records from v2node normally carry it already.
+			e.Action = action
 		}
 		if e.Count <= 0 {
 			e.Count = 1
@@ -522,7 +533,7 @@ func (l auditEvents) accept(users map[int64]bool, rules []nodeRule) auditEvents 
 	return out[:min(len(out), maxAuditEvents)]
 }
 
-// AddAuditEvents 记录审计触发，忽略不属于该节点的用户和拦截规则。
+// AddAuditEvents 记录审计触发，忽略不属于该节点的用户和非审计规则。
 // mergeAuditEvents 合并同一用户、同一规则的多次命中，并限制单次上报的计数值。
 func mergeAuditEvents(events auditEvents) auditEvents {
 	slices.SortFunc(events, func(a, b AuditEvent) int {
@@ -541,6 +552,9 @@ func mergeAuditEvents(events auditEvents) auditEvents {
 			if merged[len(merged)-1].Count > 1_000_000 {
 				merged[len(merged)-1].Count = 1_000_000
 			}
+			if auditActionRank(event.Action) > auditActionRank(merged[len(merged)-1].Action) {
+				merged[len(merged)-1].Action = event.Action
+			}
 			continue
 		}
 		merged = append(merged, event)
@@ -558,7 +572,7 @@ func (n *Nodes) AddAuditEvents(ctx context.Context, server *db.Server, events []
 	if err != nil {
 		return err
 	}
-	rules, err := n.routes.matches(ctx, server, RouteBlock)
+	rules, err := n.routes.matchesActions(ctx, server, RouteLog, RouteBlock, RouteBan)
 	if err != nil {
 		return err
 	}
@@ -580,18 +594,23 @@ func (n *Nodes) AddAuditEvents(ctx context.Context, server *db.Server, events []
 			return err
 		}
 		for chunk := range slices.Chunk(events, batchSize) {
-			b := newBatch(len(chunk), 3)
+			b := newBatch(len(chunk), 4)
 			for _, e := range chunk {
-				b.add(e.UserID, e.AuditID, e.Count)
+				b.add(e.UserID, e.AuditID, e.Count, string(e.Action))
 			}
 			args := append([]any{server.ID, date, now}, b.args...)
-			_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (user_id, server_id, rule_id, date, count, last_at)
-				SELECT user.id, ?, audit_rule.id, ?, t.count, ?
-				FROM (VALUES `+b.rows()+`) AS t (user_id, rule_id, count)
+			_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (user_id, server_id, rule_id, date, count, action, last_at)
+				SELECT user.id, ?, audit_rule.id, ?, t.count, t.action, ?
+				FROM (VALUES `+b.rows()+`) AS t (user_id, rule_id, count, action)
 				JOIN user ON user.id = t.user_id
 				JOIN audit_rule ON audit_rule.id = t.rule_id
 				WHERE user.plan_id IN (SELECT id FROM plan WHERE group_id IN (`+placeholders(len(groups))+`))
-				ON DUPLICATE KEY UPDATE count = LEAST(audit_log.count + t.count, 2147483647), last_at = VALUES(last_at)`, append(args, groups...)...)
+				ON DUPLICATE KEY UPDATE count = LEAST(audit_log.count + t.count, 2147483647), last_at = VALUES(last_at),
+					action = CASE
+						WHEN audit_log.action = 'ban' OR t.action = 'ban' THEN 'ban'
+						WHEN audit_log.action = 'block' OR t.action = 'block' THEN 'block'
+						ELSE 'log'
+					END`, append(args, groups...)...)
 			if err != nil {
 				return err
 			}

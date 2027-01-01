@@ -2077,5 +2077,15 @@
   "保留当前 React 用户端的布局与交互。": "Giữ nguyên bố cục và tương tác hiện tại của giao diện React.",
   "EZ-GoBoard 主题": "Giao diện EZ-GoBoard",
   "采用 EZ 风格的暖色卡片、橙色强调与移动端优先布局。": "Thẻ màu ấm, nhấn màu cam và bố cục ưu tiên di động theo phong cách EZ.",
-  "配置用户端主题、站点品牌、主题色、公告、自定义 HTML 与 Nextin 一键登录。": "Cấu hình giao diện người dùng, thương hiệu, màu nhấn, thông báo, HTML tùy chỉnh và đăng nhập Nextin một chạm."
+  "配置用户端主题、站点品牌、主题色、公告、自定义 HTML 与 Nextin 一键登录。": "Cấu hình giao diện người dùng, thương hiệu, màu nhấn, thông báo, HTML tùy chỉnh và đăng nhập Nextin một chạm.",
+  "Oxrift 路由策略（JSON）": "Chính sách định tuyến Oxrift (JSON)",
+  "Oxrift 多路复用（JSON）": "Ghép kênh Oxrift (JSON)",
+  "Oxrift TUIC 拥塞控制（JSON）": "Điều khiển tắc nghẽn TUIC của Oxrift (JSON)",
+  "{{field}} 不是有效的 JSON": "{{field}} không phải JSON hợp lệ",
+  "{{field}} 必须是 JSON 对象": "{{field}} phải là đối tượng JSON",
+  "仅 TUIC 节点可用；只接受 {\"brutal_mbps\": 正数} 形式的对象。": "Chỉ dùng cho node TUIC; chỉ chấp nhận đối tượng dạng {\"brutal_mbps\": số dương}.",
+  "仅 VLESS / VMess 节点可用。留空表示不下发该字段。": "Chỉ dùng cho node VLESS / VMess. Để trống để không gửi trường này.",
+  "仅记录": "Chỉ ghi log",
+  "命中规则的访问会按动作记录、拦截或封禁，并记入审计日志。规则会下发给 soga 和 v2node 节点。": "Truy cập khớp quy tắc sẽ được ghi log, chặn hoặc cấm theo hành động và ghi vào nhật ký kiểm toán. Quy tắc được gửi tới các node soga và v2node.",
+  "留空表示不下发该字段。只接受 Oxrift 路由策略对象，不能使用 Xray 旧字段或本地文件。": "Để trống để không gửi trường này. Chỉ chấp nhận đối tượng chính sách định tuyến Oxrift; không dùng trường Xray cũ hay tệp cục bộ."
 }

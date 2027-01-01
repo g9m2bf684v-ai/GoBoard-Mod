@@ -10,13 +10,26 @@ import {
 } from "@goboard/shared/components/fields"
 import { PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
-import { Tags } from "@goboard/shared/components/status-badge"
+import { Badge, Tags } from "@goboard/shared/components/status-badge"
 import { useQuery } from "@goboard/shared/hooks/use-query"
-import { t } from "@goboard/shared/lib/i18n"
+import { msg, t } from "@goboard/shared/lib/i18n"
 import { useId, useState } from "react"
 
-import { auditRulesApi, type AuditRule } from "../api/audit-rules"
+import {
+  auditRulesApi,
+  type AuditAction,
+  type AuditRule,
+} from "../api/audit-rules"
 import { serversApi } from "../api/servers"
+
+const auditActions: Record<
+  AuditAction,
+  { tone: "good" | "warning" | "danger" | "neutral"; label: string }
+> = {
+  log: { tone: "neutral", label: msg("仅记录") },
+  block: { tone: "warning", label: msg("拦截") },
+  ban: { tone: "danger", label: msg("封禁") },
+}
 
 type AuditDialog =
   | { kind: "create" }
@@ -46,7 +59,7 @@ export function AuditRulesPage() {
       <PageHeader
         title={t("审计规则")}
         description={t(
-          "命中规则的访问会被拦截并记入审计日志。规则会下发给 soga 和 v2node 节点。"
+          "命中规则的访问会按动作记录、拦截或封禁，并记入审计日志。规则会下发给 soga 和 v2node 节点。"
         )}
       >
         <Button onClick={() => setDialog({ kind: "create" })}>
@@ -62,6 +75,13 @@ export function AuditRulesPage() {
             empty={t("暂无审计规则")}
             columns={[
               { header: t("名称"), cell: (rule) => <bdi>{rule.name}</bdi> },
+              {
+                header: t("动作"),
+                cell: ({ action }) => {
+                  const { tone, label } = auditActions[action]
+                  return <Badge tone={tone}>{t(label)}</Badge>
+                },
+              },
               {
                 header: t("匹配规则"),
                 long: true,
@@ -155,6 +175,7 @@ function AuditRuleModal({
       onSubmit={async (values) => {
         const input = {
           name: values.text("name"),
+          action: values.text("action") as AuditAction,
           matches: values.lines("match_rules"),
           all_servers: allServers,
           server_ids: values.list("server_ids").map(Number),
@@ -172,6 +193,16 @@ function AuditRuleModal({
         maxLength={64}
         required
       />
+      <SelectField
+        fieldClassName="sm:col-span-2"
+        label={t("动作")}
+        name="action"
+        defaultValue={rule?.action ?? "block"}
+      >
+        <option value="log">{t("仅记录")}</option>
+        <option value="block">{t("拦截")}</option>
+        <option value="ban">{t("封禁")}</option>
+      </SelectField>
       <TextareaField
         fieldClassName="sm:col-span-2"
         label={t("匹配规则（每行一条）")}

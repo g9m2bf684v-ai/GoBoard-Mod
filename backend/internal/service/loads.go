@@ -32,7 +32,12 @@ func NewLoads(s *store.Store) *Loads { return &Loads{store: s, pending: map[load
 
 // Record 记录一次上报，不访问数据库。
 func (l *Loads) Record(server *db.Server, status online.Status) {
-	key := loadKey{time.Now().UTC().Truncate(time.Minute), server.ID}
+	l.RecordID(server.ID, status)
+}
+
+// RecordID 记录一次上报，调用方已经知道节点 ID 时无需再查节点。
+func (l *Loads) RecordID(serverID int64, status online.Status) {
+	key := loadKey{time.Now().UTC().Truncate(time.Minute), serverID}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.pending[key] = status

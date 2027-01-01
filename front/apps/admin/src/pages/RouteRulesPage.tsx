@@ -65,7 +65,9 @@ export function RouteRulesPage() {
           <ConfirmDialog
             title={t("删除规则“{{name}}”？", { name: dialog.rule.name })}
             description={
-              dialog.rule.action === "block"
+              dialog.rule.action === "log" ||
+              dialog.rule.action === "block" ||
+              dialog.rule.action === "ban"
                 ? t("它的审计日志会一并删除，删除后无法恢复。")
                 : t("删除后无法恢复。")
             }
@@ -272,7 +274,9 @@ function Target({
   outbounds: Outbound[]
 }) {
   switch (rule.action) {
+    case "log":
     case "block":
+    case "ban":
     case "direct":
       return "—"
     case "dns":

@@ -20,7 +20,9 @@ export const routeActions: Record<
   RouteAction,
   { tone: "good" | "warning" | "danger" | "neutral"; label: string }
 > = {
+  log: { tone: "neutral", label: msg("仅记录") },
   block: { tone: "danger", label: msg("拦截") },
+  ban: { tone: "danger", label: msg("封禁") },
   direct: { tone: "good", label: msg("直连") },
   dns: { tone: "neutral", label: msg("指定 DNS") },
   proxy: { tone: "warning", label: msg("代理") },

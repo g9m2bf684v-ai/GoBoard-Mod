@@ -117,14 +117,17 @@ func (s *Service) nodeSettingsRowAdmin(ctx context.Context, serverID int64) (*No
 	row := &NodeSettings{ServerID: serverID}
 	var machineID sql.NullInt64
 	var trustedJSON, cert, key, tlsCert, tlsKey sql.NullString
+	var oxriftRouting, oxriftMultiplex, oxriftTuic sql.NullString
 	err := s.store.DB.QueryRowContext(ctx, `
 		SELECT machine_id, listen_ip, trusted_x_forwarded_for, cert_mode, cert_file, key_file,
 		       provider, dns_env, tls_cert, tls_key, reject_unknown_sni, mtu,
-		       server_port_range, user_hint_is_mandatory, audit_enable, ss2022_mode, sort, created_at, updated_at
+		       server_port_range, user_hint_is_mandatory, audit_enable, ss2022_mode, sort, created_at, updated_at,
+		       oxrift_routing, oxrift_multiplex, oxrift_tuic
 		FROM v2node_node WHERE server_id = ?`, serverID).Scan(
 		&machineID, &row.ListenIP, &trustedJSON, &row.CertMode, &cert, &key,
 		&row.Provider, &row.DNSEnv, &tlsCert, &tlsKey, &row.RejectUnknownSNI, &row.MTU,
 		&row.ServerPortRange, &row.UserHintIsMandatory, &row.AuditEnable, &row.SS2022Mode, &row.Sort, &row.CreatedAt, &row.UpdatedAt,
+		&oxriftRouting, &oxriftMultiplex, &oxriftTuic,
 	)
 	if err != nil {
 		return nil, err
@@ -140,6 +143,9 @@ func (s *Service) nodeSettingsRowAdmin(ctx context.Context, serverID int64) (*No
 	}
 	row.CertFile, row.KeyFile = cert.String, key.String
 	row.TLSCert, row.TLSKey = tlsCert.String, tlsKey.String
+	row.OxriftRouting = rawJSONColumn(oxriftRouting)
+	row.OxriftMultiplex = rawJSONColumn(oxriftMultiplex)
+	row.OxriftTuic = rawJSONColumn(oxriftTuic)
 	return row, nil
 }
 
@@ -165,17 +171,21 @@ func (s *Service) SaveNodeSettings(ctx context.Context, serverID int64, in NodeS
 	_, err = s.store.DB.ExecContext(ctx, `
 		INSERT INTO v2node_node (server_id, listen_ip, trusted_x_forwarded_for, cert_mode, cert_file, key_file,
 			provider, dns_env, tls_cert, tls_key, reject_unknown_sni, mtu, server_port_range,
-			user_hint_is_mandatory, audit_enable, ss2022_mode)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			user_hint_is_mandatory, audit_enable, ss2022_mode,
+			oxrift_routing, oxrift_multiplex, oxrift_tuic)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON DUPLICATE KEY UPDATE listen_ip = VALUES(listen_ip), trusted_x_forwarded_for = VALUES(trusted_x_forwarded_for),
 			cert_mode = VALUES(cert_mode), cert_file = VALUES(cert_file), key_file = VALUES(key_file),
 			provider = VALUES(provider), dns_env = VALUES(dns_env), tls_cert = VALUES(tls_cert), tls_key = VALUES(tls_key),
 			reject_unknown_sni = VALUES(reject_unknown_sni), mtu = VALUES(mtu),
 			server_port_range = VALUES(server_port_range), user_hint_is_mandatory = VALUES(user_hint_is_mandatory),
-			audit_enable = VALUES(audit_enable), ss2022_mode = VALUES(ss2022_mode)`,
+			audit_enable = VALUES(audit_enable), ss2022_mode = VALUES(ss2022_mode),
+			oxrift_routing = VALUES(oxrift_routing), oxrift_multiplex = VALUES(oxrift_multiplex),
+			oxrift_tuic = VALUES(oxrift_tuic)`,
 		serverID, settings.ListenIP, string(trusted), settings.CertMode, settings.CertFile, settings.KeyFile,
 		settings.Provider, settings.DNSEnv, settings.TLSCert, settings.TLSKey, settings.RejectUnknownSNI,
-		settings.MTU, settings.ServerPortRange, settings.UserHintIsMandatory, settings.AuditEnable, settings.SS2022Mode)
+		settings.MTU, settings.ServerPortRange, settings.UserHintIsMandatory, settings.AuditEnable, settings.SS2022Mode,
+		rawJSONValue(settings.OxriftRouting), rawJSONValue(settings.OxriftMultiplex), rawJSONValue(settings.OxriftTuic))
 	if err != nil {
 		if store.IsDuplicate(err) {
 			return nil, httpx.Conflict("该节点已配置 v2node")
@@ -267,6 +277,19 @@ func normalizeNodeSettings(server *db.Server, in NodeSettingsInput) (NodeSetting
 		}
 		out.ServerPortRange = fmt.Sprintf("%d-%d", from, to)
 	}
+	routing, err := normalizeOxriftRouting(in.OxriftRouting)
+	if err != nil {
+		return out, err
+	}
+	multiplex, err := normalizeOxriftMultiplex(server, in.OxriftMultiplex)
+	if err != nil {
+		return out, err
+	}
+	tuic, err := normalizeOxriftTuic(server, in.OxriftTuic)
+	if err != nil {
+		return out, err
+	}
+	out.OxriftRouting, out.OxriftMultiplex, out.OxriftTuic = routing, multiplex, tuic
 	return out, nil
 }
 

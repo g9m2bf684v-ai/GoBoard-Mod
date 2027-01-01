@@ -33,6 +33,9 @@ const (
 	// reports contain bounded per-user rows, not the full user list.
 	maxNodeReportBody = 16 << 20
 	maxMachineBody    = 64 << 10
+	// maxMetricsQuery bounds the URL-encoded host metrics sent on config pulls.
+	// The real payload is a few hundred bytes; anything larger is ignored.
+	maxMetricsQuery = 8 << 10
 	// nodeReportConcurrency mirrors soga: at most two reports per node/route
 	// are processed concurrently, with a short queue wait before 429.
 	nodeReportConcurrency = 2
@@ -57,6 +60,7 @@ type Backend interface {
 	ReportNodeErrors(ctx context.Context, machine *v2.Machine, list []v2.NodeError) error
 	AuditRules(ctx context.Context, server *db.Server) ([]v2.AuditRule, error)
 	ReportAudit(ctx context.Context, server *db.Server, records []v2.AuditRecord) error
+	ReportMetrics(ctx context.Context, serverID int64, metrics *v2.Metrics) error
 }
 
 // Handler implements the v2node HTTP endpoints.
@@ -335,7 +339,31 @@ func (h *Handler) nodeConfig(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	if metrics := metricsQuery(c); metrics != nil {
+		// Telemetry must never break a node config pull.
+		_ = h.Backend.ReportMetrics(c.Request.Context(), auth.Server.ID, metrics)
+	}
 	writeTaggedJSON(c, config, true)
+}
+
+// metricsQuery decodes the optional metrics query parameter. The v2node core
+// sends a JSON object with host CPU/memory/disk/uptime information. Malformed
+// or oversized values are ignored, and the raw value is never logged because
+// it may contain host addresses.
+func metricsQuery(c *gin.Context) *v2.Metrics {
+	raw := c.Query("metrics")
+	if len(raw) == 0 || len(raw) > maxMetricsQuery {
+		return nil
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var metrics v2.Metrics
+	if err := json.Unmarshal([]byte(raw), &metrics); err != nil {
+		return nil
+	}
+	return &metrics
 }
 
 func (h *Handler) enroll(c *gin.Context) {
@@ -367,6 +395,13 @@ func (h *Handler) machineConfig(c *gin.Context) {
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	if metrics := metricsQuery(c); metrics != nil {
+		// The machine heartbeat describes its host, which is shared by all nodes
+		// assigned to that machine.
+		for _, node := range cfg.Nodes {
+			_ = h.Backend.ReportMetrics(c.Request.Context(), node.NodeID, metrics)
+		}
 	}
 	writeTaggedJSON(c, cfg, false)
 }

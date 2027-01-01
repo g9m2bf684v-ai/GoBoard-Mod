@@ -2077,5 +2077,15 @@
   "保留当前 React 用户端的布局与交互。": "Keep the current React user site layout and interactions.",
   "EZ-GoBoard 主题": "EZ-GoBoard theme",
   "采用 EZ 风格的暖色卡片、橙色强调与移动端优先布局。": "Use EZ-style warm cards, orange accents and a mobile-first layout.",
-  "配置用户端主题、站点品牌、主题色、公告、自定义 HTML 与 Nextin 一键登录。": "Configure the user site theme, branding, accent color, notices, custom HTML and Nextin one-click login."
+  "配置用户端主题、站点品牌、主题色、公告、自定义 HTML 与 Nextin 一键登录。": "Configure the user site theme, branding, accent color, notices, custom HTML and Nextin one-click login.",
+  "Oxrift 路由策略（JSON）": "Oxrift routing policy (JSON)",
+  "Oxrift 多路复用（JSON）": "Oxrift multiplexing (JSON)",
+  "Oxrift TUIC 拥塞控制（JSON）": "Oxrift TUIC congestion control (JSON)",
+  "{{field}} 不是有效的 JSON": "{{field}} is not valid JSON",
+  "{{field}} 必须是 JSON 对象": "{{field}} must be a JSON object",
+  "仅 TUIC 节点可用；只接受 {\"brutal_mbps\": 正数} 形式的对象。": "Only available for TUIC nodes. Only an object of the form {\"brutal_mbps\": positive number} is accepted.",
+  "仅 VLESS / VMess 节点可用。留空表示不下发该字段。": "Only available for VLESS / VMess nodes. Leave empty to omit this field.",
+  "仅记录": "Log only",
+  "命中规则的访问会按动作记录、拦截或封禁，并记入审计日志。规则会下发给 soga 和 v2node 节点。": "Matching traffic is logged, blocked or banned according to the action and written to the audit log. Rules are sent to soga and v2node nodes.",
+  "留空表示不下发该字段。只接受 Oxrift 路由策略对象，不能使用 Xray 旧字段或本地文件。": "Leave empty to omit this field. Only an Oxrift routing policy object is accepted; legacy Xray fields and local files are not allowed."
 }

@@ -10,6 +10,7 @@ export interface AuditLog {
   server_name: string
   rule_name: string
   count: number
+  action: string
   last_at: string
 }
 

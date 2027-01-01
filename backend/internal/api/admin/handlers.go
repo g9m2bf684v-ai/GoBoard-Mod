@@ -144,6 +144,7 @@ type auditLog struct {
 	ServerName string    `json:"server_name"`
 	RuleName   string    `json:"rule_name"`
 	Count      int32     `json:"count"`
+	Action     string    `json:"action"`
 	LastAt     time.Time `json:"last_at"`
 }
 

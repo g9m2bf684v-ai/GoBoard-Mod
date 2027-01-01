@@ -130,6 +130,17 @@ func buildNodeConfig(server *db.Server, settings *NodeSettings, pushInterval, pu
 			"user_hint_is_mandatory": settings.UserHintIsMandatory,
 		}
 	}
+	// Only emit the Oxrift policy fields when configured. Nil fields must remain
+	// absent so nodes without a policy keep the previous config and ETag.
+	if len(settings.OxriftRouting) > 0 {
+		out.OxriftRouting = settings.OxriftRouting
+	}
+	if len(settings.OxriftMultiplex) > 0 {
+		out.OxriftMultiplex = settings.OxriftMultiplex
+	}
+	if len(settings.OxriftTuic) > 0 {
+		out.OxriftTuic = settings.OxriftTuic
+	}
 	return out, nil
 }
 

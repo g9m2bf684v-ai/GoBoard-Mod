@@ -8,7 +8,7 @@ import (
 )
 
 func (h *Handler) listAuditRules(c *gin.Context) (any, error) {
-	return h.Routes.AuditRules(c.Request.Context())
+	return h.Routes.AuditRulesAll(c.Request.Context())
 }
 
 func (h *Handler) createAuditRule(c *gin.Context) (any, error) {

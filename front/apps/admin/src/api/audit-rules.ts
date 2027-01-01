@@ -1,7 +1,10 @@
 import { client } from "./client"
 
+export type AuditAction = "log" | "block" | "ban"
+
 export interface AuditRuleInput {
   name: string
+  action: AuditAction
   matches: string[]
   all_servers: boolean
   server_ids: number[]

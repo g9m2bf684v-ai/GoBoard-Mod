@@ -32,6 +32,10 @@ type RouteAction string
 const (
 	// RouteBlock 禁止访问并记录审计日志
 	RouteBlock RouteAction = "block"
+	// RouteLog 只记录审计日志，不拦截连接
+	RouteLog RouteAction = "log"
+	// RouteBan 拦截访问并封禁触发规则的用户
+	RouteBan RouteAction = "ban"
 	// RouteDirect 不经过审计和代理出口，直接连接
 	RouteDirect RouteAction = "direct"
 	// RouteDNS 用指定的 DNS 解析
@@ -69,7 +73,7 @@ func (in *RouteRuleInput) normalize() (err error) {
 	dns, outboundID := in.DNS, in.OutboundID
 	in.DNS, in.OutboundID = "", nil
 	switch in.Action {
-	case RouteBlock, RouteDirect:
+	case RouteLog, RouteBlock, RouteBan, RouteDirect:
 	case RouteDNS:
 		if in.DNS, err = normalizeDNS(dns); err != nil {
 			return err
@@ -117,9 +121,9 @@ func (in *RouteRuleInput) normalizeMatches() error {
 			if match == matchAll || !node.MatchesDomain(match) {
 				return httpx.Invalidf("DNS 规则只能匹配域名：%s", match)
 			}
-		case RouteBlock:
+		case RouteLog, RouteBlock, RouteBan:
 			if match == matchAll {
-				return httpx.Invalid("拦截规则不能匹配全部地址")
+				return httpx.Invalid("审计规则不能匹配全部地址")
 			}
 		}
 	}
@@ -298,17 +302,24 @@ func (r *Routes) Rules(ctx context.Context) ([]RouteRule, error) {
 
 // matches 返回作用于该节点的指定动作的规则，每个匹配条件一项。
 func (r *Routes) matches(ctx context.Context, server *db.Server, action RouteAction) ([]nodeRule, error) {
+	return r.matchesActions(ctx, server, action)
+}
+
+// matchesActions returns the matching conditions of every applicable rule whose
+// action is one of actions. Audit rules need all three actions, while soga
+// routes keep requesting a single action.
+func (r *Routes) matchesActions(ctx context.Context, server *db.Server, actions ...RouteAction) ([]nodeRule, error) {
 	rules, err := r.Rules(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := []nodeRule{}
 	for _, rule := range rules {
-		if rule.Action != action || !rule.appliesTo(server) {
+		if !rule.appliesTo(server) || !slices.Contains(actions, rule.Action) {
 			continue
 		}
 		for _, match := range rule.Matches {
-			out = append(out, nodeRule{ID: rule.ID, Rule: match})
+			out = append(out, nodeRule{ID: rule.ID, Rule: match, Action: rule.Action})
 		}
 	}
 	return out, nil
@@ -375,7 +386,7 @@ type nodeOutbound struct {
 	OutboundSettings
 }
 
-// nodeRoutes 返回作用于该节点的规则，不包括从 audit_rules 接口下发的拦截规则。
+// nodeRoutes 返回作用于该节点的规则，不包括从 audit_rules 接口下发的审计规则。
 func (r *Routes) nodeRoutes(ctx context.Context, server *db.Server) ([]nodeRoute, error) {
 	rules, outbounds, err := r.rulesWithOutbounds(ctx)
 	if err != nil {
@@ -388,7 +399,7 @@ func (r *Routes) nodeRoutes(ctx context.Context, server *db.Server) ([]nodeRoute
 		}
 		route := nodeRoute{Name: rule.Name, Action: rule.Action, Rules: rule.Matches}
 		switch rule.Action {
-		case RouteBlock:
+		case RouteLog, RouteBlock, RouteBan:
 			continue
 		case RouteDirect, RouteDNS:
 		case RouteProxy:
@@ -411,7 +422,7 @@ func newSogaConfig(server *db.Server, rules []RouteRule, outbounds map[int64]*Ou
 			continue
 		}
 		switch rule.Action {
-		case RouteBlock:
+		case RouteLog, RouteBlock, RouteBan:
 		case RouteDNS:
 			c.addDNS(&rule)
 		case RouteDirect:
@@ -470,20 +481,44 @@ func (c *sogaConfig) dnsYAML() ([]byte, error) {
 	return out, nil
 }
 
-// AuditRuleInput is the dedicated audit-rule form. Audit rules are block-action
-// route rules; keeping the action fixed prevents a UI mistake from turning an
-// audit block into direct/proxy routing.
+// AuditRuleInput is the dedicated audit-rule form. Only audit actions (log,
+// block, ban) are allowed here; direct/dns/proxy stay in the route-rule API so
+// a UI mistake cannot turn an audit rule into a routing rule.
 type AuditRuleInput struct {
-	Name       string   `json:"name"`
-	Matches    []string `json:"matches"`
-	AllServers bool     `json:"all_servers"`
-	ServerIDs  []int64  `json:"server_ids"`
+	Name       string      `json:"name"`
+	Action     RouteAction `json:"action"`
+	Matches    []string    `json:"matches"`
+	AllServers bool        `json:"all_servers"`
+	ServerIDs  []int64     `json:"server_ids"`
 }
 
 func (in AuditRuleInput) routeInput() RouteRuleInput {
+	action := in.Action
+	if action == "" {
+		action = RouteBlock
+	}
 	return RouteRuleInput{
-		Name: in.Name, Action: RouteBlock, Matches: in.Matches,
+		Name: in.Name, Action: action, Matches: in.Matches,
 		AllServers: in.AllServers, ServerIDs: in.ServerIDs,
+	}
+}
+
+// isAuditAction reports whether an action is an audit rule action. Routing
+// actions (direct, dns, proxy) are not audit rules.
+func isAuditAction(action RouteAction) bool {
+	return action == RouteLog || action == RouteBlock || action == RouteBan
+}
+
+func auditActionRank(action RouteAction) int {
+	switch action {
+	case RouteBan:
+		return 3
+	case RouteBlock:
+		return 2
+	case RouteLog:
+		return 1
+	default:
+		return 0
 	}
 }
 
@@ -502,22 +537,44 @@ func (r *Routes) AuditRules(ctx context.Context) ([]RouteRule, error) {
 	return out, nil
 }
 
+// AuditRulesAll 返回全部审计动作（log、block、ban）供管理端展示。
+// soga 节点使用的 AuditRules 仍然只返回 block。
+func (r *Routes) AuditRulesAll(ctx context.Context) ([]RouteRule, error) {
+	all, err := r.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RouteRule, 0, len(all))
+	for _, rule := range all {
+		if isAuditAction(rule.Action) {
+			out = append(out, rule)
+		}
+	}
+	return out, nil
+}
+
 func (r *Routes) CreateAuditRule(ctx context.Context, in AuditRuleInput) (int64, error) {
+	if in.Action != "" && !isAuditAction(in.Action) {
+		return 0, httpx.Invalid("审计动作只能是 log、block 或 ban")
+	}
 	return r.CreateRule(ctx, in.routeInput())
 }
 
 func (r *Routes) UpdateAuditRule(ctx context.Context, id int64, in AuditRuleInput) error {
+	if in.Action != "" && !isAuditAction(in.Action) {
+		return httpx.Invalid("审计动作只能是 log、block 或 ban")
+	}
 	return r.UpdateRule(ctx, id, in.routeInput())
 }
 
-// DeleteAuditRule deletes a block rule; deleting a non-block rule through this
+// DeleteAuditRule deletes an audit rule; deleting a routing rule through this
 // endpoint is rejected so the audit UI cannot remove routing rules by ID.
 func (r *Routes) DeleteAuditRule(ctx context.Context, id int64) error {
 	rule, err := r.ruleByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if rule.Action != RouteBlock {
+	if !isAuditAction(rule.Action) {
 		return httpx.ErrNotFound
 	}
 	return r.DeleteRule(ctx, id)
@@ -632,6 +689,8 @@ func (r *Routes) v2nodeRoutes(ctx context.Context, server *db.Server) ([]any, er
 			}
 		case RouteDirect:
 			// Direct is the default outbound in v2node.
+		case RouteLog, RouteBan:
+			// Audit actions are delivered through the audit-rules endpoint.
 		}
 	}
 	return out, nil

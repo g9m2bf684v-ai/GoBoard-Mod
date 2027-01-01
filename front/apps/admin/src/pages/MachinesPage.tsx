@@ -1,7 +1,7 @@
 import { Button } from "@goboard/shared/components/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@goboard/shared/components/card"
 import { ConfirmDialog, FormModal, Modal, ModalBody } from "@goboard/shared/components/dialog"
-import { CheckboxField, InputField, SelectField, SwitchField } from "@goboard/shared/components/fields"
+import { CheckboxField, InputField, SelectField, SwitchField, TextareaField } from "@goboard/shared/components/fields"
 import { PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { Badge } from "@goboard/shared/components/status-badge"
@@ -12,13 +12,14 @@ import { useQuery, type Query } from "@goboard/shared/hooks/use-query"
 import { ApiError } from "@goboard/shared/lib/api-client"
 import { t } from "@goboard/shared/lib/i18n"
 import { ArrowDown, ArrowUp, Copy, HardDrive, Plus, RefreshCw, Server, Trash2 } from "lucide-react"
-import { useState } from "react"
+import { useId, useState } from "react"
 
 import { serversApi, type ServerSummary } from "../api/servers"
 import { settingsApi } from "../api/settings"
 import {
   v2nodeApi,
   type CreatedMachine,
+  type JsonObject,
   type Machine,
   type NodeSummary,
 } from "../api/v2node"
@@ -74,6 +75,23 @@ function copyText(text: string) {
     .writeText(text)
     .then(() => Toast.success(t("已复制")))
     .catch(() => Toast.error(t("复制失败")))
+}
+
+// parseJsonObject turns the JSON text controls into objects before submitting.
+// The backend expects JSON objects, not strings containing JSON.
+function parseJsonObject(field: string, text: string): JsonObject | undefined {
+  const value = text.trim()
+  if (value === "") return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    throw new Error(t("{{field}} 不是有效的 JSON", { field }))
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(t("{{field}} 必须是 JSON 对象", { field }))
+  }
+  return parsed as JsonObject
 }
 
 function CodeDialog({
@@ -575,6 +593,11 @@ function NodeForm({
   onClose: () => void
   onDone: () => void
 }) {
+  const hintID = useId()
+  const [protocol, setProtocol] = useState(view?.protocol ?? "")
+  const canMultiplex = protocol === "vless" || protocol === "vmess"
+  const canTuic = protocol === "tuic"
+  const routingDefault = view?.oxrift_routing ? JSON.stringify(view.oxrift_routing, null, 2) : ""
   return (
     <FormModal
       title={view ? t("编辑 v2node 节点") : t("启用 v2node 节点")}
@@ -583,6 +606,11 @@ function NodeForm({
       onSubmit={async (values) => {
         const id = serverID || Number(values.text("server_id"))
         if (!id) throw new Error(t("请选择节点"))
+        const routing = parseJsonObject("oxrift_routing", values.text("oxrift_routing"))
+        const multiplex = canMultiplex
+          ? parseJsonObject("oxrift_multiplex", values.text("oxrift_multiplex"))
+          : undefined
+        const tuic = canTuic ? parseJsonObject("oxrift_tuic", values.text("oxrift_tuic")) : undefined
         await v2nodeApi.saveNodeSettings(id, {
           listen_ip: values.text("listen_ip") || "0.0.0.0",
           trusted_x_forwarded_for: values.list("trusted_x_forwarded_for").map((v) => v.trim()).filter(Boolean),
@@ -599,12 +627,24 @@ function NodeForm({
           user_hint_is_mandatory: values.checked("user_hint_is_mandatory"),
           audit_enable: values.checked("audit_enable"),
           ss2022_mode: values.text("ss2022_mode"),
+          ...(routing ? { oxrift_routing: routing } : {}),
+          ...(multiplex ? { oxrift_multiplex: multiplex } : {}),
+          ...(tuic ? { oxrift_tuic: tuic } : {}),
         })
         onDone()
       }}
     >
       {!view && (
-        <SelectField label={t("节点")} name="server_id" required fieldClassName="sm:col-span-2">
+        <SelectField
+          label={t("节点")}
+          name="server_id"
+          required
+          fieldClassName="sm:col-span-2"
+          onChange={(event) => {
+            const selected = servers.find((server) => String(server.id) === event.target.value)
+            setProtocol(selected?.protocol ?? "")
+          }}
+        >
           <option value="">{t("请选择")}</option>
           {servers.map((server) => (
             <option key={server.id} value={server.id}>
@@ -688,6 +728,68 @@ function NodeForm({
           "兼容模式只影响启用了 v2node 的 SS2022 节点订阅密码；其它 soga/Clash 节点保持不变。"
         )}
       </p>
+      <TextareaField
+        fieldClassName="sm:col-span-2"
+        label={t("Oxrift 路由策略（JSON）")}
+        name="oxrift_routing"
+        className="font-mono text-xs"
+        rows={8}
+        defaultValue={routingDefault}
+        placeholder={`{"schema_version":1,"outbounds":{"direct":{"protocol":"direct"}},"routing":{"default_outbound":"direct"}}`}
+        autoCapitalize="none"
+        spellCheck={false}
+        aria-describedby={`${hintID}-routing`}
+      />
+      <p
+        id={`${hintID}-routing`}
+        className="-mt-1 text-sm wrap-anywhere text-muted-foreground sm:col-span-2"
+      >
+        {t("留空表示不下发该字段。只接受 Oxrift 路由策略对象，不能使用 Xray 旧字段或本地文件。")}
+      </p>
+      {canMultiplex && (
+        <>
+          <InputField
+            fieldClassName="sm:col-span-2"
+            label={t("Oxrift 多路复用（JSON）")}
+            name="oxrift_multiplex"
+            className="font-mono"
+            defaultValue={
+              view?.oxrift_multiplex ? JSON.stringify(view.oxrift_multiplex) : ""
+            }
+            placeholder={`{"enabled":true,"protocols":["h2mux"],"max_streams_per_connection":16}`}
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby={`${hintID}-multiplex`}
+          />
+          <p
+            id={`${hintID}-multiplex`}
+            className="-mt-1 text-sm text-muted-foreground sm:col-span-2"
+          >
+            {t("仅 VLESS / VMess 节点可用。留空表示不下发该字段。")}
+          </p>
+        </>
+      )}
+      {canTuic && (
+        <>
+          <InputField
+            fieldClassName="sm:col-span-2"
+            label={t("Oxrift TUIC 拥塞控制（JSON）")}
+            name="oxrift_tuic"
+            className="font-mono"
+            defaultValue={view?.oxrift_tuic ? JSON.stringify(view.oxrift_tuic) : ""}
+            placeholder={`{"brutal_mbps":100}`}
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby={`${hintID}-tuic`}
+          />
+          <p
+            id={`${hintID}-tuic`}
+            className="-mt-1 text-sm text-muted-foreground sm:col-span-2"
+          >
+            {t("仅 TUIC 节点可用；只接受 {\"brutal_mbps\": 正数} 形式的对象。")}
+          </p>
+        </>
+      )}
     </FormModal>
   )
 }

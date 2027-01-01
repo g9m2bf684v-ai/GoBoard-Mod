@@ -1,6 +1,8 @@
 package v2node
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"goboard/internal/node"
@@ -211,5 +213,37 @@ func TestBuildTrojanConfig(t *testing.T) {
 	ns, ok := got.NetworkSettings.(map[string]any)
 	if !ok || ns["path"] != "/trojan" {
 		t.Fatalf("Trojan network settings = %#v", got.NetworkSettings)
+	}
+}
+
+func TestBuildNodeConfigIncludesOxriftPolicies(t *testing.T) {
+	server := testServer(node.VLess, node.Config{Port: 443, StreamType: node.StreamTCP, TLSType: node.TLS})
+	server.Client.SNI = "v.example.com"
+	routing := json.RawMessage(`{"schema_version":1,"outbounds":{"direct":{"protocol":"direct"}},"routing":{"default_outbound":"direct"}}`)
+	multiplex := json.RawMessage(`{"enabled":true,"protocols":["h2mux"],"max_streams_per_connection":16}`)
+	settings := &NodeSettings{
+		ListenIP: "0.0.0.0", CertMode: "http",
+		OxriftRouting: routing, OxriftMultiplex: multiplex,
+	}
+	got, err := buildNodeConfig(server, settings, 60, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.OxriftRouting) != string(routing) || string(got.OxriftMultiplex) != string(multiplex) {
+		t.Fatalf("oxrift fields = %s / %s", got.OxriftRouting, got.OxriftMultiplex)
+	}
+	if got.OxriftTuic != nil {
+		t.Fatalf("unset oxrift_tuic = %s", got.OxriftTuic)
+	}
+	body, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"oxrift_routing":{`) ||
+		!strings.Contains(string(body), `"oxrift_multiplex":{`) {
+		t.Fatalf("config JSON = %s", body)
+	}
+	if strings.Contains(string(body), `"oxrift_tuic"`) {
+		t.Fatalf("unset oxrift_tuic was serialized: %s", body)
 	}
 }

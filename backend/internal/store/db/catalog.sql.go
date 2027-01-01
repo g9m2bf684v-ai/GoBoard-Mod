@@ -107,7 +107,7 @@ func (q *Queries) DeletePlan(ctx context.Context, id int64) (int64, error) {
 
 const listAuditLogs = `-- name: ListAuditLogs :many
 SELECT audit_log.id, audit_log.user_id, user.email, server.name AS server_name, audit_rule.name AS rule_name,
-       audit_log.count, audit_log.last_at
+       audit_log.count, audit_log.action, audit_log.last_at
 FROM audit_log
 JOIN user ON user.id = audit_log.user_id
 JOIN server ON server.id = audit_log.server_id
@@ -128,6 +128,7 @@ type ListAuditLogsRow struct {
 	ServerName string
 	RuleName   string
 	Count      int32
+	Action     string
 	LastAt     time.Time
 }
 
@@ -147,6 +148,7 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 			&i.ServerName,
 			&i.RuleName,
 			&i.Count,
+			&i.Action,
 			&i.LastAt,
 		); err != nil {
 			return nil, err

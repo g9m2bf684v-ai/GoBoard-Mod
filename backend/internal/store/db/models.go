@@ -33,6 +33,7 @@ type AuditLog struct {
 	RuleID   int64
 	Date     time.Time
 	Count    int32
+	Action   string
 	LastAt   time.Time
 }
 

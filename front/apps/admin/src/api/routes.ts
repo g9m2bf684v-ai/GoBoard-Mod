@@ -1,6 +1,6 @@
 import { client, Resource } from "./client"
 
-export type RouteAction = "block" | "direct" | "dns" | "proxy"
+export type RouteAction = "log" | "block" | "ban" | "direct" | "dns" | "proxy"
 
 export interface RouteRuleInput {
   name: string

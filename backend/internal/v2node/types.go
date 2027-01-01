@@ -5,6 +5,7 @@
 package v2node
 
 import (
+	"encoding/json"
 	"time"
 
 	"goboard/internal/store/db"
@@ -121,26 +122,31 @@ type NodeAuth struct {
 // are intentionally separate from the soga settings so existing soga nodes
 // and subscriptions stay byte-for-byte compatible.
 type NodeSettings struct {
-	ServerID             int64     `json:"-"`
-	MachineID            *int64    `json:"machine_id,omitempty"`
-	ListenIP             string    `json:"listen_ip"`
-	TrustedXForwardedFor []string  `json:"trusted_x_forwarded_for"`
-	CertMode             string    `json:"cert_mode"`
-	CertFile             string    `json:"cert_file"`
-	KeyFile              string    `json:"key_file"`
-	Provider             string    `json:"provider"`
-	DNSEnv               string    `json:"dns_env"`
-	TLSCert              string    `json:"tls_cert,omitempty"`
-	TLSKey               string    `json:"tls_key,omitempty"`
-	RejectUnknownSNI     bool      `json:"reject_unknown_sni"`
-	MTU                  uint16    `json:"mtu"`
-	ServerPortRange      string    `json:"server_port_range"`
-	UserHintIsMandatory  bool      `json:"user_hint_is_mandatory"`
-	AuditEnable          bool      `json:"audit_enable"`
-	SS2022Mode           string    `json:"ss2022_mode"`
-	Sort                 int32     `json:"sort"`
-	CreatedAt            time.Time `json:"created_at,omitempty"`
-	UpdatedAt            time.Time `json:"updated_at,omitempty"`
+	ServerID             int64    `json:"-"`
+	MachineID            *int64   `json:"machine_id,omitempty"`
+	ListenIP             string   `json:"listen_ip"`
+	TrustedXForwardedFor []string `json:"trusted_x_forwarded_for"`
+	CertMode             string   `json:"cert_mode"`
+	CertFile             string   `json:"cert_file"`
+	KeyFile              string   `json:"key_file"`
+	Provider             string   `json:"provider"`
+	DNSEnv               string   `json:"dns_env"`
+	TLSCert              string   `json:"tls_cert,omitempty"`
+	TLSKey               string   `json:"tls_key,omitempty"`
+	RejectUnknownSNI     bool     `json:"reject_unknown_sni"`
+	MTU                  uint16   `json:"mtu"`
+	ServerPortRange      string   `json:"server_port_range"`
+	UserHintIsMandatory  bool     `json:"user_hint_is_mandatory"`
+	AuditEnable          bool     `json:"audit_enable"`
+	SS2022Mode           string   `json:"ss2022_mode"`
+	// OxriftRouting is the v2node 1.4.0 native routing policy (Oxrift v0.0.7).
+	// It is already validated and compacted by normalizeNodeSettings.
+	OxriftRouting   json.RawMessage `json:"oxrift_routing,omitempty"`
+	OxriftMultiplex json.RawMessage `json:"oxrift_multiplex,omitempty"`
+	OxriftTuic      json.RawMessage `json:"oxrift_tuic,omitempty"`
+	Sort            int32           `json:"sort"`
+	CreatedAt       time.Time       `json:"created_at,omitempty"`
+	UpdatedAt       time.Time       `json:"updated_at,omitempty"`
 }
 
 // NodeSummary is a compact list row for selecting v2node-enabled servers.
@@ -170,6 +176,11 @@ type NodeSettingsInput struct {
 	UserHintIsMandatory  bool     `json:"user_hint_is_mandatory"`
 	AuditEnable          bool     `json:"audit_enable"`
 	SS2022Mode           string   `json:"ss2022_mode"`
+	// The three Oxrift documents are sent as JSON objects, never as strings
+	// containing JSON. Empty or null values are stored as NULL.
+	OxriftRouting   json.RawMessage `json:"oxrift_routing,omitempty"`
+	OxriftMultiplex json.RawMessage `json:"oxrift_multiplex,omitempty"`
+	OxriftTuic      json.RawMessage `json:"oxrift_tuic,omitempty"`
 }
 
 // NodeSettingsView is returned by the admin v2node-node endpoints.
@@ -215,6 +226,12 @@ type NodeConfig struct {
 	// BaseConfig and Routes are common to all v2node protocols.
 	BaseConfig BaseConfig `json:"base_config"`
 	Routes     []any      `json:"routes,omitempty"`
+	// Oxrift v0.0.7 native policy fields (v2node 1.4.0). Nil/empty values are
+	// omitted so older nodes and nodes without policies keep the exact old
+	// config and ETag.
+	OxriftRouting   json.RawMessage `json:"oxrift_routing,omitempty"`
+	OxriftMultiplex json.RawMessage `json:"oxrift_multiplex,omitempty"`
+	OxriftTuic      json.RawMessage `json:"oxrift_tuic,omitempty"`
 }
 
 // TLSSettings mirrors v2node's tls_settings object.
@@ -253,7 +270,8 @@ type PortBinding struct {
 }
 
 // AuditRule is the audit rule payload consumed by the v2node core through
-// /api/v1/server/UniProxy/audit. GoBoard currently emits block rules only.
+// /api/v1/server/UniProxy/audit. v2node accepts log, block and ban; soga's
+// audit endpoint keeps receiving block rules only.
 type AuditRule struct {
 	ID     int64    `json:"id"`
 	Action string   `json:"action"`
@@ -270,4 +288,16 @@ type AuditRecord struct {
 	IP      string `json:"ip"`
 	Count   int64  `json:"count"`
 	Time    int64  `json:"time"`
+}
+
+// Metrics is the subset of the v2node host metrics heartbeat the panel can
+// use. The node sends more fields (cpu_cores, network counters, public
+// addresses); they are intentionally not decoded or retained.
+type Metrics struct {
+	CPU       float64 `json:"cpu"`
+	MemUsed   uint64  `json:"mem_used"`
+	MemTotal  uint64  `json:"mem_total"`
+	DiskUsed  uint64  `json:"disk_used"`
+	DiskTotal uint64  `json:"disk_total"`
+	Uptime    uint64  `json:"uptime"`
 }

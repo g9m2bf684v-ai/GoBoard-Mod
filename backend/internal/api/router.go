@@ -180,7 +180,7 @@ func NewWithOptions(ctx context.Context, s *store.Store, jwtSecret []byte, trust
 
 	trafficQueue := &queue.Queue{}
 	nodes := service.NewNodes(s, settings, tracker, routes, trafficQueue)
-	v2node := v2nodesvc.New(s, settings, nodes, tracker)
+	v2node := v2nodesvc.New(s, settings, nodes, tracker, loads)
 
 	scheduler := service.NewScheduler()
 	scheduler.Every(time.Minute, "重置到期流量", func(ctx context.Context) error { return resets.RunDue(ctx, time.Now()) })

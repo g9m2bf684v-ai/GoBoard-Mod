@@ -40,7 +40,13 @@ example `/api/v1/admin`.
   "reject_unknown_sni": false,
   "mtu": 1400,
   "server_port_range": "",
-  "user_hint_is_mandatory": false
+  "user_hint_is_mandatory": false,
+  "audit_enable": false,
+  "oxrift_routing": {
+    "schema_version": 1,
+    "outbounds": {"direct": {"protocol": "direct"}},
+    "routing": {"default_outbound": "direct"}
+  }
 }
 ```
 
@@ -50,6 +56,29 @@ nodes default to `http` when it is omitted. `file` needs both file paths,
 MTU defaults to 1400 and must be 1280–1500. `audit_enable` is accepted; the
 v2node audit endpoint serves the compatible rule/record contract described
 below.
+
+For v2node 1.4.0 (Oxrift v0.0.7), the three optional policy fields
+`oxrift_routing`, `oxrift_multiplex` and `oxrift_tuic` are accepted as JSON
+objects (never as strings containing JSON). Empty or `null` values are stored as
+`NULL` and omitted from API responses. They are validated before saving:
+
+- `oxrift_routing` must be a native Oxrift policy with `schema_version: 1` and
+  only `schema_version`, `outbounds`, `routing`, `dns` and `geodata`. The panel
+  rejects `outbound_groups`, `rule_providers`, `asn_file`, `asn`/`source_asn`,
+  legacy Xray fields, local file paths and secret references. Supported
+  outbounds are direct, reject, SOCKS5, HTTP, Shadowsocks, Trojan, VMess, VLESS,
+  AnyTLS and Hysteria 2, with `server`/`port` required for proxy protocols.
+  Routing outbound/sub-rule, DNS nameserver and `via` references, and a selector
+  using both `users` and `user_ids` are checked. `geodata` only accepts URL
+  sources.
+- `oxrift_multiplex` is only accepted on ordinary VLESS/VMess nodes. Protocols
+  must be non-empty and unique, and `max_streams_per_connection` must be 1–128.
+- `oxrift_tuic` is only accepted on TUIC nodes and must be
+  `{"brutal_mbps": <positive number>}`. Ordinary `congestion_control` remains a
+  separate field.
+
+Rejected policies return a `400` with a validation error; credentials are never
+included in the error text or logs.
 
 The response includes `node_token`. This is
 `hex(HMAC-SHA256(GOBOARD node_key, decimal node_id))`, the same derivation as
@@ -67,7 +96,7 @@ The admin **Machines** page (`/machines`) manages v2node machines and nodes:
   and the configured user site URL (or the current origin);
 - revoke a machine, which invalidates its token and enrollment state;
 - move machines up/down (persisted `node_machine.sort`);
-- enable a server for v2node, edit listen/certificate/DNS/MTU/port/audit settings and copy its `node_token`;
+- enable a server for v2node, edit listen/certificate/DNS/MTU/port/audit settings, edit the Oxrift routing/multiplex/TUIC JSON policies and copy its `node_token`;
 - disable a server's v2node settings; the API refuses while a machine still owns it;
 - reorder enabled v2node nodes (persisted `v2node_node.sort`).
 
@@ -123,6 +152,10 @@ as an invalid core config. The audit rule endpoint remains the source for
 v2node's `audit` rules; GoBoard route `block` rules are also mirrored into the
 route list.
 
+When configured, `/api/v2/server/config` also contains `oxrift_routing`,
+`oxrift_multiplex` and `oxrift_tuic` at the top level. They are omitted when
+unset, and the config `ETag` changes when any of them changes.
+
 ## Node API
 
 | Method | Path |
@@ -171,6 +204,13 @@ The alive list itself is capped at 256 IPs per user.
 {"12": ["1.2.3.4_7", "5.6.7.8_7"]}
 ```
 
+Both config pull endpoints accept an optional `metrics` query parameter
+containing the v2node host-metrics JSON object. GoBoard retains only `cpu`,
+`mem_used`/`mem_total`, `disk_used`/`disk_total` and `uptime`, records them in
+the online tracker and server-load history, and ignores malformed or oversized
+values without failing the config request. Machine metrics apply to every node
+assigned to that machine. The raw value is never logged.
+
 `alivelist` returns the current distinct-IP count per user from GoBoard's
 online tracker. Traffic and alive reports are written through GoBoard's
 existing traffic and online services, so v2node and soga nodes share one
@@ -181,18 +221,20 @@ the v2node endpoint does not add a second accumulator.
 
 `GET /api/v1/server/UniProxy/audit` returns the rule set in the v2node shape
 `{"rules":[{"id":12,"action":"block","match":["domain:bad.example"]}]}`. The
-response carries an `ETag` and supports `If-None-Match` with `304`. GoBoard's
-admin audit rules are block rules only, so the emitted action is always
-`block`; the bundled v2node core can also execute `log` and `ban` when other
-rule sources provide them.
+response carries an `ETag` and supports `If-None-Match` with `304`. GoBoard
+admin audit rules may use `log`, `block` or `ban`; every applicable rule is
+emitted with its own action. Soga's `/audit_rules` endpoint still receives
+`block` rules only.
 
 `POST /api/v1/server/UniProxy/audit` accepts
 `{"records":[{"user_id":2,"rule_id":12,"action":"block","target":"bad.example:443","network":"tcp","ip":"1.2.3.4","count":3,"time":1700000000}]}`.
 Records are validated against the node's users and its current rules, then
 aggregated into the existing daily `audit_log` by user, node, rule and date;
-`count` is added rather than treated as a separate row. Target/network/IP are
-not persisted because the shared soga audit schema has no detail columns.
-Soga's existing `/audit_rules` and `AddAuditEvents` flow is unchanged.
+`count` is added rather than treated as a separate row. The `action` column
+keeps the highest reported rank (`ban` > `block` > `log`) when rows are merged.
+Target/network/IP are not persisted because the shared soga audit schema has no
+detail columns. Soga nodes continue to receive only `block` rules and their
+audit reports remain compatible; the admin audit-log API now returns `action`.
 
 ## Protocol coverage
 

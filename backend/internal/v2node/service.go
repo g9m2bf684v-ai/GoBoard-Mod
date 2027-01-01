@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net/netip"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ type Service struct {
 	settings settingsSource
 	nodes    *service.Nodes
 	tracker  *online.Tracker
+	loads    *service.Loads
 	now      func() time.Time
 
 	usersMu     sync.Mutex
@@ -47,8 +49,12 @@ type Service struct {
 	usersFlight singleflight.Group
 }
 
-func New(s *store.Store, settings *service.SettingsStore, nodes *service.Nodes, tracker *online.Tracker) *Service {
-	return &Service{store: s, settings: settings, nodes: nodes, tracker: tracker, now: time.Now}
+func New(s *store.Store, settings *service.SettingsStore, nodes *service.Nodes, tracker *online.Tracker, loads ...*service.Loads) *Service {
+	out := &Service{store: s, settings: settings, nodes: nodes, tracker: tracker, now: time.Now}
+	if len(loads) > 0 {
+		out.loads = loads[0]
+	}
+	return out
 }
 
 func (s *Service) timeNow() time.Time {
@@ -244,7 +250,35 @@ func (s *Service) ReportAudit(ctx context.Context, server *db.Server, records []
 	}
 	events := make([]service.AuditEvent, len(records))
 	for i, record := range records {
-		events[i] = service.AuditEvent{UserID: record.UserID, AuditID: record.RuleID, Count: record.Count}
+		events[i] = service.AuditEvent{
+			UserID: record.UserID, AuditID: record.RuleID, Count: record.Count,
+			Action: service.RouteAction(strings.ToLower(strings.TrimSpace(record.Action))),
+		}
 	}
 	return s.nodes.AddAuditEvents(ctx, server, events)
+}
+
+// ReportMetrics records the host metrics sent on node and machine config
+// heartbeats. Metrics are best-effort telemetry: a malformed value is ignored
+// by the HTTP handler, not stored as zero and never logged.
+func (s *Service) ReportMetrics(_ context.Context, serverID int64, metrics *Metrics) error {
+	if serverID <= 0 || metrics == nil {
+		return nil
+	}
+	cpu := math.Min(math.Max(metrics.CPU, 0), 100)
+	status := online.Status{
+		CPU:       cpu,
+		MemUsed:   metrics.MemUsed,
+		MemTotal:  metrics.MemTotal,
+		DiskUsed:  metrics.DiskUsed,
+		DiskTotal: metrics.DiskTotal,
+		Uptime:    metrics.Uptime,
+	}
+	if s.tracker != nil {
+		s.tracker.SetStatus(serverID, status)
+	}
+	if s.loads != nil {
+		s.loads.RecordID(serverID, status)
+	}
+	return nil
 }
