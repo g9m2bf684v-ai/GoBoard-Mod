@@ -125,7 +125,7 @@ func (s *Store) CountSessions(ctx context.Context) (int, error) {
 	for _, prefix := range s.prefixes {
 		var cursor uint64
 		for {
-			keys, next, err := scanner.Scan(ctx, cursor, prefix+"USER_SESSIONS_*", 1000).Result()
+			keys, next, err := scanner.Scan(ctx, cursor, sessionBase(prefix)+"*", 1000).Result()
 			if err != nil {
 				return 0, err
 			}
@@ -155,9 +155,19 @@ func (s *Store) Close() error {
 	return s.closer()
 }
 
+// sessionBase 把配置前缀规范成 USER_SESSIONS_<id> 之前的部分。
+// 允许配置完整的 "USER_SESSIONS_" 前缀（兼容某些 fork 的配置示例），
+// 但不会把它重复拼成 USER_SESSIONS_USER_SESSIONS_。
+func sessionBase(prefix string) string {
+	if strings.HasSuffix(prefix, "USER_SESSIONS_") {
+		return prefix
+	}
+	return prefix + "USER_SESSIONS_"
+}
+
 // legacyKey 生成某个用户的会话键。
 func legacyKey(prefix string, userID int64) string {
-	return prefix + "USER_SESSIONS_" + strconv.FormatInt(userID, 10)
+	return sessionBase(prefix) + strconv.FormatInt(userID, 10)
 }
 
 // Lookup 按配置顺序读取会话键。Redis 报错时返回错误，由调用方记录后按未登录处理；

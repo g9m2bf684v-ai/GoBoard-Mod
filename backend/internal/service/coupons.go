@@ -433,6 +433,46 @@ func periodLabel(p billing.Period) httpx.Term {
 // errInvalidCoupon 不区分具体原因，避免透露某个券码是否存在。
 var errInvalidCoupon = httpx.New(http.StatusBadRequest, "invalid_coupon", "优惠券不可用，请检查券码、有效期和适用的套餐与周期")
 
+// Check 校验优惠券但不消耗次数，用于旧 App 的 coupon/check 预检。
+// planID 为 0 时不校验套餐限制；期限限制由调用方根据返回的 periods 再判断。
+func (c *Coupons) Check(ctx context.Context, userID int64, code string, planID int64) (*db.Coupon, error) {
+	code = normalizeCode(code)
+	if !couponCodePattern.MatchString(code) {
+		return nil, errInvalidCoupon
+	}
+	var coupon db.Coupon
+	err := c.store.TxReadCommitted(ctx, func(_ *sql.Tx, q *db.Queries) error {
+		row, err := q.LockCouponByCode(ctx, code)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errInvalidCoupon
+		}
+		if err != nil {
+			return err
+		}
+		coupon = row
+		now := time.Now().UTC()
+		if !coupon.Enabled || coupon.MaxUses != nil && coupon.UsedCount >= *coupon.MaxUses ||
+			coupon.StartsAt != nil && now.Before(*coupon.StartsAt) || coupon.EndsAt != nil && now.After(*coupon.EndsAt) ||
+			planID > 0 && !coupon.PlanIds.Allows(planID) {
+			return errInvalidCoupon
+		}
+		if coupon.MaxPerUser != nil {
+			uses, err := q.CountCouponUses(ctx, db.CountCouponUsesParams{UserID: &userID, CouponID: &coupon.ID})
+			if err != nil {
+				return err
+			}
+			if uses >= int64(*coupon.MaxPerUser) {
+				return errInvalidCoupon
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &coupon, nil
+}
+
 // useCoupon 锁定并校验优惠券，返回按原价减免的金额。用户必须已锁定，因此每人次数不会被并发超用；
 // 优惠券的独占锁保持到事务结束，由 save 增加使用次数。
 func (u *LockedUser) useCoupon(ctx context.Context, q *db.Queries, req OrderRequest, price int64, now time.Time) (*db.Coupon, int64, error) {

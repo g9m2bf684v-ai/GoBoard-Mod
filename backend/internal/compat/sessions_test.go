@@ -140,3 +140,16 @@ func TestOpenStoreWithoutPrefixUsesImportedSessionsOnly(t *testing.T) {
 		t.Fatalf("OpenStore = %v, %v; want nil store without Redis fallback", store, err)
 	}
 }
+
+func TestLookupPrefixAlreadyIncludesUserSessions(t *testing.T) {
+	const guid = "0f8c0e3c-1111-2222-3333-444455556666"
+	raw := sessionFixture(guid, "203.0.113.7", 1700000000, "ClashX")
+	fake := &fakeGetter{vals: map[string]string{"USER_SESSIONS_42": raw}}
+	s := newStoreForTest(fake, []string{"USER_SESSIONS_"})
+	if _, ok, err := s.Lookup(context.Background(), 42, guid); err != nil || !ok {
+		t.Fatalf("Lookup = %v, %v", ok, err)
+	}
+	if len(fake.keys) != 1 || fake.keys[0] != "USER_SESSIONS_42" {
+		t.Fatalf("keys = %v", fake.keys)
+	}
+}

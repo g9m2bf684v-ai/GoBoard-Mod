@@ -30,6 +30,17 @@ func TestV2BoardAPIRoutesAreGated(t *testing.T) {
 		"POST /api/v1/passport/auth/login",
 		"GET /api/v1/guest/comm/config",
 		"GET /api/v1/user/info",
+		"GET /api/v1/user/plan/fetch",
+		"GET /api/v1/user/notice/fetch",
+		"GET /api/v1/user/getSubscribe",
+		"GET /api/v1/user/getStat",
+		"POST /api/v1/user/coupon/check",
+		"GET /api/v1/user/order/fetch",
+		"POST /api/v1/user/order/cancel",
+		"POST /api/v1/user/order/save",
+		"GET /api/v1/user/order/detail",
+		"GET /api/v1/user/order/getPaymentMethod",
+		"POST /api/v1/user/order/checkout",
 		"GET /api/v1/admin/user/fetch",
 	}
 
@@ -53,8 +64,12 @@ func TestV2BoardAPIRoutesAreGated(t *testing.T) {
 		}
 	}
 	// 兼容路由必须保留认证中间件：没有凭据时用户端和管理端都返回原项目的 403。
-	if code := serve(on, http.MethodGet, "/api/v1/user/info"); code != http.StatusForbidden {
-		t.Fatalf("legacy user route without auth status = %d, want 403", code)
+	for _, path := range []string{
+		"/api/v1/user/info", "/api/v1/user/plan/fetch", "/api/v1/user/notice/fetch", "/api/v1/user/getSubscribe",
+	} {
+		if code := serve(on, http.MethodGet, path); code != http.StatusForbidden {
+			t.Fatalf("legacy route %s without auth status = %d, want 403", path, code)
+		}
 	}
 	if code := serve(on, http.MethodGet, "/api/v1/admin/user/fetch"); code != http.StatusForbidden {
 		t.Fatalf("legacy admin route without auth status = %d, want 403", code)

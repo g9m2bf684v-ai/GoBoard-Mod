@@ -1,7 +1,10 @@
 package legacy
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -46,10 +49,27 @@ func resetDay(t *time.Time) any {
 	return days
 }
 
+// legacySubscribeURL 返回旧 App 期望的 /api/v1/client/subscribe?token= 地址。
+// 该路由由 compat.legacy_subscribe 挂载；SiteURL 为空时回退到当前请求域名。
+func legacySubscribeURL(c *gin.Context, siteURL, token string) string {
+	base := strings.TrimSpace(siteURL)
+	if base == "" {
+		scheme := "http"
+		if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		base = scheme + "://" + c.Request.Host
+	}
+	return strings.TrimRight(base, "/") + "/api/v1/client/subscribe?token=" + url.QueryEscape(token)
+}
+
 func (h *Handler) getSubscribe(c *gin.Context) {
 	u := current(c)
 	ctx := c.Request.Context()
 	link := h.subscribeURL(u)
+	if h.Compat.LegacySubscribe {
+		link = legacySubscribeURL(c, h.Settings.Get().Site.SiteURL, u.SubscribeToken)
+	}
 	data := gin.H{
 		"plan_id":          u.PlanID,
 		"token":            u.SubscribeToken,
@@ -198,11 +218,33 @@ func noticeMap(n db.Notice) gin.H {
 		"content":    n.Content,
 		"img_url":    n.ImageUrl,
 		"image_url":  n.ImageUrl,
-		"tags":       n.Tags,
+		"tags":       legacyNoticeTags(n.Tags),
 		"show":       boolInt(n.Visible),
 		"created_at": n.CreatedAt.Unix(),
 		"updated_at": n.UpdatedAt.Unix(),
 	}
+}
+
+// couponCheck 预检优惠券，不消耗次数。成功返回优惠券完整字段，失败返回带
+// message 的错误供 App 直接显示。
+func (h *Handler) couponCheck(c *gin.Context) {
+	in := input(c)
+	code := strings.TrimSpace(text(in, "code"))
+	if code == "" {
+		fail(c, httpx.Invalid("优惠券码不能为空"))
+		return
+	}
+	if h.Coupons == nil {
+		fail(c, httpx.Invalid("优惠券服务不可用"))
+		return
+	}
+	planID, _ := number(in, "plan_id")
+	cp, err := h.Coupons.Check(c.Request.Context(), current(c).ID, code, planID)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, legacyCoupon(*cp))
 }
 
 func (h *Handler) changePassword(c *gin.Context) {
@@ -335,16 +377,56 @@ func (h *Handler) removeActiveSession(c *gin.Context) {
 
 func (h *Handler) orderFetch(c *gin.Context) {
 	u := current(c)
-	rows, total, err := h.Orders.UserOrders(c.Request.Context(), u.ID, "", page(c, 10))
+	in := input(c)
+	status := -1
+	if raw, present := in["status"]; present && raw != nil {
+		n, ok := number(in, "status")
+		if !ok || n < 0 || n > 2 {
+			c.JSON(http.StatusOK, gin.H{"data": []gin.H{}, "total": 0})
+			return
+		}
+		status = int(n)
+	}
+	// V2Board 按 created_at 倒序返回；GoBoard 查询按 id 倒序。多取一些并在
+	// 返回页内按 created_at 重排，保证 App 取的 data.first 是最新订单。
+	rows, total, err := h.Orders.UserOrders(c.Request.Context(), u.ID, "", page(c, 100))
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].ID > rows[j].ID
+		}
+		return rows[i].CreatedAt.After(rows[j].CreatedAt)
+	})
+	if status >= 0 {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if legacyOrderStatus(row.Status) == status {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+		total = int64(len(rows))
 	}
 	items := make([]gin.H, len(rows))
 	for i := range rows {
 		items[i] = legacyOrder(rows[i], u.Email)
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": total})
+}
+
+// orderDetail 返回订单详情。App 会读取 trade_no/total_amount/handling_amount/
+// discount_amount/status/cycle/created_at，并可能读取 plan。
+func (h *Handler) orderDetail(c *gin.Context) {
+	u := current(c)
+	order, err := h.Orders.ByNo(c.Request.Context(), u.ID, text(input(c), "trade_no"))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, legacyOrder(*order, u.Email))
 }
 
 func (h *Handler) orderPaymentMethods(c *gin.Context) {
@@ -361,10 +443,10 @@ func (h *Handler) orderPaymentMethods(c *gin.Context) {
 		out = append(out, gin.H{
 			"id":                   m.ID,
 			"name":                 m.Name,
-			"payment":              m.Gateway,
+			"payment":              legacyGatewayName(m.Payment.Gateway),
 			"icon":                 m.IconUrl,
 			"handling_fee_fixed":   m.FeeFixed,
-			"handling_fee_percent": float64(m.FeeRate) / 100,
+			"handling_fee_percent": fmt.Sprintf("%.2f", float64(m.FeeRate)/100),
 		})
 	}
 	ok(c, out)
@@ -410,13 +492,8 @@ func (h *Handler) orderSave(c *gin.Context) {
 func (h *Handler) orderCheckout(c *gin.Context) {
 	in := input(c)
 	tradeNo := text(in, "trade_no")
-	method, okMethod := number(in, "method")
 	if tradeNo == "" {
 		fail(c, httpx.Invalid("订单不存在"))
-		return
-	}
-	if !okMethod || method <= 0 {
-		fail(c, httpx.Invalid("请选择支付方式"))
 		return
 	}
 	ctx, u := c.Request.Context(), current(c)
@@ -425,12 +502,20 @@ func (h *Handler) orderCheckout(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	if order.Status == billing.OrderCompleted {
+	// GoBoard 在 order/save 时就用余额抵扣；若余额/优惠足以覆盖订单，订单已经
+	// 直接进入 processing（随后异步 completed），不再存在待支付。旧 App 仍会
+	// 调用 checkout 并轮询 order/fetch，这里按 V2Board 的免费订单约定返回成功。
+	if order.Status == billing.OrderCompleted || order.Status == billing.OrderProcessing {
 		c.JSON(http.StatusOK, gin.H{"type": -1, "data": true})
 		return
 	}
 	if order.Status != billing.OrderPending {
 		fail(c, httpx.Invalid("订单不存在或已支付"))
+		return
+	}
+	method, okMethod := number(in, "method")
+	if !okMethod || method <= 0 {
+		fail(c, httpx.Invalid("请选择支付方式"))
 		return
 	}
 	offers, err := h.Payments.Offers(ctx, u.ID, tradeNo)

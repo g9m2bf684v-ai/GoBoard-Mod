@@ -28,6 +28,7 @@ type Handler struct {
 	Telegram      *service.Telegram
 	TelegramBot   *service.TelegramBot
 	Payments      *service.Payments
+	Coupons       *service.Coupons
 	Devices       *device.Service
 	Tracker       *online.Tracker
 	Store         *store.Store
@@ -73,11 +74,13 @@ func (h *Handler) registerV2Board(r *gin.Engine) {
 	u.GET("/telegram/getBotInfo", h.telegramBotInfo)
 	u.GET("/invite/fetch", h.inviteFetch)
 	u.GET("/order/fetch", h.orderFetch)
+	u.GET("/order/detail", h.orderDetail)
 	u.GET("/order/getPaymentMethod", h.orderPaymentMethods)
 	u.POST("/order/save", h.orderSave)
 	u.POST("/order/checkout", h.orderCheckout)
 	u.GET("/order/check", h.orderCheck)
 	u.POST("/order/cancel", h.orderCancel)
+	u.POST("/coupon/check", h.couponCheck)
 	u.POST("/changePassword", h.changePassword)
 	u.POST("/update", h.update)
 	u.GET("/getQuickLoginUrl", h.getQuickLoginURL)

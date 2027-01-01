@@ -47,7 +47,7 @@ GOBOARD_COMPAT_LEGACY_SESSIONS=true
 | `v3board_migration` | `false` | Không chạy bước dọn thiết bị cũ ngay lúc khởi động; giữ trạng thái online/idle trong `v2_user_devices`. |
 | `legacy_sessions` | `false` | Chấp nhận `auth_data` cũ của V2Board/V3Board/Xboard. GoBoard tra `legacy_guid` trong bảng `session` trước; Redis chỉ là fallback khi chưa import session. |
 | `legacy_session_db` | `1` | Redis DB của Laravel cache (`REDIS_CACHE_DB`), dùng cho fallback. |
-| `legacy_session_prefixes` | `[]` | Các phần trước `USER_SESSIONS_`, ví dụ `v2board_database_v2board_cache:`. Có thể bỏ trống khi phiên đã import vào bảng `session`. |
+| `legacy_session_prefixes` | `[]` | Prefix trước `USER_SESSIONS_`, ví dụ `v2board_database_v2board_cache:`. Cũng chấp nhận prefix đầy đủ kết thúc bằng `USER_SESSIONS_`. Có thể bỏ trống khi phiên đã import vào bảng `session`. |
 
 Redis chỉ được kết nối khi `legacy_sessions: true` **và** có
 `legacy_session_prefixes`. Kết nối là **read-only** (chỉ `GET`, `SCAN` và `PING` khi
@@ -87,11 +87,17 @@ các route native của GoBoard luôn yêu cầu JWT GoBoard. Tương tự, `leg
 - `GET /api/v1/guest/comm/config`, `GET /api/v1/user/comm/config`
 - `user`: `info`, `getSubscribe`, `getStat`, `checkLogin`, `changePassword`, `update`,
   `plan/fetch`, `notice/fetch`, `knowledge/fetch`, `knowledge/getCategory`,
-  `invite/fetch`, `order/fetch`, `order/getPaymentMethod`, `order/save`,
-  `order/checkout`, `order/check`, `order/cancel`, `getQuickLoginUrl`,
+  `invite/fetch`, `coupon/check`, `order/fetch`, `order/detail`,
+  `order/getPaymentMethod`, `order/save`, `order/checkout`, `order/check`,
+  `order/cancel`, `getQuickLoginUrl`,
   `getActiveSession`, `removeActiveSession`, `unbindTelegram`, `telegram/getBotInfo`
 - `admin`: `user/fetch`, `user/getUserInfoById`, `plan/fetch`, `order/fetch`,
   `payment/fetch`
+
+Chi tiết mapping response cho App Nextin (XiaoV2Board), đặc biệt `plan.transfer_enable`,
+`plan.content`, `notice.tags`, trạng thái đơn, `coupon/check`, `order/detail`,
+`getPaymentMethod` và `order/checkout` cho đơn free/balance: xem
+[xiaov2board-api.md](xiaov2board-api.md).
 
 Các endpoint cũ khác chưa được ánh xạ sẽ trả 404; App vẫn có thể dùng
 `/api/v1/client/subscribe` khi bật `legacy_subscribe`.
@@ -112,5 +118,7 @@ Các endpoint cũ khác chưa được ánh xạ sẽ trả 404; App vẫn có t
   vẫn cần được quản lý ở phía panel cũ.
 - `server/fetch` (danh sách node theo cấu trúc cũ) chưa được port; App nên tiếp tục
   dùng `subscribe_url` từ `getSubscribe` hoặc link subscribe cũ.
+- API legacy được mount ở root `/api/v1`. Nếu chạy dưới subpath (ví dụ `/custom`), dùng
+  reverse proxy strip prefix và đặt `SiteURL` có path; `subscribe_url` sẽ giữ đúng path.
 - Tạo tài khoản/quên mật khẩu qua App cũ dùng mã email 8 chữ số của GoBoard (V2Board cũ
   dùng 6 chữ số). Nếu App kiểm tra độ dài mã, hãy dùng trang web GoBoard cho bước này.

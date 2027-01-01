@@ -56,7 +56,7 @@ func (s *Store) ExportSessions(ctx context.Context) ([]ExportedSession, error) {
 	for _, prefix := range s.prefixes {
 		var cursor uint64
 		for {
-			keys, next, err := exporter.Scan(ctx, cursor, prefix+"USER_SESSIONS_*", 1000).Result()
+			keys, next, err := exporter.Scan(ctx, cursor, sessionBase(prefix)+"*", 1000).Result()
 			if err != nil {
 				return nil, err
 			}
@@ -113,7 +113,7 @@ func (s *Store) ExportSessions(ctx context.Context) ([]ExportedSession, error) {
 }
 
 func sessionKeyUserID(prefix, key string) (int64, bool) {
-	base := prefix + "USER_SESSIONS_"
+	base := sessionBase(prefix)
 	if !strings.HasPrefix(key, base) {
 		return 0, false
 	}

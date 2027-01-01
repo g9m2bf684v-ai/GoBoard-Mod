@@ -258,7 +258,7 @@ func NewWithOptions(ctx context.Context, s *store.Store, jwtSecret []byte, trust
 		(&legacyapi.Handler{
 			Accounts: accounts, Subscriptions: subscriptions, Orders: orders, Users: users, Settings: settings,
 			Notices: notices, Knowledge: knowledge, Invites: invites, Telegram: telegram, TelegramBot: bot,
-			Payments: payments, Devices: devices, Tracker: tracker, Store: s,
+			Payments: payments, Coupons: coupons, Devices: devices, Tracker: tracker, Store: s,
 			Sessions: opts.Sessions, JWTSecret: jwtSecret, Compat: opts.Compat,
 		}).Register(r)
 	}

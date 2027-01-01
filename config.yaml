@@ -23,6 +23,7 @@ compat:
   # Hai dòng dưới chỉ cần khi còn muốn đọc Redis cũ (chưa import session).
   # legacy_session_db: 1
   # legacy_session_prefixes: ["v2board_database_v2board_cache:"]
+  # Có thể dùng prefix đầy đủ: ["v2board_database_v2board_cache:", "USER_SESSIONS_"]
 
 # Chỉ dùng khi legacy_session_prefixes được đặt. Ghi đè bằng
 # GOBOARD_REDIS_ADDR / GOBOARD_REDIS_PASSWORD nếu cần.

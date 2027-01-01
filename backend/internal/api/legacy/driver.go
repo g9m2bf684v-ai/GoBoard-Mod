@@ -2,7 +2,8 @@
 //
 // 兼容层只复用 GoBoard 的业务服务，不复制鉴权逻辑：用户接口要求用户端 JWT，
 // 管理接口要求管理员 JWT（或 is_admin 账号），并始终执行与原生接口相同的
-// 会话/封禁检查。旧 v3board 登录令牌只有在 Redis 中对应会话仍然存在时才会被接受。
+// 会话/封禁检查。旧 v3board 登录令牌优先按 session.legacy_guid 校验，只有
+// 未导入的会话才会回退到 Redis（legacy_sessions 开启时）。
 package legacy
 
 import (

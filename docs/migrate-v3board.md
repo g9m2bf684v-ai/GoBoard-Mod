@@ -180,7 +180,8 @@ Có thể thay khối YAML trên bằng biến môi trường `GOBOARD_COMPAT_*`
 
 `legacy_sessions: true` là cờ bật xác thực token cũ. `legacy_session_prefixes`
 có thể bỏ trống khi phiên đã nằm trong DB; GoBoard không mở kết nối Redis nếu
-không có prefix. `legacy_session_db` mặc định `1` (Laravel cache). Nếu chưa
+không có prefix. Mỗi phần tử có thể là prefix cache (`v2board_database_v2board_cache:`)
+hoặc prefix đầy đủ kết thúc bằng `USER_SESSIONS_`. `legacy_session_db` mặc định `1` (Laravel cache). Nếu chưa
 import session, phải giữ cả Redis lẫn prefix. Thông tin Redis có thể lấy từ
 `bash backup.sh --dry-run` hoặc `--v3board-env /path/.env`.
 
