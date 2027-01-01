@@ -285,6 +285,9 @@ func (b *Backups) RunDue(now time.Time) error {
 		return nil
 	}
 	due := settings.lastDue(now)
+	if due.IsZero() {
+		return nil
+	}
 	if at := b.attempted.Load(); at != nil && !at.Before(due) && !at.After(now) {
 		return nil
 	}

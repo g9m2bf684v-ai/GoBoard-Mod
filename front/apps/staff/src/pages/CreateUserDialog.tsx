@@ -6,6 +6,7 @@ import { useState } from "react"
 
 import { staffApi, type PlanOption, type StaffCreatedUser } from "../api/staff"
 import { PlanPeriodChoice } from "../plan-period-choice"
+import { ClientModeNote } from "../site-config"
 
 export function CreateUserDialog({
   plans,
@@ -83,6 +84,9 @@ export function CreateUserDialog({
       <p className="text-xs wrap-anywhere text-muted-foreground sm:col-span-2">
         {t("客户归属于你的名下；选择套餐后会立即创建并自动审批首单。")}
       </p>
+      <div className="sm:col-span-2">
+        <ClientModeNote />
+      </div>
     </FormModal>
   )
 }

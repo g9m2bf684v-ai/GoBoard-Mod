@@ -30,7 +30,7 @@ const usage = `用法：
   goboard                         启动服务
   goboard create-admin <邮箱>     创建管理员，或重置已有账号的密码并设为管理员
   goboard backup                  立即备份数据库
-  goboard backup-settings [参数]  查看或修改自动备份时间和 S3 上传
+  goboard backup-settings [参数]  查看或修改自动备份频率（每小时/每天/每周/Cron）和 S3 上传
   goboard restore --file <文件> --yes
                                   先备份当前数据库，再用 .sql.gz 备份覆盖数据库（需先停止服务）
   goboard clear-users [--days 30] [--yes]

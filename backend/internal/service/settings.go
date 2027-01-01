@@ -453,7 +453,7 @@ func defaultSettings() *Settings {
 		LegacyTheme: LegacyThemeSettings{Configs: map[string]map[string]any{}},
 		External:    ExternalSettings{Enabled: true, ScanIntervalSeconds: 15, HealthIntervalSeconds: 15, TimeoutMillis: 3000, MaxConcurrency: 4},
 		Client:      ClientSettings{Downloads: []ClientDownload{}},
-		Backup:      BackupSettings{Time: "03:30", Keep: 7},
+		Backup:      BackupSettings{Schedule: BackupScheduleDaily, IntervalHours: 1, Time: "03:30", Keep: 7},
 	}
 }
 

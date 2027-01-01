@@ -169,8 +169,16 @@ export interface PluginSettings {
 
 export interface BackupSettings {
   enabled: boolean
-  // HH:MM，服务器所在时区
+  // hours=每 N 小时，daily=每天，weekly=每周，cron=自定义
+  schedule: "hours" | "daily" | "weekly" | "cron"
+  // hours 模式的间隔小时数
+  interval_hours: number
+  // weekly 模式的星期，0 为周日
+  weekday: number
+  // HH:MM，服务器所在时区，daily/weekly 使用
   time: string
+  // cron 模式的 5 段表达式
+  cron: string
   keep: number
   upload_enabled: boolean
   endpoint: string

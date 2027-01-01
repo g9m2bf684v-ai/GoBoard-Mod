@@ -6,6 +6,7 @@ import { t } from "@goboard/shared/lib/i18n"
 import { Download } from "lucide-react"
 
 import { approvalSources, type StaffCreatedUser } from "../api/staff"
+import { ClientModeNote } from "../site-config"
 import { copyAllUsers, downloadUsersCSV } from "../users-csv"
 
 export function CreatedUsersDialog({
@@ -30,6 +31,7 @@ export function CreatedUsersDialog({
         <p className="text-sm wrap-anywhere text-muted-foreground">
           {t("以下登录信息只显示一次，请立即保存。")}
         </p>
+        <ClientModeNote />
         <ul className="divide-y rounded-lg border">
           {users.map((user) => (
             <li

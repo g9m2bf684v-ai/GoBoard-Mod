@@ -9,6 +9,7 @@ import { NavLink, Outlet, useNavigate } from "react-router"
 import { auth } from "./api/client"
 import type { SiteConfig } from "./api/site"
 import { navigation } from "./navigation"
+import { ClientOnlyContext } from "./site-config"
 
 export function Layout({ site }: { site?: SiteConfig }) {
   const navigate = useNavigate()
@@ -121,7 +122,9 @@ export function Layout({ site }: { site?: SiteConfig }) {
           <div className="sticky top-20 rounded-xl border bg-background p-2">{nav}</div>
         </aside>
         <main className="min-w-0">
-          <Outlet />
+          <ClientOnlyContext value={!!site?.client_only}>
+            <Outlet />
+          </ClientOnlyContext>
         </main>
       </div>
     </div>

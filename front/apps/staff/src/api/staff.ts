@@ -342,7 +342,9 @@ export const staffApi = {
   resetClientPassword: (pubid: number) =>
     client.post<{ password: string }>(`/clients/${pubid}/password`),
   resetClientSubscription: (pubid: number) =>
-    client.post<{ subscribe_url: string }>(`/clients/${pubid}/reset-subscription`),
+    client.post<{ subscribe_url?: string; client_only?: boolean }>(
+      `/clients/${pubid}/reset-subscription`
+    ),
   setClientBanned: (pubid: number, banned: boolean) =>
     client.post(`/clients/${pubid}/ban`, { banned }),
   setClientNotes: (pubid: number, remarks: string) =>

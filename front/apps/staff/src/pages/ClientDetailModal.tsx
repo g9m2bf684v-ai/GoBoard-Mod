@@ -25,6 +25,7 @@ import {
   type Device,
   type StaffClientStatus,
 } from "../api/staff"
+import { ClientModeNote, useClientOnly } from "../site-config"
 import { CreateOrderDialog } from "./CreateOrderDialog"
 
 const statusMap: Record<StaffClientStatus, "active" | "expired" | "exhausted" | "banned"> = {
@@ -58,6 +59,7 @@ export function ClientDetailModal({
   onClose: () => void
   onChanged: () => void
 }) {
+  const clientOnly = useClientOnly()
   const detail = useQuery((signal) => staffApi.client(pubid, signal), String(pubid))
   const devices = useQuery((signal) => staffApi.devices(pubid, signal), String(pubid))
   const orders = useQuery(
@@ -104,6 +106,7 @@ export function ClientDetailModal({
                     [t("备注"), client.remarks || "—"],
                   ]}
                 />
+                <ClientModeNote />
                 {secret && (
                   <div className="grid gap-2 rounded-lg border bg-muted/30 p-3">
                     <p className="text-sm font-medium">{secret.label}</p>
@@ -115,7 +118,7 @@ export function ClientDetailModal({
                   </div>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  {client.subscribe_url && (
+                  {!clientOnly && client.subscribe_url && (
                     <CopyButton text={client.subscribe_url} label={t("复制订阅地址")} />
                   )}
                   <Button variant="outline" onClick={() => setConfirm("password")}>
@@ -241,7 +244,11 @@ export function ClientDetailModal({
               Toast.success(t("密码已重置"))
             } else if (confirm === "subscription") {
               const result = await staffApi.resetClientSubscription(pubid)
-              setSecret({ label: t("新订阅地址"), value: result.subscribe_url })
+              if (result.subscribe_url) {
+                setSecret({ label: t("新订阅地址"), value: result.subscribe_url })
+              } else {
+                setSecret(undefined)
+              }
               Toast.success(t("订阅凭据已重置"))
             } else {
               await staffApi.setClientBanned(pubid, confirm === "ban")

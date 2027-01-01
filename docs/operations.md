@@ -282,9 +282,14 @@ replaces the current database. Rollback requires `systemctl is-active` after res
 
 ## Automatic and manual backup
 
-The existing backend auto-backup is retained unchanged: default 03:30, default retention
-7, gzip-compressed SQL plus a same-name `.json` sidecar (`goboard-....sql.gz.json`), and optional S3/MinIO upload. Settings
-are stored by the backend and exposed through `goboard backup-settings` and the menu.
+Automatic backups default to daily at 03:30 with retention 7, using the same
+gzip-compressed SQL plus same-name `.json` sidecar (`goboard-....sql.gz.json`) and
+optional S3/MinIO upload. The schedule can be every 1/3/6/12 hours, daily at any
+`HH:MM`, weekly on a chosen weekday and time, or a custom 5-field cron expression;
+invalid cron expressions are rejected before saving. Settings are stored by the
+backend and exposed through `goboard backup-settings` and the menu. Changes saved in
+the admin settings page take effect on the next scheduler tick without a restart;
+changes made from the installer menu restart the service automatically.
 
 Manual backup intentionally uses `mysqldump --single-transaction --routines --triggers`.
 The installer runs the normal backend backup command through a temporary `mysqldump`
@@ -296,6 +301,9 @@ wrapper that adds those options, so the backend still writes the `.sql.gz` file,
 goboard backup
 goboard backup-settings --show
 goboard backup-settings --time 04:00 --keep 14
+goboard backup-settings --schedule hours --interval-hours 3 --keep 14
+goboard backup-settings --schedule weekly --weekday 1 --time 04:00
+goboard backup-settings --schedule cron --cron "0 4 * * *"
 goboard backup-settings --upload-enabled --endpoint https://s3.example.com \
   --region us-east-1 --bucket goboard --prefix backups \
   --access-key AKIA... --secret-key-stdin

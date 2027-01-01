@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -14,6 +15,10 @@ import (
 	"goboard/internal/httpx"
 	"goboard/internal/store/db"
 )
+
+// ErrStaffSubscribeBlocked 是开启“只允许使用客户端”后，员工端获取订阅链接的固定错误。
+var ErrStaffSubscribeBlocked = httpx.New(http.StatusForbidden, "staff_subscribe_blocked",
+	"已开启“只允许使用客户端”，员工后台禁止获取订阅链接")
 
 // StaffClientFilter is the staff portal client filter. Empty Status means all.
 type StaffClientFilter struct {
@@ -29,7 +34,8 @@ type StaffClientDetail struct {
 	Remarks      string     `json:"remarks"`
 	CreatedAt    time.Time  `json:"created_at"`
 	LastOnlineAt *time.Time `json:"last_online_at"`
-	SubscribeURL string     `json:"subscribe_url"`
+	// SubscribeURL 在开启“只允许使用客户端”时为空，并且不输出到 JSON。
+	SubscribeURL string `json:"subscribe_url,omitempty"`
 }
 
 // StaffDashboardStats is the dashboard aggregate for one staff member.
@@ -119,8 +125,34 @@ func (a *Accounts) StaffClientDetail(ctx context.Context, staffID, pubid int64) 
 	if a.settings != nil {
 		settings := a.settings.Get()
 		out.SubscribeURL = cmp.Or(settings.SubscribeURL(out.SubscribeURL), settings.SubscribePath(out.SubscribeURL))
+		// 开启“只允许使用客户端”后，员工端不能再获得订阅链接；管理员全范围视图不受影响。
+		if staffID > 0 && settings.Client.ClientOnlyMode {
+			out.SubscribeURL = ""
+		}
+	} else {
+		// 没有设置时无法把令牌转换成链接，也不能把数据库里的原始令牌返回给员工。
+		out.SubscribeURL = ""
 	}
 	return &out, nil
+}
+
+// StaffClientSubscribeURL 返回员工名下客户的订阅链接。
+// 开启“只允许使用客户端”时固定返回 403，避免员工绕过列表和详情直接取链接。
+func (a *Accounts) StaffClientSubscribeURL(ctx context.Context, staffID, pubid int64) (string, error) {
+	if staffID <= 0 {
+		return "", httpx.ErrUnauthorized
+	}
+	if a.settings != nil && a.settings.Get().Client.ClientOnlyMode {
+		return "", ErrStaffSubscribeBlocked
+	}
+	detail, err := a.StaffClientDetail(ctx, staffID, pubid)
+	if err != nil {
+		return "", err
+	}
+	if detail.SubscribeURL == "" {
+		return "", httpx.ErrNotFound
+	}
+	return detail.SubscribeURL, nil
 }
 
 func staffScopeSQL(staffID int64) string {

@@ -126,10 +126,12 @@ export function Layout() {
           aria-label={t("主导航")}
           className="sticky bottom-0 z-10 grid auto-cols-fr grid-flow-col border-t bg-background pb-[env(safe-area-inset-bottom)] sm:hidden"
         >
-          {primary.map(({ to, label, icon: Icon }) => (
+          {primary.map(({ to, label, mobileLabel, icon: Icon }) => (
             <NavLink key={to} to={to} end={to === "/"} className={tabClass}>
               <Icon className="size-5" aria-hidden />
-              <span className="max-w-full truncate">{t(label)}</span>
+              <span className="max-w-full truncate">
+                {t(mobileLabel ?? label)}
+              </span>
             </NavLink>
           ))}
           {secondary.length > 0 && (

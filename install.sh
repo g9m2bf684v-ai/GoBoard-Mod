@@ -2527,14 +2527,15 @@ MENU
 }
 
 auto_backup_menu() {
-    local choice time keep endpoint region bucket prefix access secret
+    local choice weekday time keep endpoint region bucket prefix access secret freq cron
+    local -a schedule_args
     require_tty
     while true; do
         echo
-        echo "=== 自动备份配置（沿用 GoBoard-Mod 原始调度）==="
+        echo "=== 自动备份配置（每小时 / 每天 / 每周 / 自定义 Cron）==="
         run_goboard backup-settings 2>/dev/null || true
         cat <<'MENU'
-  1) 修改每天备份时间与本地保留份数
+  1) 修改自动备份频率与本地保留份数
   2) 配置 S3 / MinIO 上传
   3) 关闭 S3 上传
   0) 返回
@@ -2542,12 +2543,55 @@ MENU
         read -rp "请选择: " choice </dev/tty || return 0
         case $choice in
             1)
+                weekday=$(run_goboard backup-settings --show 2>/dev/null | sed -n 's/.*"weekday": \([0-9]*\).*/\1/p' | head -n 1)
+                weekday=${weekday:-0}
                 time=$(run_goboard backup-settings --show 2>/dev/null | sed -n 's/.*"time": "\(.*\)".*/\1/p' | head -n 1)
                 time=${time:-03:30}
-                ask time "每天备份时间（HH:MM）" '^([01][0-9]|2[0-3]):[0-5][0-9]$'
                 keep=$(run_goboard backup-settings --show 2>/dev/null | sed -n 's/.*"keep": \([0-9]*\).*/\1/p' | head -n 1)
+                keep=${keep:-7}
                 ask keep "本地保留份数（1-100）" '^[0-9]{1,3}$'
-                run_goboard backup-settings --time "$time" --keep "$keep" >/dev/null || die "保存备份设置失败"
+                while true; do
+                    cat <<'FREQ'
+  选择自动备份频率：
+    1) 每 1 小时（0 * * * *）
+    2) 每 3 小时（0 */3 * * *）
+    3) 每 6 小时（0 */6 * * *）
+    4) 每 12 小时（0 */12 * * *）
+    5) 每天（指定 HH:MM，默认 03:30）
+    6) 每周（指定星期与 HH:MM）
+    7) 自定义 Cron 表达式
+    0) 返回
+FREQ
+                    read -rp "请选择: " freq </dev/tty || return 0
+                    schedule_args=(--keep "$keep")
+                    case $freq in
+                        1) schedule_args+=(--schedule hours --interval-hours 1) ;;
+                        2) schedule_args+=(--schedule hours --interval-hours 3) ;;
+                        3) schedule_args+=(--schedule hours --interval-hours 6) ;;
+                        4) schedule_args+=(--schedule hours --interval-hours 12) ;;
+                        5)
+                            ask time "每天备份时间（HH:MM）" '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                            schedule_args+=(--schedule daily --time "$time")
+                            ;;
+                        6)
+                            echo "星期：0) 周日  1) 周一  2) 周二  3) 周三  4) 周四  5) 周五  6) 周六"
+                            ask weekday "每周备份的星期（0=周日 … 6=周六）" '^[0-6]$'
+                            ask time "每周备份时间（HH:MM）" '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                            schedule_args+=(--schedule weekly --weekday "$weekday" --time "$time")
+                            ;;
+                        7)
+                            ask cron "Cron 表达式（5 段，如 0 3 * * *）" '^[^[:cntrl:]]+$'
+                            schedule_args+=(--schedule cron --cron "$cron")
+                            ;;
+                        0) continue 2 ;;
+                        *) echo "无效选择。" >&2; continue ;;
+                    esac
+                    break
+                done
+                if ! run_goboard backup-settings "${schedule_args[@]}" >/dev/null; then
+                    echo "保存备份计划失败，请检查输入。" >&2
+                    continue
+                fi
                 start_service || die "重启服务失败"
                 echo "已保存并生效。"
                 ;;
@@ -2587,7 +2631,7 @@ backup_menu() {
         echo "=== 数据库备份 ==="
         cat <<'MENU'
   1) 立即手动备份（mysqldump --single-transaction --routines --triggers，校验并打印路径/大小）
-  2) 查看/修改自动备份配置（03:30、保留份数、S3/MinIO、.json 记录）
+  2) 查看/修改自动备份配置（每小时/每天/每周/Cron、保留份数、S3/MinIO、.json 记录）
   3) 列出备份文件
   0) 返回
 MENU
@@ -3745,7 +3789,7 @@ menu() {
         cat <<'MENU'
   1) 更新 GoBoard-Mod 到最新版/指定标签（SHA-256 + 回滚点 + 自动回滚）
   2) 回滚（可选保留当前 DB 或连同 DB 快照）
-  3) 数据库备份（手动/自动 03:30/保留份数/S3/列表）
+  3) 数据库备份（手动/自动计划：每小时/每天/每周/Cron/保留份数/S3/列表）
   4) 数据库导入/恢复 (备份列表/外部路径/V2Board/V3Board/Xboard)
   5) 更新 MySQL 8.0（检查版本 + 备份后升级）
   6) 更新 RabbitMQ（仅已安装）
@@ -3788,7 +3832,7 @@ usage() {
   import [file]          有 file 时恢复 .sql/.sql.gz；无 file 时进入数据导入/恢复菜单
   restore [file]         恢复 .sql/.sql.gz；无 file 时进入数据导入/恢复菜单
   import-xboard          直接运行 Xboard/v2board 导入器
-  backup-settings [参数] 透传给 GoBoard-Mod 的 backup-settings（如 --show/--time/--keep/S3）
+  backup-settings [参数] 透传给 GoBoard-Mod 的 backup-settings（如 --show/--schedule/--cron/--keep/S3）
   status                 状态
   logs [follow]          日志
   lock-status            查看安装菜单锁当前被哪个进程占用

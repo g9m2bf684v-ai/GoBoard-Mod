@@ -11,6 +11,7 @@ import {
   type StaffCreatedUser,
 } from "../api/staff"
 import { PlanPeriodChoice } from "../plan-period-choice"
+import { ClientModeNote } from "../site-config"
 
 export function BatchCreateUsersDialog({
   plans,
@@ -130,6 +131,9 @@ export function BatchCreateUsersDialog({
       <p className="text-xs wrap-anywhere text-muted-foreground sm:col-span-2">
         {t("邮箱由系统随机生成，密码只在生成后显示一次，请立即保存。选择套餐后会立即创建并自动审批首单。")}
       </p>
+      <div className="sm:col-span-2">
+        <ClientModeNote />
+      </div>
     </FormModal>
   )
 }

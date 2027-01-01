@@ -23,6 +23,7 @@ import {
   type StaffCreatedUser,
 } from "../api/staff"
 import { inviteLink } from "../invite-link"
+import { ClientModeNote } from "../site-config"
 import { BatchCreateUsersDialog } from "./BatchCreateUsersDialog"
 import { ClientDetailModal } from "./ClientDetailModal"
 import { CreateUserDialog } from "./CreateUserDialog"
@@ -70,9 +71,12 @@ export function ClientsPage() {
           </Button>
         </div>
       </PageHeader>
-      <p className="mb-4 text-sm text-muted-foreground">
-        {t("仅显示归属于你的客户：通过邀请链接注册或由你创建。")}
-      </p>
+      <div className="mb-4 grid gap-1">
+        <p className="text-sm text-muted-foreground">
+          {t("仅显示归属于你的客户：通过邀请链接注册或由你创建。")}
+        </p>
+        <ClientModeNote />
+      </div>
       <ListFilters
         count={(status ? 1 : 0) + (planID ? 1 : 0)}
         search={

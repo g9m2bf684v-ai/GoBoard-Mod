@@ -21,6 +21,10 @@ import (
 
 type backupSettingsOptions struct {
 	show           bool
+	schedule       string
+	intervalHours  int
+	weekday        int
+	cron           string
 	time           string
 	keep           int
 	uploadEnabled  bool
@@ -36,7 +40,12 @@ type backupSettingsOptions struct {
 
 func bindBackupSettingsFlags(fs *flag.FlagSet, o *backupSettingsOptions) {
 	fs.BoolVar(&o.show, "show", false, "只显示当前备份设置")
-	fs.StringVar(&o.time, "time", "03:30", "每天自动备份的时间 HH:MM")
+	fs.StringVar(&o.schedule, "schedule", "", "自动备份频率: hours|daily|weekly|cron，默认沿用当前设置")
+	fs.IntVar(&o.intervalHours, "interval-hours", 1, "hours 模式的间隔小时数（1-23）")
+	fs.IntVar(&o.intervalHours, "every-hours", 1, "同 --interval-hours")
+	fs.IntVar(&o.weekday, "weekday", 0, "weekly 模式的星期（0=周日，1=周一，…，6=周六）")
+	fs.StringVar(&o.cron, "cron", "", "cron 模式的 5 段表达式，如 \"0 3 * * *\"")
+	fs.StringVar(&o.time, "time", "03:30", "daily/weekly 模式的备份时间 HH:MM")
 	fs.IntVar(&o.keep, "keep", 7, "本地保留的备份份数")
 	fs.BoolVar(&o.uploadEnabled, "upload-enabled", false, "上传到 S3 兼容的对象存储")
 	fs.StringVar(&o.endpoint, "endpoint", "", "对象存储地址，如 https://s3.example.com")
@@ -51,7 +60,7 @@ func bindBackupSettingsFlags(fs *flag.FlagSet, o *backupSettingsOptions) {
 func runBackupSettings(o *backupSettingsOptions, fs *flag.FlagSet) error {
 	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
 	update := false
-	for _, name := range []string{"time", "keep", "upload-enabled", "endpoint", "region", "bucket", "prefix", "access-key", "secret-key", "secret-key-stdin"} {
+	for _, name := range []string{"schedule", "interval-hours", "every-hours", "weekday", "cron", "time", "keep", "upload-enabled", "endpoint", "region", "bucket", "prefix", "access-key", "secret-key", "secret-key-stdin"} {
 		if o.set[name] {
 			update = true
 		}
@@ -73,6 +82,30 @@ func runBackupSettings(o *backupSettingsOptions, fs *flag.FlagSet) error {
 	}
 	if update {
 		raw := map[string]any{}
+		schedule := strings.ToLower(strings.TrimSpace(o.schedule))
+		// 只设置间隔、星期或 Cron 时，自动切换到对应的频率。
+		if schedule == "" {
+			switch {
+			case o.set["interval-hours"] || o.set["every-hours"]:
+				schedule = service.BackupScheduleHours
+			case o.set["weekday"]:
+				schedule = service.BackupScheduleWeekly
+			case o.set["cron"]:
+				schedule = service.BackupScheduleCron
+			}
+		}
+		if schedule != "" {
+			raw["schedule"] = schedule
+		}
+		if o.set["interval-hours"] || o.set["every-hours"] {
+			raw["interval_hours"] = o.intervalHours
+		}
+		if o.set["weekday"] {
+			raw["weekday"] = o.weekday
+		}
+		if o.set["cron"] {
+			raw["cron"] = o.cron
+		}
 		if o.set["time"] {
 			raw["time"] = o.time
 		}

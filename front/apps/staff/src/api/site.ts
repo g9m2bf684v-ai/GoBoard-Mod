@@ -2,6 +2,8 @@ export interface SiteConfig {
   name: string
   description: string
   logo_url: string
+  // 开启后用户端只显示官方客户端下载，员工端也不展示订阅链接
+  client_only: boolean
 }
 
 export async function siteConfig(signal: AbortSignal): Promise<SiteConfig> {

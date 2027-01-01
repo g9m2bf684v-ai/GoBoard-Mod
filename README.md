@@ -16,7 +16,7 @@ A management panel for proxy services. Users buy plans and get their subscriptio
 - **Subscription guard**: merge external Clash YAML subscriptions by plan/group/user, prefix/filter and cache full node lists, plus node UA whitelist rules applied after merge to internal and external nodes. Fetches reject private/reserved addresses and redirects (SSRF); the cache is bounded in memory with no Redis
 - **v2node machines**: admin UI for machine enrollment, revoke/re-enroll, teardown and sort; per-node v2node settings, machine assignment and node token copy
 - **Compatibility & migration**: optional V2Board/V3Board `/api/v1` compatibility routes (including XiaoV2Board/Nextin iOS response/state semantics) and legacy subscription/payment/Telegram paths; `goboard import` migrates V2Board/V3Board/Xboard from a verified `panel-to-goboard-backup` bundle, SQL dump, live DB or Redis, imports old App sessions into the `session` table so users stay logged in after the old Redis is retired, converts settings and basic external nodes, and supports `--dry-run`, duplicate-email policy and post-import counts. Compat flags can be toggled in `config.yaml` or with `GOBOARD_COMPAT_*` in `goboard.env`; Redis is only an optional fallback before sessions are imported
-- **Operations**: one-click GitHub installer with blank-VPS bootstrap (MySQL 8, optional RabbitMQ, Caddy/Nginx + HTTPS), update rollback points (binary + web + database), automatic 03:30 backups with configurable retention and S3/MinIO upload, manual backup, guarded restore/import, MySQL/RabbitMQ/proxy/SSL update checks and a systemd service menu
+- **Operations**: one-click GitHub installer with blank-VPS bootstrap (MySQL 8, optional RabbitMQ, Caddy/Nginx + HTTPS), update rollback points (binary + web + database), schedule-configurable automatic backups (hourly, daily, weekly or custom cron) with configurable retention and S3/MinIO upload, manual backup, guarded restore/import, MySQL/RabbitMQ/proxy/SSL update checks and a systemd service menu
 - **Interface**: works on phones and has a dark mode. The user site is available in English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Vietnamese, Russian and Persian; the admin and staff sites in English, Simplified Chinese and Russian (the admin pages added in this port use Chinese source strings with English/Russian coverage for the new guard/risk/machine controls; older untranslated admin strings fall back to Chinese)
 
 ## Requirements
@@ -95,13 +95,17 @@ point (binary + web + `.env` + database), require the Release SHA-256 and automa
 restore the previous version if the health check fails.
 
 The installer stores the database backup directory at `/usr/local/goboard/backups` by
-default. Automatic backups run daily at 03:30, keep 7 local copies, and can upload to any
-S3-compatible endpoint. All administrator-facing backups are in the admin Backup page;
-the CLI equivalents are:
+default. Automatic backups default to daily at 03:30, keep 7 local copies, and can run
+every 1/3/6/12 hours, on a chosen weekday, or from a custom 5-field cron expression.
+They can upload to any S3-compatible endpoint. All administrator-facing backups are in
+the admin Backup page; the CLI equivalents are:
 
 ```bash
 goboard backup
 goboard backup-settings --time 03:30 --keep 7
+goboard backup-settings --schedule hours --interval-hours 3 --keep 14
+goboard backup-settings --schedule weekly --weekday 1 --time 04:00
+goboard backup-settings --schedule cron --cron "0 4 * * *"
 goboard restore --file /usr/local/goboard/backups/goboard-....sql.gz --yes   # stop the service first
 ```
 

@@ -624,5 +624,11 @@
   "无法生成不重复的邮箱，请稍后重试": "Không thể tạo email duy nhất. Vui lòng thử lại sau",
   "1周": "1 tuần",
   "所属员工": "Nhân viên",
-  "审批人": "Người duyệt"
+  "审批人": "Người duyệt",
+  "已开启“只允许使用客户端”，员工后台禁止获取订阅链接": "Đã bật “Chỉ cho phép sử dụng ứng dụng khách”, cổng nhân viên không được lấy liên kết đăng ký.",
+  "备份计划不正确": "Lịch sao lưu không hợp lệ.",
+  "备份间隔应为 1 到 23 小时": "Khoảng cách sao lưu phải từ 1 đến 23 giờ.",
+  "备份星期不正确": "Thứ trong tuần sao lưu không hợp lệ.",
+  "请填写 Cron 表达式": "Vui lòng nhập biểu thức Cron.",
+  "Cron 表达式不正确": "Biểu thức Cron không hợp lệ."
 }

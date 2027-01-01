@@ -18,6 +18,8 @@ import {
 export interface UserNavItem extends NavItem {
   // 手机底部栏的入口，最多 4 个，其余在“更多”里
   primary?: boolean
+  // 手机底部栏的短标签，避免窄屏截断；不填时使用 label
+  mobileLabel?: string
 }
 
 export interface UserNavGroup extends NavGroup {
@@ -32,9 +34,15 @@ export const navigation: UserNavGroup[] = [
     label: msg("订阅"),
     items: [
       { to: "/plans", label: msg("套餐"), icon: Package, primary: true },
-      { to: "/servers", label: msg("节点"), icon: Server, primary: true },
+      { to: "/servers", label: msg("节点"), icon: Server },
       { to: "/traffic", label: msg("流量明细"), icon: ChartColumn },
-      { to: "/devices", label: msg("设备管理"), icon: Smartphone },
+      {
+        to: "/devices",
+        label: msg("设备管理"),
+        mobileLabel: msg("设备"),
+        icon: Smartphone,
+        primary: true,
+      },
     ],
   },
   {

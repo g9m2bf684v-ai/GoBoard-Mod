@@ -40,8 +40,11 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 
 	private.GET("/dashboard", httpx.Handler(h.dashboard).Gin)
 	private.GET("/users", httpx.Handler(h.listClients).Gin)
+	private.GET("/users/:pubid", httpx.Handler(h.getClient).Gin)
+	private.GET("/users/:pubid/subscribe-url", httpx.Handler(h.getClientSubscribeURL).Gin)
 	private.GET("/clients", httpx.Handler(h.listClients).Gin)
 	private.GET("/clients/:pubid", httpx.Handler(h.getClient).Gin)
+	private.GET("/clients/:pubid/subscribe-url", httpx.Handler(h.getClientSubscribeURL).Gin)
 	private.POST("/clients/:pubid/password", httpx.Handler(h.resetClientPassword).Gin)
 	private.POST("/clients/:pubid/reset-subscription", httpx.Handler(h.resetClientSubscription).Gin)
 	private.POST("/clients/:pubid/ban", httpx.Handler(h.setClientBanned).Gin)
@@ -128,11 +131,41 @@ func (h *Handler) getClient(c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 服务层已经按 client-only 清空；这里再保证员工端不返回任何订阅链接。
+	if h.clientOnly() {
+		detail.SubscribeURL = ""
+	}
 	if h.Tracker != nil {
 		detail.OnlineDevices = h.Tracker.Devices(detail.UserID)
 		detail.AliveIP = detail.OnlineDevices
 	}
 	return detail, nil
+}
+
+func (h *Handler) clientOnly() bool {
+	if h.Settings == nil {
+		return false
+	}
+	settings := h.Settings.Get()
+	return settings != nil && settings.Client.ClientOnlyMode
+}
+
+// getClientSubscribeURL 是员工端获取/复制订阅链接的专用入口。
+// 开启“只允许使用客户端”后固定返回 403；管理员接口不受影响。
+func (h *Handler) getClientSubscribeURL(c *gin.Context) (any, error) {
+	if h.clientOnly() {
+		return nil, service.ErrStaffSubscribeBlocked
+	}
+	pubid, err := parsePubID(c)
+	if err != nil {
+		return nil, err
+	}
+	link, err := h.Accounts.StaffClientSubscribeURL(c.Request.Context(), staffScope(c), pubid)
+	if err != nil {
+		return nil, err
+	}
+	c.Header("Cache-Control", "no-store")
+	return gin.H{"subscribe_url": link}, nil
 }
 
 func parsePubID(c *gin.Context) (int64, error) {
@@ -181,6 +214,10 @@ func (h *Handler) resetClientSubscription(c *gin.Context) (any, error) {
 		return nil, err
 	}
 	c.Header("Cache-Control", "no-store")
+	// 重置凭据本身必须继续可用，但 client-only 模式下不能把新链接交给员工。
+	if h.clientOnly() {
+		return gin.H{"client_only": true}, nil
+	}
 	settings := h.Settings.Get()
 	return gin.H{"subscribe_url": cmp.Or(settings.SubscribeURL(token), settings.SubscribePath(token))}, nil
 }
