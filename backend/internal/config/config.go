@@ -19,8 +19,9 @@ import (
 
 // CompatConfig 是与 V2Board / V3Board 旧客户端和旧面板对接的兼容开关。
 //
-// 默认值全部关闭，缺省时现有安装的行为不变。需要在 config.yaml 的 compat
-// 段中开启；仅当开启 legacy_sessions 时才会连接读取原项目的 Redis。
+// 默认值全部关闭，缺省时现有安装的行为不变。可在 config.yaml 的 compat
+// 段中开启，也可用 GOBOARD_COMPAT_* 环境变量覆盖（环境变量优先）；
+// 仅当开启 legacy_sessions 且配置了 Redis 前缀时才连接读取原项目的 Redis。
 type CompatConfig struct {
 	// V2BoardAPI 挂载原 /api/v1/passport、/api/v1/guest、/api/v1/user 和
 	// /api/v1/admin 兼容路由。用户与管理员仍分别经过 GoBoard 的 JWT/RBAC 校验。
@@ -158,6 +159,9 @@ func (c *Config) loadCompat() error {
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) && !explicit {
+		if err := c.applyCompatEnv(); err != nil {
+			return err
+		}
 		return c.Compat.normalize()
 	}
 	if err != nil {
@@ -188,6 +192,9 @@ func (c *Config) loadCompat() error {
 		if _, set := os.LookupEnv("GOBOARD_REDIS_PASSWORD"); !set && file.Redis.Password != nil {
 			c.Redis.Password = *file.Redis.Password
 		}
+	}
+	if err := c.applyCompatEnv(); err != nil {
+		return err
 	}
 	return c.Compat.normalize()
 }

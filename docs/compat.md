@@ -8,6 +8,35 @@ V2Board/V3Board. Mặc định **tất cả đều tắt**; khi không có file 
 Các cấu hình còn lại (`GOBOARD_DSN`, `GOBOARD_JWT_SECRET`, `GOBOARD_WEB_DIR`, ...)
 vẫn nằm trong `/etc/goboard/goboard.env`. Mẫu đầy đủ ở [`config.yaml`](../config.yaml).
 
+
+## Bật/tắt bằng biến môi trường
+
+Không cần tạo `config.yaml`; có thể thêm các dòng `KEY=value` vào
+`/etc/goboard/goboard.env` rồi restart `goboard`:
+
+```sh
+GOBOARD_COMPAT_V2BOARD_API=true
+GOBOARD_COMPAT_LEGACY_SUBSCRIBE=true
+GOBOARD_COMPAT_LEGACY_CALLBACK=true
+GOBOARD_COMPAT_V3BOARD_MIGRATION=true
+GOBOARD_COMPAT_LEGACY_SESSIONS=true
+
+# Chỉ khi còn dùng Redis fallback (chưa import session):
+# GOBOARD_COMPAT_LEGACY_SESSION_DB=1
+# GOBOARD_COMPAT_LEGACY_SESSION_PREFIXES=v2board_database_v2board_cache:
+# GOBOARD_REDIS_ADDR=127.0.0.1:6379
+# GOBOARD_REDIS_PASSWORD=
+```
+
+- Biến môi trường **ưu tiên hơn** `config.yaml`.
+- Các giá trị `true/false` chấp nhận `true/false/1/0`; biến rỗng được bỏ qua.
+- `GOBOARD_COMPAT_LEGACY_SESSION_PREFIXES` nhận nhiều prefix cách nhau bởi dấu phẩy;
+  đặt rỗng để xoá prefix và tắt Redis fallback.
+- `/etc/goboard/goboard.env` là `EnvironmentFile` của systemd, chỉ nhận `KEY=value`;
+  **không dán khối YAML `compat:`/`redis:` vào file này**. Nếu dùng YAML, đặt ở
+  `/etc/goboard/config.yaml` hoặc `GOBOARD_CONFIG`.
+- Mọi thay đổi cần restart service mới có hiệu lực.
+
 ## 7 cờ
 
 | Cờ | Mặc định | Ý nghĩa |

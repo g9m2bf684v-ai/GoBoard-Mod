@@ -432,6 +432,9 @@ compat:
   # legacy_session_prefixes: ["v2board_database_v2board_cache:"]
 ```
 
+- Có thể thay khối YAML trên bằng các biến `GOBOARD_COMPAT_*` trong
+  `/etc/goboard/goboard.env`; biến môi trường ưu tiên hơn `config.yaml`
+  (xem [compat.md](compat.md)).
 - `legacy_session_prefixes` **có thể bỏ trống** khi session đã import.
 - `legacy_sessions: true` vẫn là cờ bật xác thực token cũ; nếu tắt, token cũ
   bị từ chối dù session row còn.

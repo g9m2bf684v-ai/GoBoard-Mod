@@ -3,6 +3,8 @@
 # Chép file này tới /etc/goboard/config.yaml (hoặc đặt GOBOARD_CONFIG=/đường/dẫn)
 # rồi khởi động lại goboard. Database, JWT secret, WebDir, RabbitMQ vẫn lấy từ
 # /etc/goboard/goboard.env như cũ; file này chỉ đọc hai khối `compat` và `redis`.
+# Có thể bật/tắt compat trực tiếp bằng GOBOARD_COMPAT_* trong goboard.env;
+# biến môi trường sẽ ghi đè giá trị tương ứng trong file này.
 #
 # Đây là cấu hình dùng cho site chuyển đổi từ V3Board. Site mới nên để tất cả false.
 

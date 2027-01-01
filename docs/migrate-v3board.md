@@ -174,6 +174,10 @@ compat:
   # legacy_session_prefixes: ["v2board_database_v2board_cache:"]
 ```
 
+Có thể thay khối YAML trên bằng biến môi trường `GOBOARD_COMPAT_*` trong
+`/etc/goboard/goboard.env` (xem [compat.md](compat.md)); biến môi trường ưu tiên hơn
+`config.yaml`.
+
 `legacy_sessions: true` là cờ bật xác thực token cũ. `legacy_session_prefixes`
 có thể bỏ trống khi phiên đã nằm trong DB; GoBoard không mở kết nối Redis nếu
 không có prefix. `legacy_session_db` mặc định `1` (Laravel cache). Nếu chưa
