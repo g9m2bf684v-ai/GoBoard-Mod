@@ -11,7 +11,6 @@ import {
   FileText,
   LifeBuoy,
   LogOut,
-  MessagesSquare,
   Send,
   TicketPercent,
   X,
@@ -375,11 +374,9 @@ function EzDrawer({
               </a>
             )}
             <div className="ez-drawer-prefs">
-              <p className="ez-drawer-prefs-title">
-                <MessagesSquare aria-hidden className="size-4" />
-                {t("偏好设置")}
-              </p>
-              <Preferences />
+              <div className="ez-drawer-prefs-row">
+                <Preferences />
+              </div>
             </div>
             <Link to="/logout" className="ez-drawer-logout">
               <LogOut aria-hidden />

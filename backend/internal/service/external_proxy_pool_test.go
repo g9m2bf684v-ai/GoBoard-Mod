@@ -329,6 +329,125 @@ func TestProxySubscriptionBodyLimit(t *testing.T) {
 	}
 }
 
+func TestProxySubscriptionAllowsClashUserAgent(t *testing.T) {
+	seenUA := make(chan string, len(proxySubscriptionUserAgents))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenUA <- r.UserAgent()
+		// Emulate a provider that blocks Go's default client identity and only
+		// serves Clash clients.
+		if !strings.Contains(r.UserAgent(), "clash-verge") {
+			http.Error(w, "blocked", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(testVlessLink + "\n" + testTrojanLink + "\n"))
+	}))
+	defer server.Close()
+	s := &ExternalNodes{}
+	nodes, err := s.fetchProxySubscription(context.Background(), server.URL+"/sub?token=clash-secret", true)
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("clash subscription fetch = %d nodes, err=%v", len(nodes), err)
+	}
+	if ua := <-seenUA; ua != "clash-verge/v2.0.0" {
+		t.Fatalf("first request User-Agent = %q", ua)
+	}
+}
+
+func TestProxySubscriptionFallsBackToV2RayNUserAgent(t *testing.T) {
+	var requests atomic.Int32
+	body := base64.StdEncoding.EncodeToString([]byte(testVlessLink + "\n" + testTrojanLink + "\n"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch {
+		case strings.Contains(r.UserAgent(), "clash-verge"):
+			http.Error(w, "blocked", http.StatusForbidden)
+		case strings.Contains(r.UserAgent(), "v2rayN"):
+			_, _ = w.Write([]byte(body))
+		default:
+			http.Error(w, "blocked", http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	s := &ExternalNodes{}
+	nodes, err := s.fetchProxySubscription(context.Background(), server.URL+"/sub", true)
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("fallback subscription fetch = %d nodes, err=%v", len(nodes), err)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("fallback requested %d times, want 2", got)
+	}
+}
+
+func TestProxySubscriptionFallsBackOnUnparseableBody(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if strings.Contains(r.UserAgent(), "clash-verge") {
+			_, _ = w.Write([]byte("<html>not a subscription</html>"))
+			return
+		}
+		if strings.Contains(r.UserAgent(), "v2rayN") {
+			_, _ = w.Write([]byte(testVlessLink + "\n" + testTrojanLink + "\n"))
+			return
+		}
+		http.Error(w, "blocked", http.StatusForbidden)
+	}))
+	defer server.Close()
+	s := &ExternalNodes{}
+	nodes, err := s.fetchProxySubscription(context.Background(), server.URL+"/sub", true)
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("parse fallback = %d nodes, err=%v", len(nodes), err)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("parse fallback requested %d times, want 2", got)
+	}
+}
+
+func TestProxySubscriptionForbiddenReportsStatusAndMasksToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	}))
+	defer server.Close()
+	s := &ExternalNodes{}
+	subURL := server.URL + "/sub?token=super-secret-token"
+	_, fetchErr := s.fetchProxySubscription(context.Background(), subURL, true)
+	if fetchErr == nil || !strings.Contains(fetchErr.Error(), "HTTP 403") {
+		t.Fatalf("forbidden fetch err = %v", fetchErr)
+	}
+	if strings.Contains(fetchErr.Error(), "super-secret-token") || strings.Contains(fetchErr.Error(), "token=") {
+		t.Fatalf("forbidden fetch err leaked token: %v", fetchErr)
+	}
+
+	s.invalidateProxySubscriptions(subURL)
+	result, err := s.TestProxy(context.Background(), ExternalProxyTestInput{
+		ProxyURL: subURL, AllowPrivate: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.OK || !strings.Contains(result.Error, "HTTP 403") {
+		t.Fatalf("test proxy result = %+v", result)
+	}
+	if strings.Contains(result.Error, "super-secret-token") || strings.Contains(result.Error, "token=") {
+		t.Fatalf("test proxy error leaked token: %q", result.Error)
+	}
+	if !strings.Contains(result.Error, "/***") {
+		t.Fatalf("test proxy error did not mask the subscription URL: %q", result.Error)
+	}
+}
+
+func TestProxySubscriptionErrorReasonMasksSecrets(t *testing.T) {
+	raw := errors.New(`Get "https://sub.example.com/sub?token=abc123": dial tcp: lookup sub.example.com: no such host; password=hunter2 uuid=11111111-1111-4111-8111-111111111111`)
+	reason := proxySubscriptionErrorReason(raw)
+	if !strings.Contains(reason, "no such host") {
+		t.Fatalf("reason = %q", reason)
+	}
+	for _, leak := range []string{"abc123", "hunter2", "11111111-1111-4111-8111-111111111111", "token=", "password="} {
+		if strings.Contains(reason, leak) {
+			t.Fatalf("reason leaked %q: %q", leak, reason)
+		}
+	}
+}
+
 func TestProxyPoolResultSerialization(t *testing.T) {
 	result := ExternalProxyTestResult{
 		OK: true, Total: 3, Healthy: 2, Failed: 1, ActiveLabel: "trojan://***@hk01.example.com:443",

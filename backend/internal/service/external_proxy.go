@@ -139,7 +139,10 @@ func ensureExternalURLPublic(ctx context.Context, target *url.URL, allowPrivate 
 		return nil
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(addrs) == 0 {
+	if err != nil {
+		return fmt.Errorf("无法解析目标域名 %s: %w", host, err)
+	}
+	if len(addrs) == 0 {
 		return fmt.Errorf("无法解析目标域名 %s", host)
 	}
 	for _, item := range addrs {

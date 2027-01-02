@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,29 @@ const (
 	proxyCooldownSecond    = 6 * time.Minute
 	proxyCooldownMax       = 10 * time.Minute
 	proxyTestMaxDetails    = 20
+)
+
+// proxySubscriptionUserAgents mimics the clients subscription providers expect.
+// Some providers reject Go's default UA (or a panel-specific UA) with HTTP 403,
+// so requests fall back through common client identities when the first attempt
+// returns 403/404 or a body that cannot be parsed as a subscription.
+var proxySubscriptionUserAgents = []string{
+	"clash-verge/v2.0.0",
+	"v2rayN/6.0",
+	"Shadowrocket/2.2.0",
+}
+
+// proxySubscriptionFetchFailure carries a concise, client-safe failure reason
+// and whether another User-Agent is worth trying.
+type proxySubscriptionFetchFailure struct {
+	reason   string
+	fallback bool
+}
+
+var (
+	proxySubscriptionURLPattern    = regexp.MustCompile(`https?://[^\s"'<>()\[\]{}，；;]+`)
+	proxySubscriptionSecretPattern = regexp.MustCompile(`(?i)\b(token|access_token|password|passwd|pwd|uuid)=([^&\s]+)`)
+	proxySubscriptionUUIDPattern   = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 )
 
 // ProxyPoolItemKind distinguishes a direct proxy/node URI from a subscription
@@ -392,7 +416,7 @@ func (s *ExternalNodes) resolveProxySubscription(ctx context.Context, subURL str
 		nodes, fetchErr := s.fetchProxySubscription(ctx, normalized, allowPrivate)
 		if fetchErr != nil {
 			if cachedOK && now.Before(cached.StaleUntil) {
-				slog.WarnContext(ctx, "获取代理订阅失败，继续使用缓存", "sub", maskProxyURI(normalized), "err", fetchErr)
+				slog.WarnContext(ctx, "获取代理订阅失败，继续使用缓存", "sub", maskProxyURI(normalized), "err", proxySubscriptionErrorReason(fetchErr))
 				return cloneProxyCandidates(cached.Nodes), nil
 			}
 			return nil, fetchErr
@@ -430,53 +454,153 @@ func (s *ExternalNodes) fetchProxySubscription(ctx context.Context, subURL strin
 	if err := ensureExternalURLPublic(ctx, u, allowPrivate); err != nil {
 		return nil, err
 	}
+	reasons := make([]string, 0, len(proxySubscriptionUserAgents))
+	for _, userAgent := range proxySubscriptionUserAgents {
+		nodes, failure, err := s.fetchProxySubscriptionOnce(ctx, subURL, allowPrivate, userAgent)
+		if err != nil {
+			return nil, err
+		}
+		if failure == nil {
+			sourceLabel := maskProxySource(subURL)
+			for i := range nodes {
+				nodes[i].Source = subURL
+				nodes[i].SourceLabel = sourceLabel
+			}
+			if len(nodes) > proxyPoolMaxCandidates {
+				nodes = nodes[:proxyPoolMaxCandidates]
+			}
+			return nodes, nil
+		}
+		reasons = appendProxySubscriptionReason(reasons, failure.reason)
+		if !failure.fallback || ctx.Err() != nil {
+			break
+		}
+	}
+	if len(reasons) == 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("订阅请求失败")
+	}
+	return nil, errors.New(strings.Join(reasons, "；"))
+}
+
+// fetchProxySubscriptionOnce performs one fetch with a specific client
+// User-Agent. Each attempt gets its own 10s timeout, matching the per-request
+// timeout contract, and the response body is capped at 4 MiB.
+func (s *ExternalNodes) fetchProxySubscriptionOnce(ctx context.Context, subURL string, allowPrivate bool, userAgent string) ([]proxyPoolCandidate, *proxySubscriptionFetchFailure, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, proxySubscriptionTimeout)
 	defer cancel()
 	client, err := newExternalProxyHTTPClient(reqCtx, "", proxySubscriptionTimeout, allowPrivate, allowPrivate)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, subURL, nil)
 	if err != nil {
-		return nil, errors.New("订阅请求创建失败")
+		return nil, nil, errors.New("订阅请求创建失败")
 	}
-	req.Header.Set("Accept", "text/yaml, text/plain, */*")
-	req.Header.Set("User-Agent", "GoBoard-ProxyPool/1.0")
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("User-Agent", userAgent)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, sanitizeExternalHTTPError(err)
+		return nil, &proxySubscriptionFetchFailure{
+			reason: proxySubscriptionNetworkErrorReason(err),
+		}, nil
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return nil, fmt.Errorf("订阅服务器返回 HTTP %d", resp.StatusCode)
+		return nil, &proxySubscriptionFetchFailure{
+			reason:   fmt.Sprintf("HTTP %d", resp.StatusCode),
+			fallback: resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound,
+		}, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, proxySubscriptionMaxBody+1))
 	if err != nil {
-		return nil, errors.New("读取代理订阅失败")
+		return nil, &proxySubscriptionFetchFailure{
+			reason: "read body: " + proxySubscriptionNetworkErrorReason(err),
+		}, nil
 	}
 	if len(body) > proxySubscriptionMaxBody {
-		return nil, errors.New("代理订阅内容超过 4 MiB")
+		return nil, &proxySubscriptionFetchFailure{reason: "response body exceeds 4 MiB"}, nil
 	}
 	nodes, err := parseProxySubscription(body)
 	if err != nil {
-		return nil, err
+		return nil, &proxySubscriptionFetchFailure{
+			reason:   proxySubscriptionErrorReason(err),
+			fallback: true,
+		}, nil
 	}
-	sourceLabel := maskProxySource(subURL)
-	for i := range nodes {
-		nodes[i].Source = subURL
-		nodes[i].SourceLabel = sourceLabel
+	return nodes, nil, nil
+}
+
+func appendProxySubscriptionReason(reasons []string, reason string) []string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return reasons
 	}
-	if len(nodes) > proxyPoolMaxCandidates {
-		nodes = nodes[:proxyPoolMaxCandidates]
+	for _, existing := range reasons {
+		if existing == reason {
+			return reasons
+		}
 	}
-	return nodes, nil
+	return append(reasons, reason)
+}
+
+// proxySubscriptionNetworkErrorReason reduces transport failures to a short,
+// secret-free label while keeping the useful failure class for the UI.
+func proxySubscriptionNetworkErrorReason(err error) string {
+	if err == nil {
+		return "unknown error"
+	}
+	err = sanitizeExternalHTTPError(err)
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		if strings.Contains(strings.ToLower(err.Error()), "tls handshake") {
+			return "TLS handshake timeout"
+		}
+		return "timeout"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		return "no such host"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "EOF"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	return proxySubscriptionErrorReason(err)
+}
+
+// proxySubscriptionErrorReason returns an error detail that is safe to show to
+// the client and write to logs: URLs are masked and token/password/UUID values
+// are scrubbed.
+func proxySubscriptionErrorReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := truncateExternalError(sanitizeExternalHTTPError(err))
+	if text == "" {
+		return "unknown error"
+	}
+	text = proxySubscriptionURLPattern.ReplaceAllStringFunc(text, maskProxyURI)
+	text = proxySubscriptionSecretPattern.ReplaceAllString(text, "***")
+	text = proxySubscriptionUUIDPattern.ReplaceAllString(text, "***")
+	if strings.TrimSpace(text) == "" {
+		return "unknown error"
+	}
+	return text
 }
 
 func parseProxySubscription(body []byte) ([]proxyPoolCandidate, error) {
 	text := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
 	if text == "" {
-		return nil, errors.New("代理订阅内容为空")
+		return nil, errors.New("parse failed: empty response")
 	}
 	if nodes, err := parseSubscriptionURIList(text); err == nil && len(nodes) > 0 {
 		return nodes, nil
@@ -493,7 +617,7 @@ func parseProxySubscription(body []byte) ([]proxyPoolCandidate, error) {
 	if nodes, err := parseSubscriptionClash(body); err == nil && len(nodes) > 0 {
 		return nodes, nil
 	}
-	return nil, errors.New("代理订阅中没有可用节点")
+	return nil, errors.New("parse failed: unsupported format")
 }
 
 func parseSubscriptionURIList(text string) ([]proxyPoolCandidate, error) {
@@ -586,7 +710,7 @@ func (s *ExternalNodes) proxyPoolCandidates(ctx context.Context, poolText string
 		if item.Kind == ProxyPoolSubscription {
 			nodes, err := s.resolveProxySubscription(ctx, item.Value, allowPrivate, force)
 			if err != nil {
-				warnings = append(warnings, "获取代理订阅失败："+maskProxyURI(item.Value))
+				warnings = append(warnings, "获取代理订阅失败："+maskProxyURI(item.Value)+"（"+proxySubscriptionErrorReason(err)+"）")
 				continue
 			}
 			add(nodes...)
