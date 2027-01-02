@@ -40,10 +40,16 @@ export class ApiError extends Error {
 export class ApiClient {
   private readonly basePath: string
   private readonly tokens: TokenStore
+  private readonly defaultHeaders: HeadersInit | undefined
 
-  constructor(basePath: string, tokens: TokenStore) {
+  constructor(
+    basePath: string,
+    tokens: TokenStore,
+    defaultHeaders?: HeadersInit
+  ) {
     this.basePath = basePath
     this.tokens = tokens
+    this.defaultHeaders = defaultHeaders
   }
 
   get<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -142,7 +148,10 @@ export class ApiClient {
 
   private async fetch(path: string, init: RequestInit): Promise<Response> {
     const token = this.tokens.get()
-    const headers = new Headers(init.headers)
+    const headers = new Headers(this.defaultHeaders)
+    for (const [name, value] of new Headers(init.headers)) {
+      headers.set(name, value)
+    }
     headers.set("Accept-Language", I18n.language)
     if (token) headers.set("Authorization", `Bearer ${token}`)
 

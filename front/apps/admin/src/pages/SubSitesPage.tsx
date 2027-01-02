@@ -97,7 +97,7 @@ export function SubSitesPage() {
                 long: true,
                 cell: (site) => (
                   <a
-                    href={`https://${site.domain}/`}
+                    href={`https://${site.domain}/${site.staff_path}/`}
                     target="_blank"
                     rel="noreferrer"
                     className="text-primary hover:underline"
@@ -110,7 +110,7 @@ export function SubSitesPage() {
                 header: t("员工后台路径"),
                 cell: (site) => (
                   <a
-                    href={`/${site.staff_path}/`}
+                    href={`https://${site.domain}/${site.staff_path}/`}
                     target="_blank"
                     rel="noreferrer"
                     className="text-primary hover:underline"

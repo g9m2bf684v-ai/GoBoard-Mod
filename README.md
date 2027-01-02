@@ -6,7 +6,7 @@ A management panel for proxy services. Users buy plans and get their subscriptio
 
 ## Features
 
-- **Three sites**: user site, randomly-pathed admin site (optionally a separate domain), and a separate `/staff` staff site. Staff only see clients whose `inviter_id` is their own account; admins and other staff are excluded by construction
+- **Three sites**: user site, randomly-pathed admin site (optionally a separate domain), and a staff site under each dealer's configured `staff_path` (`/staff` default only when no dealer sub-site exists). Staff only see clients whose `inviter_id` is their own account; admins and other staff are excluded by construction
 - **Protocols**: VMess, VLESS, Trojan, Shadowsocks, Hysteria 2, AnyTLS, Mieru and SOCKS5, with REALITY, child nodes, time-based traffic rates and route rules
 - **11 subscription formats**: share links, Clash Meta, Clash, Stash, sing-box, Shadowrocket, Quantumult X, Loon, Surge, Surfboard and SIP008, with editable templates
 - **Sales**: plans, orders, coupons, gift cards, referral commissions and withdrawals

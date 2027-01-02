@@ -2,10 +2,13 @@
 
 ## Staff role
 
-`user.is_staff` is the staff flag added by migration `00066_staff.sql`. A staff account
-signs in at `/staff/` and uses `/api/v1/staff`; the staff token cannot authenticate
-against `/api/v1/admin`, and admin/user tokens cannot authenticate against the staff
-API. Admin users can enable the staff flag from **Users → edit → 员工**.
+`user.is_staff` is the staff flag added by migration `00066_staff.sql`. Staff consoles
+are served only under the configured `staff_path` (`/{staff_path}/...`); `/`, `/login`,
+`/dashboard` and any other path without that prefix return `404`. When no dealer
+sub-site exists, the built-in `/staff/` path remains as the default fallback. The staff
+token cannot authenticate against `/api/v1/admin`, and admin/user tokens cannot
+authenticate against the staff API. Admin users can enable the staff flag from
+**Users → edit → 员工** and configure each dealer's `staff_path` in **Sub-sites**.
 
 The staff client scope is a hard SQL condition:
 
@@ -52,6 +55,13 @@ POST   /api/v1/staff/tickets/:id/close
 GET    /api/v1/staff/sub-sites
 ```
 
+Every staff API request, including `auth/login`, must carry
+`X-Staff-Path: {staff_path}` for the active mount. A missing, malformed or mismatched
+path (or a dealer host owned by another staff account) returns `404`. The staff SPA
+derives this header and its router basename from the asset mount injected by the
+backend, so redirects after logout or an expired session stay under
+`/{staff_path}/login`.
+
 Every client, order, ticket and device query re-applies the hard `inviter_id` scope and
 excludes administrator/staff rows in SQL. A resource outside that scope returns `404`
 (not `403` with an existence hint), including client detail, password/UUID reset, ban,
@@ -59,13 +69,15 @@ notes and ticket replies. The commission list additionally excludes buyers whose
 is an administrator, another staff member or deleted. Staff responses never include
 password hashes, node keys, payment credentials or the Cloudflare API token.
 
-Staff sub-sites serve only the staff SPA on their domain. Invite links are therefore
-generated against the main user site (`site_url`) so they do not point at a staff-only
-host.
+Staff sub-sites serve only the staff SPA on their domain, and only under their
+`staff_path`; a dealer host no longer exposes a root `/login`. Invite links are
+therefore generated against the main user site (`site_url`) so they do not point at a
+staff-only host.
 
 The Staff page is served only on the normal site host (not the admin-only host) and is
 separate from the admin path. `apiPaths` reserves `staff`, so the subscription path
-cannot claim it.
+cannot claim it. When at least one dealer sub-site is enabled, the built-in `/staff/`
+fallback is disabled to prevent bypassing a dealer's configured path.
 
 ## External Clash merge
 

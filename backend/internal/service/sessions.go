@@ -31,6 +31,7 @@ type Client struct {
 // Session 是新建立的会话的凭据。
 type Session struct {
 	ID        int64     `json:"-"`
+	UserID    int64     `json:"-"`
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -88,7 +89,7 @@ func (a *Accounts) createSession(ctx context.Context, q *db.Queries, aud auth.Au
 		return nil, err
 	}
 	token, err := a.tokens.Issue(aud, auth.Claims{AccountID: userID, SessionID: id, Version: version, ExpiresAt: expiresAt})
-	return &Session{ID: id, Token: token, ExpiresAt: expiresAt}, err
+	return &Session{ID: id, UserID: userID, Token: token, ExpiresAt: expiresAt}, err
 }
 
 // Actor 是发起操作的会话。

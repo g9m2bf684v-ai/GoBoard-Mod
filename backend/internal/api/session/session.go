@@ -71,6 +71,17 @@ func Current(c *gin.Context) *db.User {
 	return c.MustGet(userKey).(*db.User)
 }
 
+// CurrentOrNil returns the authenticated user, or nil when the request has not
+// passed Require yet. Guards use it to fail closed without panicking.
+func CurrentOrNil(c *gin.Context) *db.User {
+	value, ok := c.Get(userKey)
+	if !ok {
+		return nil
+	}
+	user, _ := value.(*db.User)
+	return user
+}
+
 // CurrentID 返回当前会话的编号，只能在 Require 保护的处理函数里调用。
 func CurrentID(c *gin.Context) int64 { return c.GetInt64(sessionKey) }
 

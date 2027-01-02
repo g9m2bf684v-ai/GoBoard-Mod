@@ -68,6 +68,16 @@ type SubSiteView struct {
 
 var staffPathPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{2,31}$`)
 
+// canonicalStaffPath normalizes a staff path from a URL segment or request
+// header. Empty or invalid values return "".
+func canonicalStaffPath(raw string) string {
+	p := strings.ToLower(strings.Trim(strings.TrimSpace(raw), "/"))
+	if !staffPathPattern.MatchString(p) {
+		return ""
+	}
+	return p
+}
+
 // SubSites manages dealer sub-sites and the enabled domain/path routes served by
 // the web layer. Routes are cached in memory and refreshed after every admin
 // mutation plus every minute from the scheduler, so it needs no Redis.
@@ -80,9 +90,15 @@ type SubSites struct {
 }
 
 type subSiteRoute struct {
+	StaffID   int64
 	Domain    string
 	StaffPath string
 }
+
+// defaultStaffSitePath is the built-in /staff mount used only when no enabled
+// dealer sub-site exists. It mirrors the default global staff_path fallback in
+// the reference youyiboard staff console.
+const defaultStaffSitePath = "staff"
 
 func NewSubSites(s *store.Store, settings *SettingsStore) (*SubSites, error) {
 	sub := &SubSites{store: s, settings: settings}
@@ -94,7 +110,7 @@ func NewSubSites(s *store.Store, settings *SettingsStore) (*SubSites, error) {
 
 // Reload rebuilds the in-memory enabled route snapshot.
 func (s *SubSites) Reload(ctx context.Context) error {
-	rows, err := s.store.DB.QueryContext(ctx, `SELECT domain, staff_path FROM staff_site WHERE enabled ORDER BY id`)
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT staff_id, domain, staff_path FROM staff_site WHERE enabled ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -102,7 +118,7 @@ func (s *SubSites) Reload(ctx context.Context) error {
 	routes := []subSiteRoute{}
 	for rows.Next() {
 		var route subSiteRoute
-		if err := rows.Scan(&route.Domain, &route.StaffPath); err != nil {
+		if err := rows.Scan(&route.StaffID, &route.Domain, &route.StaffPath); err != nil {
 			return err
 		}
 		routes = append(routes, route)
@@ -116,9 +132,10 @@ func (s *SubSites) Reload(ctx context.Context) error {
 	return nil
 }
 
-// StaffMount returns the staff-app mount for this request, or ok=false. A host
-// that matches an enabled sub-site serves the staff SPA at the root; a first path
-// segment matching a sub-site staff_path serves it under that path on any host.
+// StaffMount returns the staff-app mount for this request, or ok=false.
+// A configured staff_path is always required: a dealer host never becomes a
+// root mount. On a dealer host only that sub-site's own path is accepted; on
+// other hosts any configured dealer staff_path can be used as a mount.
 func (s *SubSites) StaffMount(host, first string) (string, bool) {
 	if s == nil {
 		return "", false
@@ -128,21 +145,132 @@ func (s *SubSites) StaffMount(host, first string) (string, bool) {
 		return "", false
 	}
 	host = normalizeHost(host)
-	first = strings.ToLower(strings.Trim(first, "/"))
+	path := canonicalStaffPath(first)
+	if path == "" {
+		return "", false
+	}
+	hostMatched := false
 	for _, route := range *snapshot {
 		if route.Domain != "" && route.Domain == host {
-			if first != "" && first == route.StaffPath {
-				return "/" + first, true
+			hostMatched = true
+			if canonicalStaffPath(route.StaffPath) == path {
+				return "/" + path, true
 			}
-			return "/", true
 		}
 	}
+	if hostMatched {
+		return "", false
+	}
 	for _, route := range *snapshot {
-		if first != "" && first == route.StaffPath {
-			return "/" + first, true
+		if canonicalStaffPath(route.StaffPath) == path {
+			return "/" + path, true
 		}
 	}
 	return "", false
+}
+
+// HasStaffSites reports whether any enabled dealer sub-site exists. When true,
+// the old built-in /staff fallback is disabled so only configured staff_path
+// routes can reach a staff console.
+func (s *SubSites) HasStaffSites() bool {
+	if s == nil {
+		return false
+	}
+	snapshot := s.routes.Load()
+	return snapshot != nil && len(*snapshot) > 0
+}
+
+// StaffHostOwner returns the enabled sub-site owner for host, if any.
+func (s *SubSites) StaffHostOwner(host string) (int64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	snapshot := s.routes.Load()
+	if snapshot == nil {
+		return 0, false
+	}
+	host = normalizeHost(host)
+	for _, route := range *snapshot {
+		if route.Domain != "" && route.Domain == host {
+			return route.StaffID, true
+		}
+	}
+	return 0, false
+}
+
+// StaffPathForAccount returns the enabled sub-site staff_path owned by a
+// staff account. It is false when the account has no enabled sub-site or the
+// stored path is invalid/empty.
+func (s *SubSites) StaffPathForAccount(staffID int64) (string, string, bool) {
+	if s == nil || staffID <= 0 {
+		return "", "", false
+	}
+	snapshot := s.routes.Load()
+	if snapshot == nil {
+		return "", "", false
+	}
+	for _, route := range *snapshot {
+		if route.StaffID != staffID {
+			continue
+		}
+		path := canonicalStaffPath(route.StaffPath)
+		if path == "" {
+			return "", route.Domain, false
+		}
+		return path, route.Domain, true
+	}
+	return "", "", false
+}
+
+// StaffAccess validates the X-Staff-Path value (or equivalent path segment)
+// for an unauthenticated staff request. It returns the canonical path.
+func (s *SubSites) StaffAccess(host, rawPath string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	path := canonicalStaffPath(rawPath)
+	if path == "" {
+		return "", false
+	}
+	if _, staffHost := s.StaffHostOwner(host); staffHost {
+		mount, ok := s.StaffMount(host, path)
+		if !ok {
+			return "", false
+		}
+		return strings.TrimPrefix(mount, "/"), true
+	}
+	if !s.HasStaffSites() {
+		if path == defaultStaffSitePath {
+			return path, true
+		}
+		return "", false
+	}
+	mount, ok := s.StaffMount(host, path)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimPrefix(mount, "/"), true
+}
+
+// StaffAccountAccess additionally verifies that an authenticated staff account
+// owns the requested path and, when the request comes from a dealer host, that
+// the host belongs to that same account.
+func (s *SubSites) StaffAccountAccess(staffID int64, host, rawPath string) bool {
+	if s == nil || staffID <= 0 {
+		return false
+	}
+	path := canonicalStaffPath(rawPath)
+	if path == "" {
+		return false
+	}
+	if owner, ok := s.StaffHostOwner(host); ok && owner != staffID {
+		return false
+	}
+	if s.HasStaffSites() {
+		want, _, ok := s.StaffPathForAccount(staffID)
+		return ok && want == path
+	}
+	return path == defaultStaffSitePath
 }
 
 func normalizeHost(host string) string {
@@ -151,7 +279,7 @@ func normalizeHost(host string) string {
 		host = h
 	}
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-	return strings.ToLower(host)
+	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
 // StaffSubSite is the staff-facing sub-site view. It intentionally omits the
@@ -263,8 +391,8 @@ func normalizeSubSiteDomain(settings *Settings, raw string) (string, error) {
 // normalizeSubSiteStaffPath validates the custom staff mount path. It must not
 // shadow the admin path, subscribe path, API paths, or user-site pages.
 func normalizeSubSiteStaffPath(settings *Settings, raw string) (string, error) {
-	staffPath := strings.ToLower(strings.Trim(strings.TrimSpace(raw), "/"))
-	if !staffPathPattern.MatchString(staffPath) {
+	staffPath := canonicalStaffPath(raw)
+	if staffPath == "" {
 		return "", httpx.Invalid("员工后台路径应为 3 到 32 位字母、数字、下划线或连字符")
 	}
 	if reservedPath(staffPath) || staffPath == strings.ToLower(settings.Subscribe.Path) ||

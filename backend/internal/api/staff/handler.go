@@ -33,8 +33,9 @@ type Handler struct {
 
 func (h *Handler) Register(r *gin.RouterGroup) {
 	s := &session.Handler{Audience: auth.AudienceStaff, Accounts: h.Accounts}
-	r.POST("/auth/login", httpx.Handler(s.Login).Gin)
-	private := r.Group("", s.Require)
+	guarded := r.Group("", h.staffPathGuard())
+	guarded.POST("/auth/login", httpx.Handler(h.login).Gin)
+	private := guarded.Group("", s.Require, h.staffAccountGuard())
 	private.GET("/profile", httpx.Handler(s.Profile).Gin)
 	s.Register(private)
 
@@ -73,6 +74,63 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.POST("/tickets/:id/reply", httpx.Handler(h.replyTicket).Gin)
 	private.POST("/tickets/:id/close", httpx.Handler(h.closeTicket).Gin)
 	private.GET("/sub-sites", httpx.Handler(h.listSubSites).Gin)
+}
+
+// login authenticates the staff account and then verifies that the account
+// owns the requested staff_path. A session created for a mismatched path is
+// revoked immediately instead of being returned to the client.
+func (h *Handler) login(c *gin.Context) (any, error) {
+	req, err := httpx.Bind[struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}](c)
+	if err != nil {
+		return nil, err
+	}
+	result, err := h.Accounts.Login(c.Request.Context(), auth.AudienceStaff,
+		req.Email, req.Password, session.ClientOf(c))
+	if err != nil {
+		return nil, err
+	}
+	if h.SubSites == nil ||
+		!h.SubSites.StaffAccountAccess(result.UserID, c.Request.Host, c.GetHeader("X-Staff-Path")) {
+		_ = h.Accounts.Logout(c.Request.Context(), auth.AudienceStaff, result.UserID, result.ID)
+		return nil, httpx.ErrNotFound
+	}
+	return result, nil
+}
+
+// staffPathGuard requires every staff API request (including login) to carry
+// the X-Staff-Path header matching an enabled staff_path for the request host.
+// Missing or mismatched paths are reported as 404 so the API does not reveal
+// whether a staff console exists at another path.
+func (h *Handler) staffPathGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if h.SubSites == nil {
+			httpx.Abort(c, httpx.ErrNotFound)
+			return
+		}
+		if _, ok := h.SubSites.StaffAccess(c.Request.Host, c.GetHeader("X-Staff-Path")); !ok {
+			httpx.Abort(c, httpx.ErrNotFound)
+			return
+		}
+		c.Next()
+	}
+}
+
+// staffAccountGuard verifies that the authenticated staff account owns the
+// requested path and, on a dealer host, that the host belongs to the same
+// account. Audience and is_staff checks were already enforced by Require.
+func (h *Handler) staffAccountGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := session.CurrentOrNil(c)
+		if user == nil || h.SubSites == nil ||
+			!h.SubSites.StaffAccountAccess(user.ID, c.Request.Host, c.GetHeader("X-Staff-Path")) {
+			httpx.Abort(c, httpx.ErrNotFound)
+			return
+		}
+		c.Next()
+	}
 }
 
 // staffScope is the authenticated Staff account ID. The Staff API is never

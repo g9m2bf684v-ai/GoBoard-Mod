@@ -13,7 +13,7 @@ import (
 func TestStaffRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	h := &Handler{Accounts: &service.Accounts{}}
+	h := &Handler{Accounts: &service.Accounts{}, SubSites: testStaffSites(t)}
 	h.Register(r.Group("/api/v1/staff"))
 	want := map[string]bool{
 		"POST /api/v1/staff/auth/login":                        true,
@@ -68,6 +68,8 @@ func TestStaffRoutes(t *testing.T) {
 	// Verify the staff-only session guard is attached to a private route.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/staff/clients", nil)
+	req.Host = "staff.example.com"
+	req.Header.Set("X-Staff-Path", "abc123xyz")
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("clients without session: %d", rec.Code)

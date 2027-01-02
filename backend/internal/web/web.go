@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -74,12 +75,28 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-cache")
 	h.Set("Content-Security-Policy", adminPolicy)
 	isAdminHost := s.Safe.AdminHost != "" && s.Safe.AllowsAdmin(r.Host)
+	// Staff matching uses a cleaned path so //login, /./login, %2f and ../
+	// resolve to the same canonical path before the prefix check.
+	staffNormalized := strings.TrimPrefix(cleanPagePath(r.URL.Path), "/")
+	staffFirst, staffRest, _ := strings.Cut(staffNormalized, "/")
 	staffMount, staffOK := "", false
-	if p.staff != nil && p.staffSites != nil && !isAdminHost {
-		staffMount, staffOK = p.staffSites.StaffMount(r.Host, first)
+	staffHost, hasStaffSites := false, false
+	if p.staffSites != nil && !isAdminHost {
+		_, staffHost = p.staffSites.StaffHostOwner(r.Host)
+		hasStaffSites = p.staffSites.HasStaffSites()
+		if p.staff != nil {
+			staffMount, staffOK = p.staffSites.StaffMount(r.Host, staffFirst)
+		}
 	}
-	if s.Safe.SiteHostOnly && !s.AllowsHost(r.Host) && !staffOK {
+	if s.Safe.SiteHostOnly && !s.AllowsHost(r.Host) && !staffOK && !staffHost {
 		http.Error(w, "403 forbidden", http.StatusForbidden)
+		return
+	}
+	if staffHost && !staffOK {
+		// The request came from an enabled dealer domain but did not use that
+		// sub-site's configured path. Return 404 before the method check so all
+		// wrong-path methods look identical and never fall through to the user SPA.
+		http.NotFound(w, r)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -103,34 +120,24 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// Enabled dealer sub-sites serve the same staff SPA on their domain root or
-	// their configured path. The admin host never serves it.
+	// Enabled dealer sub-sites serve the staff SPA only under their configured
+	// staff_path. A dealer host itself never becomes a root mount.
 	if staffOK {
-		if staffMount == "/" {
-			if serveFile(w, r, p.staff, path) {
-				return
-			}
-			body, err := p.staffIndexAt("/")
-			writeIndex(w, body, http.StatusOK, err)
+		if serveFile(w, r, p.staff, staffRest) {
 			return
 		}
-		if strings.EqualFold(first, strings.TrimPrefix(staffMount, "/")) {
-			if serveFile(w, r, p.staff, rest) {
-				return
-			}
-			body, err := p.staffIndexAt(staffMount)
-			writeIndex(w, body, http.StatusOK, err)
-			return
-		}
+		body, err := p.staffIndexAt(staffMount)
+		writeIndex(w, body, http.StatusOK, err)
+		return
 	}
-	// Staff app is a separate origin-scoped UI at /staff/. It shares no token store
-	// with the admin SPA and is always inaccessible on the admin-only host.
-	if first == "staff" && p.staff != nil {
-		if !nested {
-			http.Redirect(w, r, "/staff/", http.StatusFound)
+	// Staff app is a separate origin-scoped UI. The built-in /staff fallback is
+	// available only when no enabled dealer sub-site with staff_path exists.
+	if staffFirst == "staff" && p.staff != nil {
+		if hasStaffSites {
+			http.NotFound(w, r)
 			return
 		}
-		if serveFile(w, r, p.staff, rest) {
+		if serveFile(w, r, p.staff, staffRest) {
 			return
 		}
 		body, err := p.staffIndex()
@@ -158,6 +165,19 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", userPolicy(s, nonce))
 	body, err := p.userIndex(s, nonce)
 	writeIndex(w, body, status, err)
+}
+
+// cleanPagePath canonicalizes a request path before staff prefix matching.
+// It collapses duplicate slashes, "." segments and ".." traversal so variants
+// such as //login, /./login, /%2flogin and /../login all become /login.
+func cleanPagePath(raw string) string {
+	if raw == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(raw, "/") {
+		raw = "/" + raw
+	}
+	return path.Clean(raw)
 }
 
 // serveFile 返回构建产物中的文件，不是文件时返回 false，由调用方返回页面。
