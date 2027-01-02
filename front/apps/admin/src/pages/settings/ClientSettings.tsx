@@ -61,9 +61,6 @@ export function ClientSettings(props: GroupProps<"client">) {
           </Section>
 
           <Section title={t("下载平台")}>
-            <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2">
-              {t("管理各平台的显示状态、名称、描述、下载地址、图标与顺序。")}
-            </p>
             <ClientDownloadsEditor initial={props.settings.downloads ?? []} />
           </Section>
 

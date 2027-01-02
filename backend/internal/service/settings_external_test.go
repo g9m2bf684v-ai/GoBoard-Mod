@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -149,14 +150,137 @@ func TestClientSettingsNormalize(t *testing.T) {
 func TestClientDownloadPublicFilters(t *testing.T) {
 	s := defaultSettings()
 	s.Client.Downloads = []ClientDownload{
-		{Platform: "ios", Name: "Disabled", URL: "https://example.com/ios", Enabled: boolPtr(false)},
-		{Platform: "android", Name: "Empty", URL: ""},
-		{Platform: "macos", Name: "Unsafe", URL: "javascript:alert(1)"},
-		{Platform: "windows", Name: "Valid", URL: "https://example.com/windows"},
+		{ID: "ios", Platform: "ios", Order: 1, Name: "Disabled", URL: "https://example.com/ios", Enabled: boolPtr(false)},
+		{ID: "android", Platform: "android", Order: 2, Name: "Empty", URL: ""},
+		{ID: "macos", Platform: "macos", Order: 3, Name: "Unsafe", URL: "javascript:alert(1)"},
+		{ID: "windows", Platform: "windows", Order: 4, Name: "Valid", URL: "https://example.com/windows"},
+		{ID: "windows-2", Platform: "windows", Order: 2, Name: "Valid First", URL: "https://example.com/windows-first"},
 	}
 	got := s.PublicClientDownloads()
-	if len(got) != 1 || got[0].Platform != "windows" || got[0].Name != "Valid" {
+	if len(got) != 2 || got[0].Platform != "windows" || got[0].Name != "Valid First" || got[1].Name != "Valid" {
 		t.Fatalf("public clients = %+v", got)
+	}
+}
+
+func TestClientDownloadSeedWhenEmpty(t *testing.T) {
+	loaded, err := loadSettings(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Client.Downloads) != 0 {
+		t.Fatalf("empty DB should not persist seeded downloads: %+v", loaded.Client.Downloads)
+	}
+	effective := loaded.EffectiveClientDownloads()
+	if len(effective) != 4 {
+		t.Fatalf("effective seeded downloads = %+v", effective)
+	}
+	want := []struct{ platform, name, subtitle string }{
+		{"ios", "iOS (Nextin)", "App Store · iPhone & iPad"},
+		{"android", "Android", "APK · Android"},
+		{"macos", "macOS", "DMG · macOS"},
+		{"windows", "Windows", "EXE · Windows"},
+	}
+	for i, item := range effective {
+		if item.Platform != want[i].platform || item.Name != want[i].name || item.Subtitle != want[i].subtitle || item.Order != i+1 {
+			t.Fatalf("seeded item %d = %+v", i, item)
+		}
+		if item.Guide.Title["en"] == "" || len(item.Guide.Steps) < 5 {
+			t.Fatalf("seeded guide %d = %+v", i, item.Guide)
+		}
+	}
+	if effective[0].Guide.Title["zh"] != "在 iPhone 和 iPad 上安装" || effective[3].Guide.Title["vi"] != "Cài đặt trên Windows" {
+		t.Fatalf("localized guide titles = %+v", effective)
+	}
+	if effective[3].Guide.Steps[5].Note["en"] == "" {
+		t.Fatal("Windows troubleshooting note is missing")
+	}
+	public := loaded.PublicClientDownloads()
+	if len(public) != 4 || public[0].Platform != "ios" || public[3].Platform != "windows" {
+		t.Fatalf("public seeded downloads = %+v", public)
+	}
+}
+
+func TestClientDownloadAdminOverrideStopsSeeding(t *testing.T) {
+	loaded, err := loadSettings([]storedb.Setting{
+		{Name: "client", Value: []byte(`{"downloads_configured":true,"downloads":[],"downloads_enabled":true}`)},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.EffectiveClientDownloads(); len(got) != 0 {
+		t.Fatalf("explicitly cleared downloads got seeded: %+v", got)
+	}
+	custom, err := loadSettings([]storedb.Setting{
+		{Name: "client", Value: []byte(`{"downloads_configured":true,"downloads":[{"id":"custom","platform":"android","order":3,"name":"My Android","subtitle":"My APK","url":"https://example.com/app.apk","enabled":true}]}`)},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := custom.EffectiveClientDownloads()
+	if len(got) != 1 || got[0].Name != "My Android" || got[0].Platform != "android" || got[0].Order != 3 {
+		t.Fatalf("saved custom downloads were overwritten: %+v", got)
+	}
+}
+
+func TestDefaultClientDownloadsNormalize(t *testing.T) {
+	s := ClientSettings{Downloads: DefaultClientDownloads()}
+	if err := s.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.DownloadsConfigured || len(s.Downloads) != 4 {
+		t.Fatalf("normalized defaults = %+v", s)
+	}
+	for _, d := range s.Downloads {
+		if d.ID == "" || d.Subtitle == "" || d.Order == 0 || d.Guide.Title["zh"] == "" {
+			t.Fatalf("default missing fields: %+v", d)
+		}
+	}
+}
+
+func TestClientGuideEmptyNoteRoundTrip(t *testing.T) {
+	s := ClientSettings{Downloads: []ClientDownload{{
+		ID: "ios", Platform: "ios", Name: "iOS", URL: "https://example.com/ios",
+		Guide: ClientDownloadGuide{
+			Steps: []ClientDownloadGuideStep{{
+				Title: ClientDownloadGuideText{"zh": "标题"},
+				Desc:  ClientDownloadGuideText{"zh": "描述"},
+				Note:  ClientDownloadGuideText{"zh": "", "vi": "", "en": ""},
+			}},
+		},
+	}}}
+	if err := s.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Downloads[0].Guide.Steps[0].Note != nil {
+		t.Fatal("empty guide note should be nil after normalize")
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loaded ClientSettings
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	loaded.applyDownloadDefaults()
+	if !reflect.DeepEqual(s.Downloads, loaded.Downloads) {
+		t.Fatalf("normalized downloads differ after save/load: %+v / %+v", s.Downloads, loaded.Downloads)
+	}
+}
+
+func TestClientDownloadGuideValidation(t *testing.T) {
+	base := ClientDownload{ID: "ios", Platform: "ios", Name: "iOS", URL: "https://example.com/ios"}
+	badLang := base
+	badLang.Guide = ClientDownloadGuide{Title: ClientDownloadGuideText{"fr": "Installer"}}
+	if err := (&ClientSettings{Downloads: []ClientDownload{badLang}}).normalize(); err == nil {
+		t.Fatal("unsupported guide language accepted")
+	}
+	tooMany := base
+	for i := 0; i < 21; i++ {
+		tooMany.Guide.Steps = append(tooMany.Guide.Steps, ClientDownloadGuideStep{})
+	}
+	if err := (&ClientSettings{Downloads: []ClientDownload{tooMany}}).normalize(); err == nil {
+		t.Fatal("too many guide steps accepted")
 	}
 }
 
@@ -223,6 +347,9 @@ func TestUpdateClientDownloadSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := settings.Get().Client
+	if !got.DownloadsConfigured {
+		t.Fatal("saving the client group must mark downloads as configured")
+	}
 	if got.DownloadsEnabled || !got.DownloadPageEnabled || got.DownloadTitle != "Get the app" || got.DownloadLoginEnabled || got.DownloadRegisterEnabled {
 		t.Fatalf("saved client settings = %+v", got)
 	}

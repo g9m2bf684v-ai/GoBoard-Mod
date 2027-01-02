@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -15,15 +16,44 @@ var clientPlatforms = map[string]bool{
 	"windows": true, "macos": true, "ios": true, "android": true, "linux": true, "harmony": true,
 }
 
+// ClientDownloadGuideText is one localized guide text. The admin editor manages
+// zh, vi and en; the user portal falls back between them for other languages.
+type ClientDownloadGuideText map[string]string
+
+// ClientDownloadGuideStep is one step in an installation guide.
+type ClientDownloadGuideStep struct {
+	Title ClientDownloadGuideText `json:"title"`
+	Desc  ClientDownloadGuideText `json:"desc"`
+	Note  ClientDownloadGuideText `json:"note,omitempty"`
+}
+
+// ClientDownloadGuide is the installation guide for one platform.
+type ClientDownloadGuide struct {
+	Title ClientDownloadGuideText   `json:"title"`
+	Intro ClientDownloadGuideText   `json:"intro"`
+	Steps []ClientDownloadGuideStep `json:"steps"`
+}
+
+func (g ClientDownloadGuide) isZero() bool {
+	if len(g.Title) > 0 || len(g.Intro) > 0 || len(g.Steps) > 0 {
+		return false
+	}
+	return true
+}
+
 // ClientDownload is one official client download entry.
 type ClientDownload struct {
-	Platform    string `json:"platform"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	URL         string `json:"url"`
-	Icon        string `json:"icon"`
-	UseSiteLogo bool   `json:"use_site_logo"`
-	Enabled     *bool  `json:"enabled"`
+	ID          string              `json:"id"`
+	Platform    string              `json:"platform"`
+	Enabled     *bool               `json:"enabled"`
+	Order       int                 `json:"order"`
+	Name        string              `json:"name"`
+	Subtitle    string              `json:"subtitle"`
+	Description string              `json:"description,omitempty"` // legacy alias of subtitle
+	URL         string              `json:"url"`
+	Icon        string              `json:"icon"`
+	UseSiteLogo bool                `json:"use_site_logo"`
+	Guide       ClientDownloadGuide `json:"guide"`
 }
 
 // IsEnabled treats entries saved before the enabled flag was introduced as enabled.
@@ -33,6 +63,7 @@ func (d ClientDownload) IsEnabled() bool { return d.Enabled == nil || *d.Enabled
 type ClientSettings struct {
 	ClientOnlyMode          bool             `json:"client_only_mode"`
 	Downloads               []ClientDownload `json:"downloads"`
+	DownloadsConfigured     bool             `json:"downloads_configured"`
 	DownloadsEnabled        bool             `json:"downloads_enabled"`
 	DownloadPageEnabled     bool             `json:"download_page_enabled"`
 	DownloadTitle           string           `json:"download_title"`
@@ -49,53 +80,126 @@ func (s *ClientSettings) applyDownloadDefaults() {
 	if s.Downloads == nil {
 		s.Downloads = []ClientDownload{}
 	}
-	for i := range s.Downloads {
-		if s.Downloads[i].Enabled == nil {
-			s.Downloads[i].Enabled = boolPtr(true)
-		}
-	}
+	applyClientDownloadEntryDefaults(s.Downloads)
 }
 
-// publicClientDownloads returns only enabled entries with a usable download URL.
-// Old app.*_download_url values are used when no client.downloads entry exists for
-// that platform, so existing installations keep their links after the upgrade.
+// EffectiveClientDownloads returns the entries managed by the admin, including
+// seeded defaults when no configuration was saved yet. Disabled and invalid
+// entries are kept so the admin can edit them; PublicClientDownloads filters.
+func (s *Settings) EffectiveClientDownloads() []ClientDownload {
+	var out []ClientDownload
+	if len(s.Client.Downloads) == 0 && !s.Client.DownloadsConfigured {
+		out = defaultClientDownloadsWithLegacy(s.App)
+	} else {
+		out = append([]ClientDownload(nil), s.Client.Downloads...)
+		if !s.Client.DownloadsConfigured {
+			out = appendLegacyClientDownloads(out, s.App)
+		}
+	}
+	applyClientDownloadEntryDefaults(out)
+	return out
+}
+
+// PublicClientDownloads returns only enabled entries with a usable download URL,
+// sorted by the configured order.
 func (s *Settings) PublicClientDownloads() []ClientDownload {
-	out := make([]ClientDownload, 0, len(s.Client.Downloads))
-	for _, d := range s.clientDownloadsWithLegacy() {
+	items := s.EffectiveClientDownloads()
+	out := make([]ClientDownload, 0, len(items))
+	for _, d := range items {
 		if d.IsEnabled() && validClientDownloadURL(d.URL) {
 			out = append(out, d)
 		}
 	}
+	sortClientDownloads(out)
 	return out
 }
 
-// clientDownloadsWithLegacy returns the configured entries plus legacy app URLs
-// for platforms that have no entry yet. It does not filter by enabled or URL.
-func (s *Settings) clientDownloadsWithLegacy() []ClientDownload {
-	out := append([]ClientDownload(nil), s.Client.Downloads...)
-	present := make(map[string]bool, len(out)+3)
-	for _, d := range out {
+func applyClientDownloadEntryDefaults(items []ClientDownload) {
+	for i := range items {
+		d := &items[i]
+		d.Platform = strings.ToLower(strings.TrimSpace(d.Platform))
+		d.ID = strings.ToLower(strings.TrimSpace(d.ID))
+		d.Name = strings.TrimSpace(d.Name)
+		d.Subtitle = strings.TrimSpace(d.Subtitle)
+		d.Description = strings.TrimSpace(d.Description)
+		d.URL = strings.TrimSpace(d.URL)
+		d.Icon = strings.TrimSpace(d.Icon)
+		legacy := d.ID == ""
+		if legacy {
+			d.ID = d.Platform
+			if d.Guide.isZero() {
+				if base, ok := defaultClientDownloadByPlatform(d.Platform); ok {
+					d.Guide = base.Guide
+				}
+			}
+		}
+		if d.Subtitle == "" {
+			d.Subtitle = d.Description
+		}
+		if d.Description == "" {
+			d.Description = d.Subtitle
+		}
+		if d.Enabled == nil {
+			d.Enabled = boolPtr(true)
+		}
+		if d.Order <= 0 {
+			d.Order = i + 1
+		}
+	}
+	ensureUniqueClientDownloadIDs(items)
+	sortClientDownloads(items)
+}
+
+func ensureUniqueClientDownloadIDs(items []ClientDownload) {
+	seen := make(map[string]bool, len(items))
+	for i := range items {
+		base := items[i].ID
+		if base == "" {
+			base = items[i].Platform
+		}
+		if base == "" {
+			base = "client"
+		}
+		id := base
+		for n := 2; seen[id]; n++ {
+			id = fmt.Sprintf("%s-%d", base, n)
+		}
+		items[i].ID = id
+		seen[id] = true
+	}
+}
+
+func sortClientDownloads(items []ClientDownload) {
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].Order < items[j].Order
+	})
+}
+
+func appendLegacyClientDownloads(items []ClientDownload, app AppSettings) []ClientDownload {
+	present := make(map[string]bool, len(items)+3)
+	for _, d := range items {
 		present[d.Platform] = true
 	}
 	for _, legacy := range []struct {
 		platform string
-		name     string
 		url      string
 	}{
-		{"windows", "Windows", s.App.WindowsDownloadURL},
-		{"macos", "macOS", s.App.MacOSDownloadURL},
-		{"android", "Android", s.App.AndroidDownloadURL},
+		{"windows", app.WindowsDownloadURL},
+		{"macos", app.MacOSDownloadURL},
+		{"android", app.AndroidDownloadURL},
 	} {
 		if present[legacy.platform] || !validClientDownloadURL(legacy.url) {
 			continue
 		}
-		out = append(out, ClientDownload{
-			Platform: legacy.platform, Name: legacy.name, URL: legacy.url,
-			UseSiteLogo: true, Enabled: boolPtr(true),
-		})
+		base, ok := defaultClientDownloadByPlatform(legacy.platform)
+		if !ok {
+			continue
+		}
+		base.URL = strings.TrimSpace(legacy.url)
+		items = append(items, base)
 		present[legacy.platform] = true
 	}
-	return out
+	return items
 }
 
 func validClientDownloadURL(raw string) bool {
@@ -106,39 +210,124 @@ func validClientDownloadURL(raw string) bool {
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
+func validClientDownloadID(value string) bool {
+	if len(value) == 0 || len(value) > 64 {
+		return false
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+var clientGuideLanguages = map[string]bool{"zh": true, "vi": true, "en": true}
+
+func guideUnprintable(r rune) bool {
+	return r != '\n' && r != '\t' && node.Unprintable(r)
+}
+
+func normalizeGuideText(label httpx.Term, values *ClientDownloadGuideText, maxLength int) error {
+	if *values == nil {
+		*values = ClientDownloadGuideText{}
+		return nil
+	}
+	for language, value := range *values {
+		if !clientGuideLanguages[language] {
+			return httpx.Invalid("安装教程仅支持 zh、vi、en 三种语言")
+		}
+		value = strings.ReplaceAll(value, "\r\n", "\n")
+		value = strings.ReplaceAll(value, "\r", "\n")
+		value = strings.TrimSpace(value)
+		if utf8.RuneCountInString(value) > maxLength || strings.ContainsFunc(value, guideUnprintable) {
+			return httpx.Invalidf("%s不能超过 %d 个字符", label, maxLength)
+		}
+		(*values)[language] = value
+	}
+	return nil
+}
+
+func guideTextEmpty(values ClientDownloadGuideText) bool {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeClientGuide(guide *ClientDownloadGuide) error {
+	if guide.Steps == nil {
+		guide.Steps = []ClientDownloadGuideStep{}
+	}
+	if len(guide.Steps) > 20 {
+		return httpx.Invalid("安装教程最多 20 个步骤")
+	}
+	if err := firstError(
+		normalizeGuideText("安装教程标题", &guide.Title, 160),
+		normalizeGuideText("安装教程简介", &guide.Intro, 1000),
+	); err != nil {
+		return err
+	}
+	for i := range guide.Steps {
+		step := &guide.Steps[i]
+		if err := firstError(
+			normalizeGuideText("安装教程步骤标题", &step.Title, 160),
+			normalizeGuideText("安装教程步骤描述", &step.Desc, 2000),
+			normalizeGuideText("安装教程步骤备注", &step.Note, 2000),
+		); err != nil {
+			return err
+		}
+		// note 使用 omitempty 存储；统一把空备注置为 nil，避免内存和重新读取后
+		// 出现 map[string]string{} / nil 的差异，导致后续保存被误判为设置冲突。
+		if guideTextEmpty(step.Note) {
+			step.Note = nil
+		}
+	}
+	return nil
+}
+
 func (s *ClientSettings) normalize() error {
+	s.DownloadsConfigured = true
 	if s.Downloads == nil {
 		s.Downloads = []ClientDownload{}
 	}
 	if len(s.Downloads) > 60 {
 		return httpx.Invalid("客户端下载最多 60 个")
 	}
+	applyClientDownloadEntryDefaults(s.Downloads)
 	for i := range s.Downloads {
 		d := &s.Downloads[i]
-		d.Platform = strings.ToLower(strings.TrimSpace(d.Platform))
-		d.Name = strings.TrimSpace(d.Name)
-		d.Description = strings.TrimSpace(d.Description)
-		d.URL = strings.TrimSpace(d.URL)
-		d.Icon = strings.TrimSpace(d.Icon)
-		if d.Enabled == nil {
-			d.Enabled = boolPtr(true)
-		}
 		if !clientPlatforms[d.Platform] {
 			return httpx.Invalidf("第 %d 个客户端的平台不正确", i+1)
+		}
+		if !validClientDownloadID(d.ID) {
+			return httpx.Invalidf("第 %d 个客户端的标识不正确", i+1)
 		}
 		if n := utf8.RuneCountInString(d.Name); n == 0 || n > 64 || strings.ContainsFunc(d.Name, node.Unprintable) {
 			return httpx.Invalidf("第 %d 个客户端的名称不能为空且不超过 64 个字符", i+1)
 		}
-		if err := normalizeText("客户端描述", &d.Description, 120); err != nil {
+		if err := normalizeText("客户端副标题", &d.Subtitle, 120); err != nil {
 			return err
 		}
+		if d.Subtitle == "" {
+			d.Subtitle = d.Description
+		}
+		d.Description = d.Subtitle
 		if err := normalizeURL("客户端下载地址", &d.URL); err != nil {
 			return err
 		}
 		if err := normalizeLogoURL("客户端图标", &d.Icon); err != nil {
 			return err
 		}
+		if err := normalizeClientGuide(&d.Guide); err != nil {
+			return err
+		}
 	}
+	ensureUniqueClientDownloadIDs(s.Downloads)
+	sortClientDownloads(s.Downloads)
 	if err := firstError(
 		normalizeText("下载页标题", &s.DownloadTitle, 120),
 		normalizeText("下载页副标题", &s.DownloadSubtitle, 300),

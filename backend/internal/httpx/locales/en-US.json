@@ -642,5 +642,18 @@
   "客户端描述": "Client description",
   "下载页标题": "Download page title",
   "下载页副标题": "Download page subtitle",
-  "上传目标不正确": "Invalid upload target"
+  "上传目标不正确": "Invalid upload target",
+  "%s不能超过 %d 个字符": "%s must not exceed %d characters",
+  "安装教程仅支持 zh、vi、en 三种语言": "Installation guides support only zh, vi and en.",
+  "安装教程最多 20 个步骤": "An installation guide can have at most 20 steps.",
+  "安装教程标题": "Installation guide title",
+  "安装教程简介": "Installation guide intro",
+  "安装教程步骤标题": "Installation guide step title",
+  "安装教程步骤描述": "Installation guide step description",
+  "安装教程步骤备注": "Installation guide step note",
+  "第 %d 个客户端的标识不正确": "Client %d has an invalid ID",
+  "第 %d 个客户端的平台不正确": "Client %d has an invalid platform",
+  "第 %d 个客户端的名称不能为空且不超过 64 个字符": "Client %d name must be 1-64 characters",
+  "客户端副标题": "Client subtitle",
+  "客户端下载最多 60 个": "At most 60 clients can be configured"
 }

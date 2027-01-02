@@ -642,5 +642,18 @@
   "客户端描述": "Mô tả ứng dụng",
   "下载页标题": "Tiêu đề trang tải xuống",
   "下载页副标题": "Phụ đề trang tải xuống",
-  "上传目标不正确": "Đích tải lên không hợp lệ"
+  "上传目标不正确": "Đích tải lên không hợp lệ",
+  "%s不能超过 %d 个字符": "%s không được vượt quá %d ký tự",
+  "安装教程仅支持 zh、vi、en 三种语言": "Hướng dẫn cài đặt chỉ hỗ trợ zh, vi và en.",
+  "安装教程最多 20 个步骤": "Hướng dẫn cài đặt tối đa 20 bước.",
+  "安装教程标题": "Tiêu đề hướng dẫn cài đặt",
+  "安装教程简介": "Giới thiệu hướng dẫn cài đặt",
+  "安装教程步骤标题": "Tiêu đề bước hướng dẫn cài đặt",
+  "安装教程步骤描述": "Mô tả bước hướng dẫn cài đặt",
+  "安装教程步骤备注": "Ghi chú bước hướng dẫn cài đặt",
+  "第 %d 个客户端的标识不正确": "ID của ứng dụng thứ %d không hợp lệ",
+  "第 %d 个客户端的平台不正确": "Nền tảng của ứng dụng thứ %d không hợp lệ",
+  "第 %d 个客户端的名称不能为空且不超过 64 个字符": "Tên ứng dụng thứ %d phải từ 1 đến 64 ký tự",
+  "客户端副标题": "Phụ đề ứng dụng",
+  "客户端下载最多 60 个": "Tối đa 60 ứng dụng"
 }

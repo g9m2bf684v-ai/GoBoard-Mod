@@ -1,63 +1,127 @@
 import { Button } from "@goboard/shared/components/button"
+import { ConfirmDialog } from "@goboard/shared/components/dialog"
 import {
   InputField,
   SelectField,
   SwitchField,
 } from "@goboard/shared/components/fields"
-import {
-  clientPlatforms,
-  type ClientDownload,
-  type ClientPlatform,
+import { Toast } from "@goboard/shared/components/toast"
+import type {
+  ClientDownload,
+  ClientDownloadGuide,
+  ClientPlatform,
 } from "@goboard/shared/lib/clients"
+import { clientPlatforms } from "@goboard/shared/lib/clients"
 import { t } from "@goboard/shared/lib/i18n"
-import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react"
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from "lucide-react"
 import { useState } from "react"
 
+import { settingsApi } from "../../api/settings"
 import { useSiteSettings } from "../../site-settings"
+import { ClientDownloadGuideEditor } from "./ClientDownloadGuideEditor"
 import { ClientDownloadIconField } from "./ClientDownloadIconField"
 
 type PlatformDefault = {
   name: string
+  subtitle: string
   useSiteLogo: boolean
 }
 
 const platformDefaults: Record<ClientPlatform, PlatformDefault> = {
-  ios: { name: "iOS (Nextin)", useSiteLogo: false },
-  android: { name: "Android", useSiteLogo: true },
-  macos: { name: "macOS", useSiteLogo: true },
-  windows: { name: "Windows", useSiteLogo: true },
-  linux: { name: "Linux", useSiteLogo: false },
-  harmony: { name: "HarmonyOS", useSiteLogo: false },
+  ios: {
+    name: "iOS (Nextin)",
+    subtitle: "App Store · iPhone & iPad",
+    useSiteLogo: false,
+  },
+  android: { name: "Android", subtitle: "APK · Android", useSiteLogo: true },
+  macos: { name: "macOS", subtitle: "DMG · macOS", useSiteLogo: true },
+  windows: { name: "Windows", subtitle: "EXE · Windows", useSiteLogo: true },
+  linux: { name: "Linux", subtitle: "", useSiteLogo: false },
+  harmony: { name: "HarmonyOS", subtitle: "", useSiteLogo: false },
 }
 
 const defaultPlatforms: ClientPlatform[] = ["ios", "android", "macos", "windows"]
 
-function blankDownload(platform: ClientPlatform): ClientDownload {
-  const preset = platformDefaults[platform]
+function emptyGuide(): ClientDownloadGuide {
+  return { title: {}, intro: {}, steps: [] }
+}
+
+function normalizeGuide(guide?: ClientDownloadGuide): ClientDownloadGuide {
   return {
-    platform,
-    name: preset.name,
-    description: "",
-    url: "",
-    icon: "",
-    use_site_logo: preset.useSiteLogo,
-    enabled: true,
+    title: guide?.title ?? {},
+    intro: guide?.intro ?? {},
+    steps: (guide?.steps ?? []).map((step) => ({
+      title: step.title ?? {},
+      desc: step.desc ?? {},
+      note: step.note ?? {},
+    })),
   }
 }
 
 function normalizeDownload(download: ClientDownload): ClientDownload {
   const preset = platformDefaults[download.platform]
+  const subtitle =
+    download.subtitle ?? download.description ?? preset?.subtitle ?? ""
   return {
     ...download,
-    description: download.description ?? "",
+    id: download.id || download.platform,
+    enabled: download.enabled ?? true,
+    order: download.order ?? 0,
+    name: download.name || preset?.name || download.platform,
+    subtitle,
+    description: download.description ?? subtitle,
+    url: download.url ?? "",
     icon: download.icon ?? "",
     use_site_logo: download.use_site_logo ?? preset?.useSiteLogo ?? false,
-    enabled: download.enabled ?? true,
+    guide: normalizeGuide(download.guide),
   }
 }
 
-function defaults() {
-  return defaultPlatforms.map((platform) => blankDownload(platform))
+function reindex(downloads: ClientDownload[]) {
+  return downloads.map((download, index) => ({
+    ...download,
+    order: index + 1,
+  }))
+}
+
+function sortDownloads(downloads: ClientDownload[]) {
+  return [...downloads].sort((left, right) => left.order - right.order)
+}
+
+function nextID(base: string, downloads: ClientDownload[]) {
+  let id = base
+  let suffix = 2
+  while (downloads.some((download) => download.id === id)) {
+    id = `${base}-${suffix++}`
+  }
+  return id
+}
+
+function blankDownload(
+  platform: ClientPlatform,
+  downloads: ClientDownload[]
+): ClientDownload {
+  const preset = platformDefaults[platform]
+  return {
+    id: nextID(platform, downloads),
+    platform,
+    enabled: true,
+    order: downloads.length + 1,
+    name: preset.name,
+    subtitle: preset.subtitle,
+    description: preset.subtitle,
+    url: "",
+    icon: "",
+    use_site_logo: preset.useSiteLogo,
+    guide: emptyGuide(),
+  }
 }
 
 function validDownloadURL(value: string) {
@@ -76,15 +140,20 @@ export function ClientDownloadsEditor({
   initial: ClientDownload[]
 }) {
   const [downloads, setDownloads] = useState(() =>
-    initial.length > 0 ? initial.map(normalizeDownload) : defaults()
+    reindex(
+      sortDownloads(initial.map(normalizeDownload))
+    )
   )
+  const [confirmingReset, setConfirmingReset] = useState(false)
   const { site } = useSiteSettings()
   const siteLogo = site?.logo_url ?? ""
   const siteName = site?.name ?? ""
 
   const update = (index: number, patch: Partial<ClientDownload>) => {
     setDownloads((items) =>
-      items.map((item, i) => (i === index ? { ...item, ...patch } : item))
+      reindex(
+        items.map((item, i) => (i === index ? { ...item, ...patch } : item))
+      )
     )
   }
 
@@ -94,7 +163,7 @@ export function ClientDownloadsEditor({
       if (target < 0 || target >= items.length) return items
       const next = [...items]
       ;[next[index], next[target]] = [next[target], next[index]]
-      return next
+      return reindex(next)
     })
   }
 
@@ -107,15 +176,42 @@ export function ClientDownloadsEditor({
         (item) => !downloads.some((download) => download.platform === item.value)
       )?.value ??
       "ios"
-    setDownloads((items) => [...items, blankDownload(missing)])
+    setDownloads((items) => reindex([...items, blankDownload(missing, items)]))
+  }
+
+  const remove = (index: number) => {
+    setDownloads((items) =>
+      reindex(items.filter((_, i) => i !== index))
+    )
+  }
+
+  async function restoreDefaults() {
+    const response = await settingsApi.clientDownloadDefaults()
+    setDownloads(reindex(response.downloads.map(normalizeDownload)))
+    Toast.success(t("已恢复默认平台，请保存"))
   }
 
   return (
     <div className="grid gap-4 sm:col-span-2">
       <input type="hidden" name="downloads" value={JSON.stringify(downloads)} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {t("管理各平台的显示状态、名称、副标题、下载地址、图标、安装教程与顺序。")}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setConfirmingReset(true)}
+        >
+          <RotateCcw aria-hidden />
+          {t("恢复默认")}
+        </Button>
+      </div>
+
       {downloads.map((download, index) => (
         <div
-          key={`${download.platform}-${index}`}
+          key={download.id || index}
           className="grid gap-4 rounded-xl border bg-muted/20 p-4"
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -176,11 +272,7 @@ export function ClientDownloadsEditor({
                 className="text-destructive"
                 aria-label={t("删除客户端")}
                 title={t("删除客户端")}
-                onClick={() =>
-                  setDownloads((items) =>
-                    items.filter((_, i) => i !== index)
-                  )
-                }
+                onClick={() => remove(index)}
               >
                 <Trash2 aria-hidden />
               </Button>
@@ -197,13 +289,13 @@ export function ClientDownloadsEditor({
               onChange={(event) => update(index, { name: event.target.value })}
             />
             <InputField
-              label={t("描述")}
-              name={`download-description-${index}`}
-              value={download.description}
+              label={t("副标题")}
+              name={`download-subtitle-${index}`}
+              value={download.subtitle}
               maxLength={120}
               placeholder={t("留空时使用默认说明")}
               onChange={(event) =>
-                update(index, { description: event.target.value })
+                update(index, { subtitle: event.target.value })
               }
             />
           </div>
@@ -236,14 +328,46 @@ export function ClientDownloadsEditor({
               update(index, { use_site_logo })
             }
           />
+
+          <details className="rounded-xl border bg-background/40 p-3">
+            <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium">
+              <BookOpen aria-hidden className="size-4 text-orange-500" />
+              {t("安装教程")}
+              <span className="text-xs font-normal text-muted-foreground">
+                ({download.guide?.steps?.length ?? 0})
+              </span>
+            </summary>
+            <div className="mt-3">
+              <ClientDownloadGuideEditor
+                guide={download.guide ?? emptyGuide()}
+                onChange={(guide) => update(index, { guide })}
+              />
+            </div>
+          </details>
         </div>
       ))}
+
       <div>
         <Button type="button" variant="outline" onClick={add}>
           <Plus aria-hidden />
           {t("添加客户端")}
         </Button>
       </div>
+
+      {confirmingReset && (
+        <ConfirmDialog
+          title={t("恢复默认平台？")}
+          description={t(
+            "将恢复 4 个默认平台和安装教程，当前平台配置和教程修改会被替换；点击保存后生效。"
+          )}
+          confirmLabel={t("恢复默认")}
+          onClose={() => setConfirmingReset(false)}
+          onConfirm={async () => {
+            await restoreDefaults()
+            setConfirmingReset(false)
+          }}
+        />
+      )}
     </div>
   )
 }

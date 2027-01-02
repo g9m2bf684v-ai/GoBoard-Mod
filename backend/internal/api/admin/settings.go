@@ -12,6 +12,10 @@ import (
 )
 
 func (h *Handler) getSettings(*gin.Context) (any, error) {
+	current := h.Settings.Get()
+	// 不把默认平台写进设置缓存；只在返回管理端时补全，保存后才持久化。
+	settings := *current
+	settings.Client.Downloads = current.EffectiveClientDownloads()
 	return struct {
 		*service.Settings
 		// Hosted 为 false 时页面由其他程序提供，后台路径等设置不起作用
@@ -20,7 +24,14 @@ func (h *Handler) getSettings(*gin.Context) (any, error) {
 		BackupAvailable bool `json:"backup_available"`
 		// ServerTime 带有服务器的时区，自动备份的时间以它为准
 		ServerTime string `json:"server_time"`
-	}{h.Settings.Get(), h.Settings.Hosted(), h.Backups.Available(), time.Now().Format(time.RFC3339)}, nil
+	}{&settings, h.Settings.Hosted(), h.Backups.Available(), time.Now().Format(time.RFC3339)}, nil
+}
+
+// clientDownloadDefaults returns the four sample platforms with installation guides.
+func (h *Handler) clientDownloadDefaults(*gin.Context) (any, error) {
+	return struct {
+		Downloads []service.ClientDownload `json:"downloads"`
+	}{service.DefaultClientDownloads()}, nil
 }
 
 func (h *Handler) updateSettings(c *gin.Context) (any, error) {

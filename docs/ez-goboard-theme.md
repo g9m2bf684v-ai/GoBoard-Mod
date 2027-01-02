@@ -105,11 +105,13 @@ EZ-GoBoard 直接读取 GoBoard 的公开站点配置，不单独保存一份副
 - 控制首页是否显示客户端下载区块，以及是否开放公开 `/download` 页面。
 - 标题和副标题可自定义；留空时按 `zh` / `vi` / `en` 等用户语言显示，下载页标题自动包含站点名称。
 - `/download` 的登录、注册按钮可以分别开关。
-- `下载平台` 支持 iOS（Nextin）、Android、macOS、Windows 等平台；每项可启用或禁用、填写名称、描述、下载地址，选择使用站点 Logo 或上传/填写独立图标，并调整上下顺序。
-- 下载地址会同时在前端和后端校验，只允许 `http://`、`https://`；`javascript:` 等协议会被拒绝。
+- `下载平台` 支持 iOS（Nextin）、Android、macOS、Windows 等平台；每项可启用或禁用、填写名称、副标题、下载地址，选择使用站点 Logo 或上传/填写独立图标，并调整上下顺序。
+- 每个平台可编辑 `安装教程`：标题、简介、步骤标题、步骤描述和步骤备注，均支持中文、越南语、英语；用户端以橙色序号步骤和左侧橙色边框备注展示。
+- 后台 `恢复默认` 会从后端重新载入 4 个默认平台和对应教程，点击保存后生效。
+- 下载地址会同时在前端和后端校验，只允许 `http://`、`https://`；`javascript:`、`data:` 会被拒绝。图标与教程字段也有长度、语言和结构校验。
 - 客户端图标上传复用 `POST /api/v1/admin/upload/logo?target=download`，不会改动站点 Logo。
 
-公开配置接口只返回已启用且下载地址有效的平台；旧版 `client.downloads` 中没有 `enabled` 字段的条目按启用处理，旧 `app` 设置中的 Windows、macOS、Android 下载地址也会在对应平台缺失时自动兼容。用户端首页与 `/download` 复用同一套下载行组件；`/download` 是独立公开页面，Nextin 深链在 2.5 秒内没有离开页面且下载页已开启时会跳转到该页面。
+数据库为空或尚无 `client.downloads` 配置时，后台和公开接口会返回 4 个默认平台及安装教程（iOS Nextin、Android、macOS、Windows），并保留旧 `app` 设置中的 Windows、macOS、Android 下载地址。管理员保存过下载配置后（`downloads_configured`）不会被默认数据覆盖；旧版 `client.downloads` 中没有 `enabled` 字段的条目按启用处理。公开配置只返回已启用、下载地址有效且按 `order` 排序的平台；用户端首页与 `/download` 复用同一套下载行组件和安装教程弹窗。`/download` 是独立公开页面，Nextin 深链在 2.5 秒内没有离开页面且下载页已开启时会跳转到该页面。
 
 ## 6. 第三方登录
 
@@ -122,20 +124,23 @@ EZ-GoBoard 直接读取 GoBoard 的公开站点配置，不单独保存一份副
 - `front/apps/user/src/theme/ez/`：主题布局、认证页、首页、Nextin 卡片与样式。
 - `front/apps/user/src/theme/ez/nextin-copy.ts`：Nextin 文案的语言覆盖优先级。
 - `front/apps/user/src/components/download-center.tsx`：首页与 /download 共用的下载行、卡片和当前设备识别。
-- `front/apps/user/src/components/download-link-dialog.tsx`：下载二维码与复制链接弹窗。
+- `front/apps/user/src/components/download-icon.tsx`：下载平台图标、OS 徽标和当前设备标记。
+- `front/apps/user/src/components/download-guide-dialog.tsx`：移动端安装教程弹窗（步骤、备注与立即下载）。
 - `front/apps/user/src/pages/DownloadPage.tsx`：公开 `/download` 页面。
 - `front/apps/user/src/theme.ts`：主题标识与当前主题判断。
 - `front/apps/admin/src/pages/settings/ThemeFamilyField.tsx`：管理端主题选择卡片。
 - `front/apps/admin/src/pages/settings/AppearanceSettings.tsx`：主题与 Nextin 配置表单。
 - `front/apps/admin/src/pages/settings/LogoUploadField.tsx`：管理端 Logo 上传组件。
-- `front/apps/admin/src/pages/settings/ClientDownloadsEditor.tsx`：管理端下载平台配置卡片。
+- `front/apps/admin/src/pages/settings/ClientDownloadsEditor.tsx`：管理端下载平台配置卡片、排序与恢复默认。
+- `front/apps/admin/src/pages/settings/ClientDownloadGuideEditor.tsx`：管理端安装教程中/越/英编辑。
 - `front/apps/admin/src/pages/settings/ClientDownloadIconField.tsx`：管理端下载平台图标上传与选择。
 - `front/packages/shared/public/appearance.js`：首屏主题标记。
 - `backend/internal/service/settings.go`：主题、Nextin 与 Logo 配置的默认值和校验。
 - `backend/internal/api/user/config.go`：向用户端公开主题与 Nextin 配置。
 - `backend/internal/upload/`：Logo 存储、格式校验和 `/uploads/` 静态服务。
 - `backend/internal/api/admin/upload_logo.go`：管理员 Logo / 客户端图标上传接口。
-- `backend/internal/service/client_settings.go`：客户端下载配置、公共过滤与旧数据兼容。
+- `backend/internal/service/client_settings.go`：客户端下载配置、公共过滤、排序与旧数据兼容。
+- `backend/internal/service/client_download_defaults.go` / `client_download_defaults.json`：4 个默认平台和安装教程种子数据。
 - `front/packages/shared/public/images/nextin-icon.jpg`：内置 Nextin 图标。
 - `front/packages/shared/public/flags/`：语言切换使用的旗帜资源。
 

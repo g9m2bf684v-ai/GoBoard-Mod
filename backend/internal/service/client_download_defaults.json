@@ -1,0 +1,428 @@
+[
+  {
+    "id": "ios",
+    "platform": "ios",
+    "enabled": true,
+    "order": 1,
+    "name": "iOS (Nextin)",
+    "subtitle": "App Store · iPhone & iPad",
+    "url": "https://apps.apple.com/us/app/nextin/id6754002454",
+    "icon": "",
+    "use_site_logo": false,
+    "guide": {
+      "title": {
+        "zh": "在 iPhone 和 iPad 上安装",
+        "vi": "Cài đặt trên iPhone & iPad",
+        "en": "Install on iPhone & iPad"
+      },
+      "intro": {
+        "zh": "从 App Store 下载 Nextin 应用并设置 YouYi VPN。",
+        "vi": "Tải ứng dụng Nextin từ App Store và thiết lập với YouYi VPN.",
+        "en": "Download the Nextin app from the App Store and set it up with YouYi VPN."
+      },
+      "steps": [
+        {
+          "title": {
+            "zh": "打开 App Store",
+            "vi": "Mở App Store",
+            "en": "Open the App Store"
+          },
+          "desc": {
+            "zh": "在 iPhone 或 iPad 上打开 App Store（或点击下方立即下载按钮）。",
+            "vi": "Trên iPhone hoặc iPad, mở App Store (hoặc nhấn nút Tải xuống ngay bên dưới).",
+            "en": "On your iPhone or iPad, open the App Store (or tap the Download button below)."
+          }
+        },
+        {
+          "title": {
+            "zh": "搜索 “Nextin”",
+            "vi": "Tìm kiếm “Nextin”",
+            "en": "Search for “Nextin”"
+          },
+          "desc": {
+            "zh": "点击底部的搜索标签，输入 Nextin，然后点击搜索。",
+            "vi": "Nhấn tab Tìm kiếm ở dưới cùng, gõ Nextin, sau đó nhấn Tìm kiếm.",
+            "en": "Tap the Search tab at the bottom, type Nextin, then tap Search."
+          }
+        },
+        {
+          "title": {
+            "zh": "下载并安装",
+            "vi": "Tải xuống và cài đặt",
+            "en": "Download and install"
+          },
+          "desc": {
+            "zh": "在结果中找到 Nextin 应用，点击 获取（或云图标），然后安装。",
+            "vi": "Tìm ứng dụng Nextin trong kết quả, nhấn Nhận (hoặc biểu tượng đám mây), rồi cài đặt.",
+            "en": "Find the Nextin app in the results, tap Get (or the cloud icon), then install it."
+          }
+        },
+        {
+          "title": {
+            "zh": "打开应用并输入网站识别码",
+            "vi": "Mở ứng dụng và nhập mã nhận dạng",
+            "en": "Open the app and enter the identification code"
+          },
+          "desc": {
+            "zh": "打开 Nextin 应用。当提示输入网站识别码时，输入 youyivpn，然后点击 下一步。",
+            "vi": "Mở app Nextin. Khi được yêu cầu nhập mã nhận dạng trang web, nhập youyivpn rồi nhấn Kế tiếp.",
+            "en": "Open the Nextin app. When asked for the website identification code, enter youyivpn and tap Next."
+          },
+          "note": {
+            "zh": "此代码用于将应用关联到 YouYi VPN 服务。",
+            "vi": "Mã này dùng để liên kết app với dịch vụ YouYi VPN.",
+            "en": "This code links the app to the YouYi VPN service."
+          }
+        },
+        {
+          "title": {
+            "zh": "注册账号并购买套餐",
+            "vi": "Đăng ký tài khoản và mua gói",
+            "en": "Register and buy a plan"
+          },
+          "desc": {
+            "zh": "在应用内（或网站上）创建免费账号，然后前往官方网站购买订阅套餐。",
+            "vi": "Tạo tài khoản miễn phí trong app (hoặc trên website). Sau đó vào website chính thức để mua gói dịch vụ.",
+            "en": "Create a free account inside the app (or on the website). Then go to the official website to purchase a subscription plan."
+          },
+          "note": {
+            "zh": "需要有效的套餐才能连接服务器。",
+            "vi": "Bạn cần có gói đang hoạt động mới kết nối được server.",
+            "en": "You need an active plan to connect to the servers."
+          }
+        },
+        {
+          "title": {
+            "zh": "登录、选择服务器并连接",
+            "vi": "Đăng nhập, chọn server và kết nối",
+            "en": "Log in, select a server and connect"
+          },
+          "desc": {
+            "zh": "使用账号登录，选择延迟最低的服务器，然后点击连接按钮。首次使用时允许 VPN 权限。连接成功后，状态栏会显示 VPN 图标。",
+            "vi": "Đăng nhập bằng tài khoản của bạn, chọn server có độ trễ thấp nhất, rồi nhấn nút kết nối. Cho phép quyền VPN khi được hỏi. Sau khi kết nối thành công, biểu tượng VPN sẽ xuất hiện trên thanh trạng thái.",
+            "en": "Log in with your account, choose the server with the lowest latency, then tap the connect button. Allow the VPN permission when asked. Once connected, the VPN icon will appear in the status bar."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "android",
+    "platform": "android",
+    "enabled": true,
+    "order": 2,
+    "name": "Android",
+    "subtitle": "APK · Android",
+    "url": "https://app.youyivpn.com/app/vpn.apk",
+    "icon": "",
+    "use_site_logo": true,
+    "guide": {
+      "title": {
+        "zh": "在 Android 上安装",
+        "vi": "Cài đặt trên Android",
+        "en": "Install on Android"
+      },
+      "intro": {
+        "zh": "下载 YouYi VPN APK 安装包，登录并一键连接。",
+        "vi": "Tải tệp APK YouYi VPN về máy, đăng nhập và kết nối.",
+        "en": "Download the YouYi VPN APK, install it, log in, and connect."
+      },
+      "steps": [
+        {
+          "title": {
+            "zh": "下载并安装应用",
+            "vi": "Tải và cài đặt App",
+            "en": "Download & Install the App"
+          },
+          "desc": {
+            "zh": "点击下载按钮获取 YouYi VPN APK 并安装。您可能需要允许来自未知来源的安装。",
+            "vi": "Nhấn nút Tải xuống để tải tệp APK YouYi VPN và cài đặt. Bạn cần cho phép cài đặt từ nguồn không rõ nguồn gốc.",
+            "en": "Tap the Download button to get the YouYi VPN APK and install it. You may need to allow installation from unknown sources."
+          },
+          "note": {
+            "zh": "如果显示“安装被阻止”，请前往设置并允许此浏览器安装应用。",
+            "vi": "Nếu báo lỗi \"Cài đặt bị chặn\", hãy vào Cài đặt và cấp quyền cài đặt cho trình duyệt.",
+            "en": "If you see \"Installation blocked\", go to Settings and allow installation from this browser."
+          }
+        },
+        {
+          "title": {
+            "zh": "登录",
+            "vi": "Đăng nhập",
+            "en": "Login"
+          },
+          "desc": {
+            "zh": "打开应用并使用邮箱和密码登录。",
+            "vi": "Mở app và đăng nhập bằng email + mật khẩu.",
+            "en": "Open the app and log in with your email and password."
+          },
+          "note": {
+            "zh": "还没有账号？您可以直接在应用内免费注册。",
+            "vi": "Chưa có tài khoản? Bạn có thể đăng ký miễn phí ngay trong app.",
+            "en": "Don't have an account? You can register for free directly in the app."
+          }
+        },
+        {
+          "title": {
+            "zh": "选择服务器",
+            "vi": "Chọn Server",
+            "en": "Select Server"
+          },
+          "desc": {
+            "zh": "从列表中选择延迟最低的服务器。",
+            "vi": "Chọn server có độ trễ thấp nhất từ danh sách.",
+            "en": "Choose the server with the lowest latency from the list."
+          }
+        },
+        {
+          "title": {
+            "zh": "连接",
+            "vi": "Kết nối",
+            "en": "Connect"
+          },
+          "desc": {
+            "zh": "点击连接按钮。首次使用可能需要授予 VPN 权限。连接成功后，状态栏将显示 VPN 图标。",
+            "vi": "Nhấn nút kết nối. Lần đầu sử dụng cần cấp quyền VPN. Sau khi kết nối thành công, biểu tượng VPN sẽ xuất hiện trên thanh trạng thái.",
+            "en": "Tap the connect button. You may need to grant VPN permission the first time. Once connected, the VPN icon will appear in the status bar."
+          }
+        },
+        {
+          "title": {
+            "zh": "故障排除",
+            "vi": "Xử lý sự cố",
+            "en": "Troubleshooting"
+          },
+          "desc": {
+            "zh": "如果 VPN 显示“无网络权限”，请按品牌手动开启：",
+            "vi": "Nếu VPN hiện \"Không có quyền mạng\", hãy bật thủ công theo hãng:",
+            "en": "If VPN shows \"No network permission\", enable it manually by brand:"
+          },
+          "note": {
+            "zh": "华为 / 鸿蒙：设置 → 隐私 → 权限管理 → YouYi VPN → 全部开启\n小米 / 红米：设置 → 应用 → 应用管理 → YouYi VPN → 权限 → 全部允许\n三星及其他：设置 → 应用 → YouYi VPN → 权限 → 全部允许",
+            "vi": "Huawei / HarmonyOS: Cài đặt → Quyền riêng tư → Quản lý quyền → YouYi VPN → Bật tất cả\nXiaomi / Redmi: Cài đặt → Ứng dụng → Quản lý ứng dụng → YouYi VPN → Quyền → Cho phép tất cả\nSamsung & Hãng khác: Cài đặt → Ứng dụng → YouYi VPN → Quyền → Cho phép tất cả",
+            "en": "Huawei / HarmonyOS: Settings → Privacy → Permission Manager → YouYi VPN → Enable all\nXiaomi / Redmi: Settings → Apps → Manage apps → YouYi VPN → Permissions → Allow all\nSamsung & Others: Settings → Apps → YouYi VPN → Permissions → Allow all"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "macos",
+    "platform": "macos",
+    "enabled": true,
+    "order": 3,
+    "name": "macOS",
+    "subtitle": "DMG · macOS",
+    "url": "https://app.youyivpn.com/vpn.dmg",
+    "icon": "",
+    "use_site_logo": true,
+    "guide": {
+      "title": {
+        "zh": "在 macOS 上安装",
+        "vi": "Cài đặt trên macOS",
+        "en": "Install on macOS"
+      },
+      "intro": {
+        "zh": "支持 macOS 12 Monterey 及更高版本，支持 Intel 和 Apple Silicon (M1/M2/M3/M4)。",
+        "vi": "Hỗ trợ macOS 12 Monterey trở lên, cả chip Intel và Apple Silicon (M1/M2/M3/M4).",
+        "en": "Supports macOS 12 Monterey and later, both Intel and Apple Silicon (M1/M2/M3/M4)."
+      },
+      "steps": [
+        {
+          "title": {
+            "zh": "下载 .dmg 文件",
+            "vi": "Tải file .dmg",
+            "en": "Download the .dmg file"
+          },
+          "desc": {
+            "zh": "点击下方按钮下载 macOS 版 YouYi VPN 安装文件。",
+            "vi": "Nhấn nút bên dưới để tải file cài đặt YouYi VPN cho macOS.",
+            "en": "Click the button below to download the YouYi VPN installer for macOS."
+          }
+        },
+        {
+          "title": {
+            "zh": "打开 .dmg 并将应用拖到 Applications 文件夹",
+            "vi": "Mở file .dmg và kéo app vào Applications",
+            "en": "Open the .dmg and drag the app to Applications"
+          },
+          "desc": {
+            "zh": "双击下载的文件，将 YouYi VPN 图标拖入 Applications（应用程序）文件夹。",
+            "vi": "Nhấp đúp vào file vừa tải. Kéo biểu tượng YouYi VPN vào thư mục Applications.",
+            "en": "Double-click the downloaded file. Drag the YouYi VPN icon into the Applications folder."
+          }
+        },
+        {
+          "title": {
+            "zh": "允许打开应用（如果 macOS 阻止）",
+            "vi": "Cho phép mở app (nếu macOS chặn)",
+            "en": "Allow the app to open (if macOS blocks it)"
+          },
+          "desc": {
+            "zh": "首次打开应用时，如果 macOS 显示“无法验证开发者”警告，请前往 系统设置 → 隐私与安全性，滚动到底部点击 仍要打开。",
+            "vi": "Lần đầu mở ứng dụng, nếu macOS hiện cảnh báo \"không thể xác minh nhà phát triển\", hãy vào Cài đặt Hệ thống → Quyền riêng tư & Bảo mật, cuộn xuống dưới và chọn Mở Dù sao.",
+            "en": "When you first open the app, if macOS shows a warning \"cannot verify developer\", go to System Settings → Privacy & Security, scroll down, and click Open Anyway."
+          },
+          "note": {
+            "zh": "这是在 App Store 外部安装应用的正常警告。该应用完全安全。",
+            "vi": "Đây là cảnh báo bình thường với app cài ngoài App Store. App hoàn toàn an toàn.",
+            "en": "This is a normal warning for apps installed outside the App Store. The app is completely safe."
+          }
+        },
+        {
+          "title": {
+            "zh": "登录",
+            "vi": "Đăng nhập",
+            "en": "Login"
+          },
+          "desc": {
+            "zh": "打开应用并使用邮箱和密码登录。",
+            "vi": "Mở app và đăng nhập bằng email + mật khẩu.",
+            "en": "Open the app and log in with your email and password."
+          },
+          "note": {
+            "zh": "还没有账号？您可以直接在应用内免费注册。",
+            "vi": "Chưa có tài khoản? Bạn có thể đăng ký miễn phí ngay trong app.",
+            "en": "Don't have an account? You can register for free directly in the app."
+          }
+        },
+        {
+          "title": {
+            "zh": "选择服务器",
+            "vi": "Chọn Server",
+            "en": "Select Server"
+          },
+          "desc": {
+            "zh": "从列表中选择延迟最低的服务器。",
+            "vi": "Chọn server có độ trễ thấp nhất từ danh sách.",
+            "en": "Choose the server with the lowest latency from the list."
+          }
+        },
+        {
+          "title": {
+            "zh": "连接",
+            "vi": "Kết nối",
+            "en": "Connect"
+          },
+          "desc": {
+            "zh": "点击连接按钮。首次使用可能需要授予 VPN 权限。连接成功后，状态栏将显示 VPN 图标。",
+            "vi": "Nhấn nút kết nối. Lần đầu sử dụng cần cấp quyền VPN. Sau khi kết nối thành công, biểu tượng VPN sẽ xuất hiện trên thanh trạng thái.",
+            "en": "Tap the connect button. You may need to grant VPN permission the first time. Once connected, the VPN icon will appear in the status bar."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "windows",
+    "platform": "windows",
+    "enabled": true,
+    "order": 4,
+    "name": "Windows",
+    "subtitle": "EXE · Windows",
+    "url": "https://app.youyivpn.com/vpn.exe",
+    "icon": "",
+    "use_site_logo": true,
+    "guide": {
+      "title": {
+        "zh": "在 Windows 上安装",
+        "vi": "Cài đặt trên Windows",
+        "en": "Install on Windows"
+      },
+      "intro": {
+        "zh": "支持 Windows 10 / 11 (64 位)。下载 .exe 文件，安装一次后开机自动连接。",
+        "vi": "Hỗ trợ Windows 10 / 11 (64-bit). Tải file .exe, cài đặt một lần, tự kết nối khi khởi động.",
+        "en": "Supports Windows 10 / 11 (64-bit). Download the .exe, install once, and it connects automatically on startup."
+      },
+      "steps": [
+        {
+          "title": {
+            "zh": "下载安装程序 .exe",
+            "vi": "Tải file cài đặt .exe",
+            "en": "Download the installer .exe"
+          },
+          "desc": {
+            "zh": "点击下方按钮下载 Windows 版 YouYi VPN 安装程序。",
+            "vi": "Nhấn nút bên dưới để tải file installer YouYi VPN cho Windows.",
+            "en": "Click the button below to download the YouYi VPN installer for Windows."
+          }
+        },
+        {
+          "title": {
+            "zh": "运行文件并安装",
+            "vi": "Chạy file và cài đặt",
+            "en": "Run the file and install"
+          },
+          "desc": {
+            "zh": "双击下载的 .exe 文件。Windows 可能会显示 SmartScreen 警告 — 点击 仍要运行 继续。",
+            "vi": "Nhấp đúp vào file .exe vừa tải. Windows có thể hiện cảnh báo SmartScreen — nhấn Run anyway để tiếp tục.",
+            "en": "Double-click the downloaded .exe file. Windows may show a SmartScreen warning — click Run anyway to continue."
+          },
+          "note": {
+            "zh": "如果 Windows Defender 请求权限：选择 允许访问 以便应用建立 VPN 连接。",
+            "vi": "Nếu Windows Defender hỏi quyền: chọn Cho phép truy cập (Allow access) để app kết nối VPN được.",
+            "en": "If Windows Defender asks for permission: choose Allow access so the app can establish VPN connection."
+          }
+        },
+        {
+          "title": {
+            "zh": "登录",
+            "vi": "Đăng nhập",
+            "en": "Login"
+          },
+          "desc": {
+            "zh": "打开应用并使用邮箱和密码登录。",
+            "vi": "Mở app và đăng nhập bằng email + mật khẩu.",
+            "en": "Open the app and log in with your email and password."
+          },
+          "note": {
+            "zh": "还没有账号？您可以直接在应用内免费注册。",
+            "vi": "Chưa có tài khoản? Bạn có thể đăng ký miễn phí ngay trong app.",
+            "en": "Don't have an account? You can register for free directly in the app."
+          }
+        },
+        {
+          "title": {
+            "zh": "选择服务器",
+            "vi": "Chọn Server",
+            "en": "Select Server"
+          },
+          "desc": {
+            "zh": "从列表中选择延迟最低的服务器。",
+            "vi": "Chọn server có độ trễ thấp nhất từ danh sách.",
+            "en": "Choose the server with the lowest latency from the list."
+          }
+        },
+        {
+          "title": {
+            "zh": "连接",
+            "vi": "Kết nối",
+            "en": "Connect"
+          },
+          "desc": {
+            "zh": "点击连接按钮。首次使用可能需要授予 VPN 权限。连接成功后，状态栏将显示 VPN 图标。",
+            "vi": "Nhấn nút kết nối. Lần đầu sử dụng cần cấp quyền VPN. Sau khi kết nối thành công, biểu tượng VPN sẽ xuất hiện trên thanh trạng thái.",
+            "en": "Tap the connect button. You may need to grant VPN permission the first time. Once connected, the VPN icon will appear in the status bar."
+          }
+        },
+        {
+          "title": {
+            "zh": "故障排除",
+            "vi": "Xử lý sự cố",
+            "en": "Troubleshooting"
+          },
+          "desc": {
+            "zh": "切换服务器后服务器列表为空？",
+            "vi": "Danh sách server trống sau khi chuyển server?",
+            "en": "Server list empty after switching servers?"
+          },
+          "note": {
+            "zh": "① 完全退出并卸载应用\n② 打开文件资源管理器（此电脑）\n③ 进入 查看 → 勾选 “隐藏的项目”\n④ 导航至 C:\\Users\\用户名\\AppData\\Local\\ 并删除 youyivpn 文件夹\n⑤ 重新下载并安装",
+            "vi": "① Thoát hoàn toàn và gỡ cài đặt ứng dụng\n② Mở File Explorer (This PC / Máy tính này)\n③ Vào tab Xem (View) → đánh dấu Mục ẩn (Hidden items)\n④ Vào C:\\Users\\TênNgườiDùng\\AppData\\Local\\ và xóa thư mục youyivpn\n⑤ Tải lại và cài đặt lại",
+            "en": "① Completely exit and uninstall the app\n② Open File Explorer (This PC)\n③ Go to View → check \"Hidden items\"\n④ Navigate to C:\\Users\\YourUsername\\AppData\\Local\\ and delete the youyivpn folder\n⑤ Re-download and reinstall"
+          }
+        }
+      ]
+    }
+  }
+]

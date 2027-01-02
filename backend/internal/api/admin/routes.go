@@ -243,6 +243,7 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	private.POST("/withdrawals/:id/reject", httpx.Handler(h.rejectWithdrawal).Gin)
 
 	private.GET("/settings", httpx.Handler(h.getSettings).Gin)
+	private.GET("/settings/client/defaults", httpx.Handler(h.clientDownloadDefaults).Gin)
 	private.PUT("/settings/:group", httpx.Handler(h.updateSettings).Gin)
 	private.GET("/risk/blacklist", httpx.Handler(h.listRiskBlacklist).Gin)
 	private.POST("/risk/blacklist", httpx.Handler(h.addRiskBlacklist).Gin)

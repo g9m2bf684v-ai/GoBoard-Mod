@@ -2139,5 +2139,21 @@
   "留空时使用默认说明": "Để trống để dùng mô tả mặc định",
   "留空时首页显示“客户端下载”，下载页显示“下载 + 站点名称”": "Nếu để trống, trang chủ hiển thị “Tải ứng dụng” và trang tải hiển thị “Tải + tên trang”.",
   "管理各平台的显示状态、名称、描述、下载地址、图标与顺序。": "Quản lý trạng thái hiển thị, tên, mô tả, liên kết tải, biểu tượng và thứ tự của từng nền tảng.",
-  "请输入有效的 http:// 或 https:// 地址": "Vui lòng nhập địa chỉ http:// hoặc https:// hợp lệ"
+  "请输入有效的 http:// 或 https:// 地址": "Vui lòng nhập địa chỉ http:// hoặc https:// hợp lệ",
+  "删除步骤": "Xóa bước",
+  "副标题": "Phụ đề",
+  "可选；会显示为橙色左边框提示": "Tùy chọn; hiển thị dạng ghi chú viền trái màu cam",
+  "安装教程": "Hướng dẫn cài đặt",
+  "将恢复 4 个默认平台和安装教程，当前平台配置和教程修改会被替换；点击保存后生效。": "Thao tác này khôi phục 4 nền tảng mặc định và hướng dẫn cài đặt; các thay đổi nền tảng và hướng dẫn hiện tại sẽ bị thay thế. Nhấn Lưu để áp dụng.",
+  "已恢复默认平台，请保存": "Đã khôi phục nền tảng mặc định. Nhấn Lưu để áp dụng.",
+  "恢复默认平台？": "Khôi phục nền tảng mặc định?",
+  "教程标题": "Tiêu đề hướng dẫn",
+  "教程简介": "Giới thiệu hướng dẫn",
+  "步骤备注": "Ghi chú bước",
+  "步骤描述": "Mô tả bước",
+  "步骤标题": "Tiêu đề bước",
+  "添加步骤": "Thêm bước",
+  "第 {{index}} 步": "Bước {{index}}",
+  "管理各平台的显示状态、名称、副标题、下载地址、图标、安装教程与顺序。": "Quản lý trạng thái hiển thị, tên, phụ đề, liên kết tải, biểu tượng, hướng dẫn cài đặt và thứ tự của từng nền tảng.",
+  "编辑安装教程": "Chỉnh sửa hướng dẫn cài đặt"
 }

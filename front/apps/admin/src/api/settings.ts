@@ -124,6 +124,7 @@ export interface TelegramSettings {
 export interface ClientSettings {
   client_only_mode: boolean
   downloads: ClientDownload[]
+  downloads_configured: boolean
   downloads_enabled: boolean
   download_page_enabled: boolean
   download_title: string
@@ -319,6 +320,12 @@ export const settingsApi = {
     group: Group,
     settings: Partial<Settings[Group]>
   ) => client.put<Settings[Group]>(`/settings/${group}`, settings),
+
+  // 读取 4 个默认平台和安装教程；只填入表单，仍由管理员点击保存后才生效
+  clientDownloadDefaults: () =>
+    client.get<{ downloads: ClientDownload[] }>(
+      "/settings/client/defaults"
+    ),
 
   // 上传站点图标并立即写入 site.logo_url；target=download 只返回 URL 供客户端图标使用
   uploadLogo: (file: File, target: "site" | "download" = "site") => {
