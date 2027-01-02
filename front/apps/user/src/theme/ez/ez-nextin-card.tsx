@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router"
 
 import { tokens } from "../../api/client"
+import { isAppleDevice } from "../../device"
 import { useSiteConfig } from "../../site-config"
 import { nextinCopy } from "./nextin-copy"
 
@@ -40,6 +41,7 @@ export function EzNextinCard() {
   useEffect(() => () => window.clearTimeout(fallback.current), [])
 
   if (
+    !isAppleDevice() ||
     !appearance?.nextin_login_enabled ||
     !appearance.nextin_site_identifier
   ) {

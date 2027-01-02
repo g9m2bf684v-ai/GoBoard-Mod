@@ -76,6 +76,11 @@ function detectPlatform(): ClientPlatform | undefined {
   return undefined
 }
 
+function openDownload(url: string) {
+  if (!isHTTPURL(url)) return
+  window.open(url, "_blank", "noopener,noreferrer")
+}
+
 function DownloadRow({
   download,
   siteLogo,
@@ -90,24 +95,32 @@ function DownloadRow({
   const name = download.name || clientPlatformLabels[download.platform]
   const subtitle = download.subtitle?.trim() || download.description?.trim()
   const guideAvailable = hasDownloadGuide(download)
-  const actionClass =
-    "grid size-9 place-items-center rounded-lg bg-orange-500 text-white shadow-[0_8px_18px_-10px_rgb(234_88_12/0.9)] transition-colors hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500"
   const actionLabel = t("下载 {{name}}", { name })
+  const actionClass =
+    "grid size-9 place-items-center rounded-lg bg-orange-500 text-white shadow-[0_8px_18px_-10px_rgb(234_88_12/0.9)] transition-colors group-hover:bg-orange-600"
   return (
-    <li
-      className={cx(
-        "group flex min-w-0 items-center gap-2.5 rounded-xl border border-border bg-muted/25 p-2.5 transition-colors hover:border-orange-400/50 dark:bg-muted/15",
-        current && "border-orange-400/60 bg-orange-500/[0.045] dark:border-orange-400/45"
-      )}
-    >
-      <a
-        href={download.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex min-w-0 flex-1 items-center gap-3"
+    <li className="min-w-0">
+      <button
+        type="button"
+        className={cx(
+          "group flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-muted/25 p-2.5 text-start transition-colors hover:border-orange-400/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 active:bg-muted/40 dark:bg-muted/15",
+          current &&
+            "border-orange-400/60 bg-orange-500/[0.045] dark:border-orange-400/45"
+        )}
+        aria-label={actionLabel}
+        title={actionLabel}
+        aria-haspopup={guideAvailable ? "dialog" : undefined}
+        onClick={() => {
+          if (guideAvailable) onGuide()
+          else openDownload(download.url)
+        }}
       >
-        <DownloadAppIcon download={download} siteLogo={siteLogo} current={current} />
-        <span className="grid min-w-0 gap-0.5">
+        <DownloadAppIcon
+          download={download}
+          siteLogo={siteLogo}
+          current={current}
+        />
+        <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="truncate text-[0.94rem] font-semibold leading-tight text-foreground">
             {name}
           </span>
@@ -117,32 +130,12 @@ function DownloadRow({
             </span>
           )}
         </span>
-      </a>
-      <span className="flex shrink-0 items-center">
-        {guideAvailable ? (
-          <button
-            type="button"
-            className={actionClass}
-            aria-label={actionLabel}
-            title={actionLabel}
-            aria-haspopup="dialog"
-            onClick={onGuide}
-          >
-            <Download aria-hidden className="size-4" />
-          </button>
-        ) : (
-          <a
-            href={download.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={actionClass}
-            aria-label={actionLabel}
-            title={actionLabel}
-          >
-            <Download aria-hidden className="size-4" />
-          </a>
-        )}
-      </span>
+        <span className="flex shrink-0 items-center">
+          <span className={actionClass} aria-hidden="true">
+            <Download className="size-4" />
+          </span>
+        </span>
+      </button>
     </li>
   )
 }

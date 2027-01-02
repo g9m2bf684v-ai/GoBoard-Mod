@@ -72,7 +72,11 @@ export function EzHomePage() {
       <QueryView query={subscription}>
         {(data) => (
           <>
-            <div className="ez-overview">
+            <div
+              className={
+                site?.client_only ? "ez-overview is-single" : "ez-overview"
+              }
+            >
               <EzPlanCard subscription={data} />
               {!site?.client_only && (
                 <EzSubscriptionCard

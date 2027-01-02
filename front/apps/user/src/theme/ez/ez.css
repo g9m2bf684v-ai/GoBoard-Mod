@@ -479,8 +479,10 @@ html[data-ui-theme="ez-goboard"] .ez-content > div {
 
 .ez-header-inner {
   display: flex;
+  width: 100%;
   min-height: 4.25rem;
   align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
   padding-inline: 1rem;
 }
@@ -531,6 +533,7 @@ html[data-ui-theme="ez-goboard"] .ez-content > div {
   flex-shrink: 0;
   align-items: center;
   gap: 0.45rem;
+  margin-inline-start: auto;
 }
 
 .ez-header-actions-desktop {
@@ -605,7 +608,7 @@ html[data-ui-theme="ez-goboard"] .ez-content > div {
 
 .ez-content {
   width: 100%;
-  max-width: 82rem;
+  max-width: 87.5rem;
   margin-inline: auto;
   min-width: 0;
 }
@@ -1939,6 +1942,10 @@ html[data-ui-theme="ez-goboard"] .ez-content > div {
   .ez-overview {
     grid-template-columns: minmax(0, 1.4fr) minmax(20rem, 0.95fr);
     align-items: stretch;
+  }
+
+  .ez-overview.is-single {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .ez-analytics {

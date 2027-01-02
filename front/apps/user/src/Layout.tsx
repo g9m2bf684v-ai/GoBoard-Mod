@@ -117,9 +117,9 @@ function ClassicLayout() {
         <main
           id="main"
           tabIndex={-1}
-          className="min-w-0 flex-1 py-4 pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] outline-none lg:p-6"
+          className="min-w-0 flex-1 py-4 pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] outline-none lg:px-8 lg:py-6"
         >
-          <div className="mx-auto max-w-6xl">
+          <div className="mx-auto max-w-[1400px]">
             <Suspense fallback={<Loading />}>
               {/* 页面查看新回复后调用，立即更新导航上的数量 */}
               <Outlet context={unread.refresh} />
