@@ -1,88 +1,48 @@
 import { Button } from "@goboard/shared/components/button"
 import { InputField, TextareaField } from "@goboard/shared/components/fields"
-import type {
-  ClientDownloadGuide,
-  ClientDownloadGuideStep,
-  ClientDownloadGuideText,
+import { TutorialHtml } from "@goboard/shared/components/tutorial-html"
+import {
+  resolveTutorialText,
+  tutorialLanguages,
+  type TutorialLanguage,
 } from "@goboard/shared/lib/clients"
 import { t } from "@goboard/shared/lib/i18n"
-import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react"
+import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 
-type GuideLanguage = "zh" | "vi" | "en"
-
-const languages: { value: GuideLanguage; label: string }[] = [
-  { value: "zh", label: "中文" },
-  { value: "vi", label: "Tiếng Việt" },
-  { value: "en", label: "English" },
-]
-
-function emptyText(): ClientDownloadGuideText {
-  return { zh: "", vi: "", en: "" }
-}
-
-function emptyStep(): ClientDownloadGuideStep {
-  return { title: emptyText(), desc: emptyText(), note: emptyText() }
-}
-
-function stepOf(step: ClientDownloadGuideStep): ClientDownloadGuideStep {
-  return {
-    title: step.title ?? emptyText(),
-    desc: step.desc ?? emptyText(),
-    note: step.note ?? emptyText(),
-  }
-}
-
 function updateText(
-  current: ClientDownloadGuideText | undefined,
-  language: GuideLanguage,
+  current: Record<string, string> | undefined,
+  language: TutorialLanguage,
   value: string
-): ClientDownloadGuideText {
-  return { ...(current ?? emptyText()), [language]: value }
+) {
+  return { ...(current ?? {}), [language]: value }
 }
 
 export function ClientDownloadGuideEditor({
-  guide,
+  title,
+  html,
   onChange,
 }: {
-  guide: ClientDownloadGuide
-  onChange: (guide: ClientDownloadGuide) => void
+  title: Record<string, string>
+  html: Record<string, string>
+  onChange: (title: Record<string, string>, html: Record<string, string>) => void
 }) {
-  const [language, setLanguage] = useState<GuideLanguage>("zh")
-  const steps = guide.steps ?? []
-
-  const updateStep = (
-    index: number,
-    key: "title" | "desc" | "note",
-    value: string
-  ) => {
-    onChange({
-      ...guide,
-      steps: steps.map((step, i) =>
-        i === index ? { ...step, [key]: updateText(step[key], language, value) } : step
-      ),
-    })
-  }
-
-  const moveStep = (index: number, offset: number) => {
-    const target = index + offset
-    if (target < 0 || target >= steps.length) return
-    const next = [...steps]
-    ;[next[index], next[target]] = [next[target], next[index]]
-    onChange({ ...guide, steps: next })
-  }
+  const [language, setLanguage] = useState<TutorialLanguage>("zh-CN")
+  const [preview, setPreview] = useState(false)
+  const previewTitle = resolveTutorialText(title, language)
+  const previewHtml = resolveTutorialText(html, language)
 
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-medium">{t("编辑安装教程")}</span>
-        <div className="flex items-center gap-1 rounded-lg border bg-muted/40 p-1">
-          {languages.map(({ value, label }) => (
+        <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border bg-muted/40 p-1">
+          {tutorialLanguages.map(({ value, label }) => (
             <button
               key={value}
               type="button"
               aria-pressed={language === value}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                 language === value
                   ? "bg-primary text-primary-foreground shadow-sm"
                   : "text-muted-foreground hover:bg-background"
@@ -95,130 +55,75 @@ export function ClientDownloadGuideEditor({
         </div>
       </div>
 
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {t(
+          "支持直接粘贴完整 HTML；脚本、iframe 和事件属性会在预览和前台被移除。当前语言为空时，前台会回退到英文或简体中文。"
+        )}
+      </p>
+
       <InputField
         label={t("教程标题")}
-        value={guide.title?.[language] ?? ""}
-        maxLength={160}
+        value={title[language] ?? ""}
+        maxLength={200}
         onChange={(event) =>
-          onChange({
-            ...guide,
-            title: updateText(guide.title, language, event.target.value),
-          })
-        }
-      />
-      <TextareaField
-        label={t("教程简介")}
-        value={guide.intro?.[language] ?? ""}
-        rows={2}
-        maxLength={1000}
-        onChange={(event) =>
-          onChange({
-            ...guide,
-            intro: updateText(guide.intro, language, event.target.value),
-          })
+          onChange(updateText(title, language, event.target.value), html)
         }
       />
 
-      <div className="grid gap-3">
-        {steps.map((step, index) => {
-          const item = stepOf(step)
-          return (
-            <div
-              key={index}
-              className="grid gap-3 rounded-lg border bg-background/60 p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium">
-                  {t("第 {{index}} 步", { index: index + 1 })}
-                </span>
-                <div className="flex items-center gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t("上移")}
-                    title={t("上移")}
-                    disabled={index === 0}
-                    onClick={() => moveStep(index, -1)}
-                  >
-                    <ChevronUp aria-hidden />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t("下移")}
-                    title={t("下移")}
-                    disabled={index === steps.length - 1}
-                    onClick={() => moveStep(index, 1)}
-                  >
-                    <ChevronDown aria-hidden />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="text-destructive"
-                    aria-label={t("删除步骤")}
-                    title={t("删除步骤")}
-                    onClick={() =>
-                      onChange({
-                        ...guide,
-                        steps: steps.filter((_, i) => i !== index),
-                      })
-                    }
-                  >
-                    <Trash2 aria-hidden />
-                  </Button>
-                </div>
-              </div>
-              <InputField
-                label={t("步骤标题")}
-                value={item.title[language] ?? ""}
-                maxLength={160}
-                onChange={(event) =>
-                  updateStep(index, "title", event.target.value)
-                }
-              />
-              <TextareaField
-                label={t("步骤描述")}
-                value={item.desc[language] ?? ""}
-                rows={2}
-                maxLength={2000}
-                onChange={(event) =>
-                  updateStep(index, "desc", event.target.value)
-                }
-              />
-              <TextareaField
-                label={t("步骤备注")}
-                value={item.note?.[language] ?? ""}
-                rows={2}
-                maxLength={2000}
-                placeholder={t("可选；会显示为橙色左边框提示")}
-                onChange={(event) =>
-                  updateStep(index, "note", event.target.value)
-                }
-              />
-            </div>
-          )
-        })}
-        <div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              onChange({
-                ...guide,
-                steps: [...steps, emptyStep()],
-              })
-            }
-          >
-            <Plus aria-hidden />
-            {t("添加步骤")}
-          </Button>
-        </div>
+      <TextareaField
+        label={t("教程 HTML")}
+        value={html[language] ?? ""}
+        rows={14}
+        maxLength={100000}
+        dir="ltr"
+        spellCheck={false}
+        className="min-h-72 font-mono text-xs leading-relaxed"
+        placeholder={`<p class="modal-subtitle">...</p>\n<ol class="guide-steps">...</ol>`}
+        onChange={(event) =>
+          onChange(title, updateText(html, language, event.target.value))
+        }
+      />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-pressed={preview}
+          onClick={() => setPreview((value) => !value)}
+        >
+          {preview ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+          {preview ? t("隐藏预览") : t("预览")}
+        </Button>
+        {preview && !html[language]?.trim() && (
+          <span className="text-xs text-muted-foreground">
+            {t("当前语言内容为空，预览使用回退内容")}
+          </span>
+        )}
       </div>
+
+      {preview && (
+        <section
+          dir={language === "fa" ? "rtl" : undefined}
+          className="grid gap-3 rounded-xl border bg-background/60 p-4"
+        >
+          {previewTitle && (
+            <h3 className="text-base font-semibold leading-snug wrap-anywhere">
+              {previewTitle}
+            </h3>
+          )}
+          {previewHtml ? (
+            <TutorialHtml
+              html={previewHtml}
+              dir={language === "fa" ? "rtl" : undefined}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {t("暂无安装教程")}
+            </p>
+          )}
+        </section>
+      )}
     </div>
   )
 }

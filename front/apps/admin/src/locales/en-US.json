@@ -2155,5 +2155,10 @@
   "添加步骤": "Add step",
   "第 {{index}} 步": "Step {{index}}",
   "管理各平台的显示状态、名称、副标题、下载地址、图标、安装教程与顺序。": "Manage each platform's visibility, name, subtitle, download URL, icon, installation guide and order.",
-  "编辑安装教程": "Edit installation guide"
+  "编辑安装教程": "Edit installation guide",
+  "当前语言内容为空，预览使用回退内容": "This language is empty; the preview uses fallback content",
+  "支持直接粘贴完整 HTML；脚本、iframe 和事件属性会在预览和前台被移除。当前语言为空时，前台会回退到英文或简体中文。": "Paste complete HTML directly; scripts, iframes and event attributes are removed in previews and on the site. When this language is empty, the site falls back to English or Simplified Chinese.",
+  "教程 HTML": "Tutorial HTML",
+  "暂无安装教程": "No installation guide yet",
+  "隐藏预览": "Hide preview"
 }

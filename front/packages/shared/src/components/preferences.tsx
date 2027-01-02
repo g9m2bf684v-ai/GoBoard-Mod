@@ -62,7 +62,7 @@ export function Preferences() {
             <Palette />
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Positioner className="z-60" sideOffset={6}>
+            <Popover.Positioner className="z-[100]" sideOffset={6}>
               <Popover.Popup
                 className={cn(
                   menuPopupClass,

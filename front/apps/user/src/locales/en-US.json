@@ -562,5 +562,7 @@
   "查看二维码与下载链接": "View QR code and download link",
   "立即下载": "Download Now",
   "选择您的设备，下载官方应用。": "Choose your device to get the official app.",
-  "安装教程": "Install Guide"
+  "安装教程": "Install Guide",
+  "复制失败": "Copy failed",
+  "暂无安装教程": "No installation guide yet"
 }

@@ -304,3 +304,196 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 客户端下载安装教程（后台预览和用户端弹窗共用） */
+.tutorial-html {
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.tutorial-html .modal-subtitle {
+  margin: 0 0 1rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+.tutorial-html .nextin-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.1rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+}
+.tutorial-html .nextin-banner > div {
+  min-width: 0;
+}
+.tutorial-html .nextin-banner > img {
+  width: 2.875rem;
+  height: 2.875rem;
+  flex: 0 0 auto;
+  border-radius: 0.75rem;
+  object-fit: cover;
+}
+.tutorial-html .nextin-banner-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--foreground);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.tutorial-html .official-tag {
+  padding: 0.125rem 0.45rem;
+  border-radius: 0.35rem;
+  background: rgb(249 115 22 / 0.14);
+  color: #ea580c;
+  font-size: 0.65rem;
+  font-weight: 600;
+}
+.tutorial-html .nextin-banner-sub {
+  margin-top: 0.15rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.tutorial-html .guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tutorial-html .guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+.tutorial-html .step-num {
+  display: grid;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: 0 0 1.5rem;
+  place-items: center;
+  margin-top: 0.05rem;
+  border-radius: 999px;
+  background: rgb(249 115 22 / 0.14);
+  color: #ea580c;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.tutorial-html .step-content {
+  min-width: 0;
+  flex: 1;
+}
+.tutorial-html .step-title {
+  margin: 0 0 0.25rem;
+  color: var(--foreground);
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.tutorial-html .step-desc {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+.tutorial-html .step-desc strong,
+.tutorial-html .step-note strong,
+.tutorial-html .step-box strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.tutorial-html .step-note {
+  margin-top: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-left: 2px solid #f97316;
+  border-radius: 0 0.625rem 0.625rem 0;
+  background: rgb(249 115 22 / 0.06);
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+.tutorial-html .step-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+.tutorial-html .step-code {
+  display: inline;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.3rem;
+  background: rgb(249 115 22 / 0.12);
+  color: #c2410c;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.tutorial-html[dir="rtl"] .step-note {
+  border-right: 2px solid #f97316;
+  border-left: none;
+  border-radius: 0.625rem 0 0 0.625rem;
+}
+.tutorial-html a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tutorial-html img {
+  max-width: 100%;
+  height: auto;
+}
+.tutorial-html h1,
+.tutorial-html h2,
+.tutorial-html h3,
+.tutorial-html h4,
+.tutorial-html h5,
+.tutorial-html h6 {
+  margin: 0 0 0.5rem;
+  color: var(--foreground);
+  font-weight: 650;
+  line-height: 1.35;
+}
+.tutorial-html h1 { font-size: 1.2rem; }
+.tutorial-html h2 { font-size: 1.1rem; }
+.tutorial-html h3 { font-size: 1rem; }
+.tutorial-html h4 { font-size: 0.9rem; }
+.tutorial-html p { margin: 0 0 0.6rem; }
+.tutorial-html ul,
+.tutorial-html ol:not(.guide-steps) {
+  margin: 0 0 0.6rem;
+  padding-inline-start: 1.25rem;
+}
+.tutorial-html li:not(.guide-step) { margin-bottom: 0.25rem; }
+.tutorial-html hr { margin: 0.75rem 0; border-color: var(--border); }
+.tutorial-html table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.tutorial-html pre { overflow-x: auto; }
+.tutorial-html th,
+.tutorial-html td {
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border);
+  text-align: start;
+}
+.dark .tutorial-html .step-num { color: #fb923c; }
+.dark .tutorial-html .official-tag { color: #fdba74; }
+.dark .tutorial-html .step-code { color: #fdba74; }

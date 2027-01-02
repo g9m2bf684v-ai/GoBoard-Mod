@@ -96,7 +96,7 @@ export function Select({
         </BaseSelect.Trigger>
         <BaseSelect.Portal>
           <BaseSelect.Positioner
-            className="z-60"
+            className="z-[100]"
             align="start"
             sideOffset={4}
             alignItemWithTrigger={false}

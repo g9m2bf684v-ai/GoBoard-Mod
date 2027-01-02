@@ -6,12 +6,11 @@ import {
   SwitchField,
 } from "@goboard/shared/components/fields"
 import { Toast } from "@goboard/shared/components/toast"
-import type {
-  ClientDownload,
-  ClientDownloadGuide,
-  ClientPlatform,
+import type { ClientDownload, ClientPlatform } from "@goboard/shared/lib/clients"
+import {
+  clientPlatforms,
+  tutorialLanguages,
 } from "@goboard/shared/lib/clients"
-import { clientPlatforms } from "@goboard/shared/lib/clients"
 import { t } from "@goboard/shared/lib/i18n"
 import {
   BookOpen,
@@ -49,28 +48,20 @@ const platformDefaults: Record<ClientPlatform, PlatformDefault> = {
 
 const defaultPlatforms: ClientPlatform[] = ["ios", "android", "macos", "windows"]
 
-function emptyGuide(): ClientDownloadGuide {
-  return { title: {}, intro: {}, steps: [] }
-}
-
-function normalizeGuide(guide?: ClientDownloadGuide): ClientDownloadGuide {
-  return {
-    title: guide?.title ?? {},
-    intro: guide?.intro ?? {},
-    steps: (guide?.steps ?? []).map((step) => ({
-      title: step.title ?? {},
-      desc: step.desc ?? {},
-      note: step.note ?? {},
-    })),
-  }
+function normalizeTutorial(values?: Record<string, string>) {
+  return Object.fromEntries(
+    tutorialLanguages.map(({ value }) => [value, values?.[value] ?? ""])
+  )
 }
 
 function normalizeDownload(download: ClientDownload): ClientDownload {
   const preset = platformDefaults[download.platform]
   const subtitle =
     download.subtitle ?? download.description ?? preset?.subtitle ?? ""
+  const rest = { ...download }
+  delete rest.guide
   return {
-    ...download,
+    ...rest,
     id: download.id || download.platform,
     enabled: download.enabled ?? true,
     order: download.order ?? 0,
@@ -80,7 +71,9 @@ function normalizeDownload(download: ClientDownload): ClientDownload {
     url: download.url ?? "",
     icon: download.icon ?? "",
     use_site_logo: download.use_site_logo ?? preset?.useSiteLogo ?? false,
-    guide: normalizeGuide(download.guide),
+    tutorial_title: normalizeTutorial(download.tutorial_title),
+    tutorial_html: normalizeTutorial(download.tutorial_html),
+    tutorial_configured: true,
   }
 }
 
@@ -120,7 +113,9 @@ function blankDownload(
     url: "",
     icon: "",
     use_site_logo: preset.useSiteLogo,
-    guide: emptyGuide(),
+    tutorial_title: normalizeTutorial(),
+    tutorial_html: normalizeTutorial(),
+    tutorial_configured: true,
   }
 }
 
@@ -334,13 +329,22 @@ export function ClientDownloadsEditor({
               <BookOpen aria-hidden className="size-4 text-orange-500" />
               {t("安装教程")}
               <span className="text-xs font-normal text-muted-foreground">
-                ({download.guide?.steps?.length ?? 0})
+                (
+                {
+                  Object.values(download.tutorial_html ?? {}).filter((value) =>
+                    value.trim()
+                  ).length
+                }
+                /8)
               </span>
             </summary>
             <div className="mt-3">
               <ClientDownloadGuideEditor
-                guide={download.guide ?? emptyGuide()}
-                onChange={(guide) => update(index, { guide })}
+                title={download.tutorial_title ?? {}}
+                html={download.tutorial_html ?? {}}
+                onChange={(tutorial_title, tutorial_html) =>
+                  update(index, { tutorial_title, tutorial_html })
+                }
               />
             </div>
           </details>

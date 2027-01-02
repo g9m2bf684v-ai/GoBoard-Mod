@@ -50,7 +50,7 @@ func TestGetSettingsIncludesDefaultClientDownloads(t *testing.T) {
 	if len(out.Client.Downloads) != 4 || out.Client.Downloads[0].Platform != "ios" || out.Client.Downloads[3].Platform != "windows" {
 		t.Fatalf("admin settings downloads = %+v", out.Client.Downloads)
 	}
-	if out.Client.Downloads[0].Guide.Title["en"] == "" || out.Client.Downloads[0].Subtitle == "" {
+	if out.Client.Downloads[0].TutorialTitle["en"] == "" || out.Client.Downloads[0].TutorialHTML["en"] == "" || out.Client.Downloads[0].Subtitle == "" {
 		t.Fatalf("admin settings download details = %+v", out.Client.Downloads[0])
 	}
 	if got := settings.Get().Client.Downloads; len(got) != 0 {
@@ -74,7 +74,7 @@ func TestClientDownloadDefaultsEndpoint(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Downloads) != 4 || out.Downloads[1].Platform != "android" || out.Downloads[1].Guide.Title["vi"] == "" {
+	if len(out.Downloads) != 4 || out.Downloads[1].Platform != "android" || out.Downloads[1].TutorialTitle["vi"] == "" || len(out.Downloads[1].TutorialHTML) != 8 {
 		t.Fatalf("default endpoint downloads = %+v", out.Downloads)
 	}
 }

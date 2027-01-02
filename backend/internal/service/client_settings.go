@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"html"
 	"net/url"
 	"sort"
 	"strings"
@@ -43,17 +44,20 @@ func (g ClientDownloadGuide) isZero() bool {
 
 // ClientDownload is one official client download entry.
 type ClientDownload struct {
-	ID          string              `json:"id"`
-	Platform    string              `json:"platform"`
-	Enabled     *bool               `json:"enabled"`
-	Order       int                 `json:"order"`
-	Name        string              `json:"name"`
-	Subtitle    string              `json:"subtitle"`
-	Description string              `json:"description,omitempty"` // legacy alias of subtitle
-	URL         string              `json:"url"`
-	Icon        string              `json:"icon"`
-	UseSiteLogo bool                `json:"use_site_logo"`
-	Guide       ClientDownloadGuide `json:"guide"`
+	ID                 string                  `json:"id"`
+	Platform           string                  `json:"platform"`
+	Enabled            *bool                   `json:"enabled"`
+	Order              int                     `json:"order"`
+	Name               string                  `json:"name"`
+	Subtitle           string                  `json:"subtitle"`
+	Description        string                  `json:"description,omitempty"` // legacy alias of subtitle
+	URL                string                  `json:"url"`
+	Icon               string                  `json:"icon"`
+	UseSiteLogo        bool                    `json:"use_site_logo"`
+	TutorialTitle      ClientDownloadGuideText `json:"tutorial_title"`
+	TutorialHTML       ClientDownloadGuideText `json:"tutorial_html"`
+	TutorialConfigured bool                    `json:"tutorial_configured,omitempty"`
+	Guide              ClientDownloadGuide     `json:"guide"`
 }
 
 // IsEnabled treats entries saved before the enabled flag was introduced as enabled.
@@ -124,14 +128,8 @@ func applyClientDownloadEntryDefaults(items []ClientDownload) {
 		d.Description = strings.TrimSpace(d.Description)
 		d.URL = strings.TrimSpace(d.URL)
 		d.Icon = strings.TrimSpace(d.Icon)
-		legacy := d.ID == ""
-		if legacy {
+		if d.ID == "" {
 			d.ID = d.Platform
-			if d.Guide.isZero() {
-				if base, ok := defaultClientDownloadByPlatform(d.Platform); ok {
-					d.Guide = base.Guide
-				}
-			}
 		}
 		if d.Subtitle == "" {
 			d.Subtitle = d.Description
@@ -145,9 +143,126 @@ func applyClientDownloadEntryDefaults(items []ClientDownload) {
 		if d.Order <= 0 {
 			d.Order = i + 1
 		}
+		applyClientDownloadTutorialDefaults(d)
 	}
 	ensureUniqueClientDownloadIDs(items)
 	sortClientDownloads(items)
+}
+
+func applyClientDownloadTutorialDefaults(d *ClientDownload) {
+	if d.TutorialConfigured {
+		return
+	}
+	base, hasBase := defaultClientDownloadByPlatform(d.Platform)
+	legacyTitle, legacyHTML := legacyGuideTutorial(d.Guide)
+	if d.TutorialTitle == nil {
+		d.TutorialTitle = ClientDownloadGuideText{}
+	}
+	if d.TutorialHTML == nil {
+		d.TutorialHTML = ClientDownloadGuideText{}
+	}
+	for _, language := range clientTutorialLanguages {
+		if strings.TrimSpace(d.TutorialTitle[language]) == "" {
+			if value := legacyTitle[language]; value != "" {
+				d.TutorialTitle[language] = value
+			} else if hasBase {
+				d.TutorialTitle[language] = base.TutorialTitle[language]
+			}
+		}
+		if strings.TrimSpace(d.TutorialHTML[language]) == "" {
+			if value := legacyHTML[language]; value != "" {
+				d.TutorialHTML[language] = value
+			} else if hasBase {
+				d.TutorialHTML[language] = base.TutorialHTML[language]
+			}
+		}
+	}
+}
+
+func legacyGuideTutorial(guide ClientDownloadGuide) (ClientDownloadGuideText, ClientDownloadGuideText) {
+	titles := ClientDownloadGuideText{}
+	bodies := ClientDownloadGuideText{}
+	for _, pair := range []struct{ old, current string }{
+		{"zh", "zh-CN"}, {"vi", "vi"}, {"en", "en"},
+	} {
+		if title := strings.TrimSpace(guide.Title[pair.old]); title != "" {
+			titles[pair.current] = title
+		}
+		if body := legacyGuideHTML(guide, pair.old); body != "" {
+			bodies[pair.current] = body
+		}
+	}
+	return titles, bodies
+}
+
+func legacyGuideHTML(guide ClientDownloadGuide, language string) string {
+	intro := legacyGuideText(guide.Intro[language])
+	if intro == "" && len(guide.Steps) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	if intro != "" {
+		out.WriteString(`<p class="modal-subtitle">` + intro + `</p>`)
+	}
+	if len(guide.Steps) > 0 {
+		out.WriteString(`<ol class="guide-steps">`)
+		for index, step := range guide.Steps {
+			title := legacyGuideText(step.Title[language])
+			desc := legacyGuideText(step.Desc[language])
+			note := legacyGuideText(step.Note[language])
+			if title == "" && desc == "" && note == "" {
+				continue
+			}
+			out.WriteString(`<li class="guide-step"><span class="step-num">`)
+			out.WriteString(fmt.Sprintf("%d", index+1))
+			out.WriteString(`</span><div class="step-content">`)
+			if title != "" {
+				out.WriteString(`<div class="step-title">` + title + `</div>`)
+			}
+			if desc != "" {
+				out.WriteString(`<p class="step-desc">` + desc + `</p>`)
+			}
+			if note != "" {
+				out.WriteString(`<div class="step-note">` + note + `</div>`)
+			}
+			out.WriteString(`</div></li>`)
+		}
+		out.WriteString(`</ol>`)
+	}
+	return out.String()
+}
+
+func legacyGuideText(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	value = html.EscapeString(value)
+	value = strings.ReplaceAll(value, "\n", "<br>")
+	value = strings.ReplaceAll(value, "youyivpn", `<span class="step-code">youyivpn</span>`)
+	return value
+}
+
+// TutorialForLanguage resolves the current language and falls back to en, then zh-CN.
+func (d ClientDownload) TutorialForLanguage(language string) (string, string) {
+	return tutorialLocalized(d.TutorialTitle, language), tutorialLocalized(d.TutorialHTML, language)
+}
+
+func tutorialLocalized(values ClientDownloadGuideText, language string) string {
+	if value := strings.TrimSpace(values[language]); value != "" {
+		return values[language]
+	}
+	for _, fallback := range []string{"en", "zh-CN"} {
+		if value := strings.TrimSpace(values[fallback]); value != "" {
+			return values[fallback]
+		}
+	}
+	for _, item := range clientTutorialLanguages {
+		if value := strings.TrimSpace(values[item]); value != "" {
+			return values[item]
+		}
+	}
+	return ""
 }
 
 func ensureUniqueClientDownloadIDs(items []ClientDownload) {
@@ -225,6 +340,16 @@ func validClientDownloadID(value string) bool {
 
 var clientGuideLanguages = map[string]bool{"zh": true, "vi": true, "en": true}
 
+var clientTutorialLanguages = []string{"zh-CN", "zh-TW", "en", "ja", "ko", "vi", "ru", "fa"}
+
+var clientTutorialLanguageSet = func() map[string]bool {
+	out := make(map[string]bool, len(clientTutorialLanguages))
+	for _, language := range clientTutorialLanguages {
+		out[language] = true
+	}
+	return out
+}()
+
 func guideUnprintable(r rune) bool {
 	return r != '\n' && r != '\t' && node.Unprintable(r)
 }
@@ -256,6 +381,40 @@ func guideTextEmpty(values ClientDownloadGuideText) bool {
 		}
 	}
 	return true
+}
+
+func normalizeTutorialText(label httpx.Term, values *ClientDownloadGuideText, maxLength int) error {
+	if *values == nil {
+		*values = ClientDownloadGuideText{}
+	}
+	for language, value := range *values {
+		if !clientTutorialLanguageSet[language] {
+			return httpx.Invalid("安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言")
+		}
+		value = strings.ReplaceAll(value, "\r\n", "\n")
+		value = strings.ReplaceAll(value, "\r", "\n")
+		value = strings.TrimSpace(value)
+		if utf8.RuneCountInString(value) > maxLength || strings.ContainsFunc(value, guideUnprintable) {
+			return httpx.Invalidf("%s不能超过 %d 个字符", label, maxLength)
+		}
+		(*values)[language] = value
+	}
+	for _, language := range clientTutorialLanguages {
+		if _, ok := (*values)[language]; !ok {
+			(*values)[language] = ""
+		}
+	}
+	return nil
+}
+
+func normalizeClientTutorial(d *ClientDownload) error {
+	if err := firstError(
+		normalizeTutorialText("教程标题", &d.TutorialTitle, 200),
+		normalizeTutorialText("教程 HTML", &d.TutorialHTML, 100000),
+	); err != nil {
+		return err
+	}
+	return nil
 }
 
 func normalizeClientGuide(guide *ClientDownloadGuide) error {
@@ -323,6 +482,9 @@ func (s *ClientSettings) normalize() error {
 			return err
 		}
 		if err := normalizeClientGuide(&d.Guide); err != nil {
+			return err
+		}
+		if err := normalizeClientTutorial(d); err != nil {
 			return err
 		}
 	}

@@ -184,19 +184,76 @@ func TestClientDownloadSeedWhenEmpty(t *testing.T) {
 		if item.Platform != want[i].platform || item.Name != want[i].name || item.Subtitle != want[i].subtitle || item.Order != i+1 {
 			t.Fatalf("seeded item %d = %+v", i, item)
 		}
-		if item.Guide.Title["en"] == "" || len(item.Guide.Steps) < 5 {
-			t.Fatalf("seeded guide %d = %+v", i, item.Guide)
+		if item.TutorialTitle["en"] == "" || item.TutorialHTML["en"] == "" || len(item.TutorialTitle) != 8 || len(item.TutorialHTML) != 8 {
+			t.Fatalf("seeded tutorial %d = %+v", i, item)
+		}
+		if !strings.Contains(item.TutorialHTML["zh-CN"], "guide-steps") || !strings.Contains(item.TutorialHTML["en"], "step-note") {
+			t.Fatalf("seeded tutorial html %d is missing sample classes", i)
+		}
+		if !item.TutorialConfigured {
+			t.Fatalf("seeded tutorial %d should be configured", i)
 		}
 	}
-	if effective[0].Guide.Title["zh"] != "在 iPhone 和 iPad 上安装" || effective[3].Guide.Title["vi"] != "Cài đặt trên Windows" {
-		t.Fatalf("localized guide titles = %+v", effective)
+	if effective[0].TutorialTitle["zh-CN"] != "在 iPhone 和 iPad 上安装" || effective[3].TutorialTitle["vi"] != "Cài đặt trên Windows" {
+		t.Fatalf("localized tutorial titles = %+v", effective)
 	}
-	if effective[3].Guide.Steps[5].Note["en"] == "" {
-		t.Fatal("Windows troubleshooting note is missing")
+	if !strings.Contains(effective[3].TutorialHTML["en"], "Server list empty after switching servers") || !strings.Contains(effective[3].TutorialHTML["en"], "step-note") {
+		t.Fatal("Windows troubleshooting tutorial HTML is missing")
+	}
+	if !strings.Contains(effective[0].TutorialHTML["en"], `class="nextin-banner"`) {
+		t.Fatal("iOS tutorial HTML is missing the Nextin banner")
+	}
+	// Empty current language must fall back to en, then zh-CN.
+	fallback := effective[1]
+	fallback.TutorialTitle["ja"] = ""
+	fallback.TutorialHTML["ja"] = ""
+	title, html := fallback.TutorialForLanguage("ja")
+	if title != fallback.TutorialTitle["en"] || html != fallback.TutorialHTML["en"] {
+		t.Fatalf("fallback = %q / %q", title, html)
+	}
+	fallback.TutorialTitle["en"] = ""
+	fallback.TutorialHTML["en"] = ""
+	title, html = fallback.TutorialForLanguage("ja")
+	if title != fallback.TutorialTitle["zh-CN"] || html != fallback.TutorialHTML["zh-CN"] {
+		t.Fatalf("fallback to zh-CN = %q / %q", title, html)
 	}
 	public := loaded.PublicClientDownloads()
 	if len(public) != 4 || public[0].Platform != "ios" || public[3].Platform != "windows" {
 		t.Fatalf("public seeded downloads = %+v", public)
+	}
+}
+
+func TestDefaultClientDownloadsHaveAllTutorialLanguagesAndFallback(t *testing.T) {
+	platforms := map[string]bool{"ios": false, "android": false, "macos": false, "windows": false}
+	for _, item := range DefaultClientDownloads() {
+		platforms[item.Platform] = true
+		for _, language := range clientTutorialLanguages {
+			if strings.TrimSpace(item.TutorialTitle[language]) == "" || strings.TrimSpace(item.TutorialHTML[language]) == "" {
+				t.Fatalf("missing tutorial %s/%s", item.Platform, language)
+			}
+			title, html := item.TutorialForLanguage(language)
+			if title == "" || html == "" {
+				t.Fatalf("tutorial resolver failed %s/%s", item.Platform, language)
+			}
+		}
+		fallback := item
+		fallback.TutorialTitle["fa"] = ""
+		fallback.TutorialHTML["fa"] = ""
+		title, html := fallback.TutorialForLanguage("fa")
+		if title != item.TutorialTitle["en"] || html != item.TutorialHTML["en"] {
+			t.Fatalf("%s fa fallback = %q / %q", item.Platform, title, html)
+		}
+		fallback.TutorialTitle["en"] = ""
+		fallback.TutorialHTML["en"] = ""
+		title, html = fallback.TutorialForLanguage("fa")
+		if title != item.TutorialTitle["zh-CN"] || html != item.TutorialHTML["zh-CN"] {
+			t.Fatalf("%s fa fallback to zh-CN = %q / %q", item.Platform, title, html)
+		}
+	}
+	for platform, found := range platforms {
+		if !found {
+			t.Fatalf("default platform %s missing", platform)
+		}
 	}
 }
 
@@ -231,9 +288,36 @@ func TestDefaultClientDownloadsNormalize(t *testing.T) {
 		t.Fatalf("normalized defaults = %+v", s)
 	}
 	for _, d := range s.Downloads {
-		if d.ID == "" || d.Subtitle == "" || d.Order == 0 || d.Guide.Title["zh"] == "" {
+		if d.ID == "" || d.Subtitle == "" || d.Order == 0 || d.TutorialTitle["zh-CN"] == "" || d.TutorialHTML["zh-CN"] == "" || !d.TutorialConfigured {
 			t.Fatalf("default missing fields: %+v", d)
 		}
+	}
+}
+
+func TestClientDownloadLegacyGuideMigratesToHTML(t *testing.T) {
+	loaded, err := loadSettings([]storedb.Setting{{
+		Name:  "client",
+		Value: []byte(`{"downloads":[{"id":"windows","platform":"windows","order":1,"name":"Windows","subtitle":"EXE · Windows","url":"https://example.com/vpn.exe","enabled":true,"guide":{"title":{"zh":"旧教程","vi":"Hướng dẫn cũ","en":"Old guide"},"intro":{"zh":"旧简介","vi":"Giới thiệu cũ","en":"Old intro"},"steps":[{"title":{"zh":"旧步骤","vi":"Bước cũ","en":"Old step"},"desc":{"zh":"旧描述","vi":"Mô tả cũ","en":"Old desc"},"note":{"zh":"旧备注","vi":"Ghi chú cũ","en":"Old note"}}]}}]}`),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := loaded.Client.Downloads[0]
+	if entry.TutorialConfigured {
+		t.Fatal("legacy entry should be migrated on read, not marked configured")
+	}
+	if entry.TutorialTitle["zh-CN"] != "旧教程" || entry.TutorialTitle["en"] != "Old guide" {
+		t.Fatalf("legacy tutorial titles = %+v", entry.TutorialTitle)
+	}
+	if !strings.Contains(entry.TutorialHTML["zh-CN"], "旧步骤") || !strings.Contains(entry.TutorialHTML["zh-CN"], "step-note") {
+		t.Fatalf("legacy zh tutorial HTML = %q", entry.TutorialHTML["zh-CN"])
+	}
+	if !strings.Contains(entry.TutorialHTML["en"], "Old step") || !strings.Contains(entry.TutorialHTML["en"], "Old note") {
+		t.Fatalf("legacy en tutorial HTML = %q", entry.TutorialHTML["en"])
+	}
+	// The five new languages are seeded from the default sample for the platform.
+	if entry.TutorialHTML["ja"] == "" || entry.TutorialTitle["ja"] == "" {
+		t.Fatal("legacy migration did not seed the remaining languages")
 	}
 }
 
@@ -265,6 +349,26 @@ func TestClientGuideEmptyNoteRoundTrip(t *testing.T) {
 	loaded.applyDownloadDefaults()
 	if !reflect.DeepEqual(s.Downloads, loaded.Downloads) {
 		t.Fatalf("normalized downloads differ after save/load: %+v / %+v", s.Downloads, loaded.Downloads)
+	}
+}
+
+func TestClientTutorialValidation(t *testing.T) {
+	base := ClientDownload{ID: "ios", Platform: "ios", Name: "iOS", URL: "https://example.com/ios", TutorialConfigured: true}
+	badLang := base
+	badLang.TutorialTitle = ClientDownloadGuideText{"zh": "only three-letter legacy key"}
+	if err := (&ClientSettings{Downloads: []ClientDownload{badLang}}).normalize(); err == nil {
+		t.Fatal("non-tutorial language key accepted")
+	}
+	tooLong := base
+	tooLong.TutorialTitle = ClientDownloadGuideText{"en": strings.Repeat("x", 201)}
+	if err := (&ClientSettings{Downloads: []ClientDownload{tooLong}}).normalize(); err == nil {
+		t.Fatal("long tutorial title accepted")
+	}
+	ok := base
+	ok.TutorialTitle = ClientDownloadGuideText{"en": "Install"}
+	ok.TutorialHTML = ClientDownloadGuideText{"en": "<div class=\"step-note\">safe</div>"}
+	if err := (&ClientSettings{Downloads: []ClientDownload{ok}}).normalize(); err != nil {
+		t.Fatal(err)
 	}
 }
 

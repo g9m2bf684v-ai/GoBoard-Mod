@@ -655,5 +655,8 @@
   "第 %d 个客户端的平台不正确": "Nền tảng của ứng dụng thứ %d không hợp lệ",
   "第 %d 个客户端的名称不能为空且不超过 64 个字符": "Tên ứng dụng thứ %d phải từ 1 đến 64 ký tự",
   "客户端副标题": "Phụ đề ứng dụng",
-  "客户端下载最多 60 个": "Tối đa 60 ứng dụng"
+  "客户端下载最多 60 个": "Tối đa 60 ứng dụng",
+  "教程标题": "Tiêu đề hướng dẫn",
+  "教程 HTML": "HTML hướng dẫn",
+  "安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言": "Hướng dẫn cài đặt chỉ hỗ trợ zh-CN, zh-TW, en, ja, ko, vi, ru và fa."
 }
