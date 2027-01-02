@@ -99,7 +99,7 @@ export function DownloadGuideDialog({
               href={download.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 text-sm font-semibold text-white shadow-[0_10px_24px_-14px_rgb(234_88_12/0.9)] transition-colors hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500"
+              className="ez-download-now inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 text-sm font-semibold text-white shadow-[0_10px_24px_-14px_rgb(234_88_12/0.9)] transition-colors hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500"
             >
               <Download aria-hidden className="size-4" />
               {t("立即下载")}

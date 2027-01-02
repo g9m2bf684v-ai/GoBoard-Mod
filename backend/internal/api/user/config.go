@@ -46,6 +46,8 @@ type appearance struct {
 	CustomHTML       string             `json:"custom_html"`
 	CustomNotice     string             `json:"custom_notice"`
 	ThemeID          string             `json:"theme_id"`
+	EzSeason         string             `json:"ez_season"`
+	EzSeasonEffect   bool               `json:"ez_season_effect"`
 	// Nextin 一键登录配置不包含任何密钥，站点标识本就会写进 App 深链。
 	NextinLoginEnabled       bool   `json:"nextin_login_enabled"`
 	NextinSiteIdentifier     string `json:"nextin_site_identifier"`
@@ -79,7 +81,8 @@ func PublicConfig(s *service.Settings) any {
 			AllowCustomTheme: s.Appearance.AllowCustomTheme, ThemeColor: s.Appearance.ThemeColor,
 			DefaultColorMode: s.Appearance.DefaultColorMode, BackgroundURL: s.Appearance.BackgroundURL,
 			CustomHTML: s.Appearance.CustomHTML, CustomNotice: s.Appearance.CustomNotice,
-			ThemeID: s.Appearance.ThemeID, NextinLoginEnabled: s.Appearance.NextinLoginEnabled,
+			ThemeID: s.Appearance.ThemeID, EzSeason: s.Appearance.EffectiveEzSeason(),
+			EzSeasonEffect: s.Appearance.EzSeasonEffect, NextinLoginEnabled: s.Appearance.NextinLoginEnabled,
 			NextinSiteIdentifier: s.Appearance.NextinSiteIdentifier, NextinLoginTitle: s.Appearance.NextinLoginTitle,
 			NextinLoginDescription: s.Appearance.NextinLoginDescription, NextinLoginButton: s.Appearance.NextinLoginButton,
 			NextinLoginTitleZh: s.Appearance.NextinLoginTitleZh, NextinLoginTitleVi: s.Appearance.NextinLoginTitleVi,

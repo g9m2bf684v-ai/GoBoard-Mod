@@ -294,6 +294,10 @@ type AppearanceSettings struct {
 	ExternalOrigins []string `json:"external_origins"`
 	// ThemeID 选择用户端主题。classic 为默认 React/TS 主题，ez-goboard 为 EZ-GoBoard 主题。
 	ThemeID string `json:"theme_id"`
+	// EzSeason 控制 EZ-GoBoard 的四季风格；default 保留原有暖橙，auto 按当前月份解析。
+	EzSeason string `json:"ez_season"`
+	// EzSeasonEffect 控制是否显示极轻的季节装饰动画。
+	EzSeasonEffect bool `json:"ez_season_effect"`
 	// NextinLoginEnabled 控制用户端首页是否显示 Nextin 一键登录卡片。
 	NextinLoginEnabled bool `json:"nextin_login_enabled"`
 	// NextinSiteIdentifier 是 @NextinApp_bot 分配的站点标识，用于生成 App 深链。
@@ -322,6 +326,13 @@ const (
 	ThemeClassic   = "classic"
 	ThemeEZGoBoard = "ez-goboard"
 
+	EzSeasonDefault = "default"
+	EzSeasonAuto    = "auto"
+	EzSeasonSpring  = "spring"
+	EzSeasonSummer  = "summer"
+	EzSeasonAutumn  = "autumn"
+	EzSeasonWinter  = "winter"
+
 	defaultNextinLoginDeepLink = "nextin://install-config?siteIdentifier={siteIdentifier}&authData={authData}"
 
 	// 旧版本把英文文案写进了默认设置，加载时识别并清空，改由用户端 i18n 显示。
@@ -336,6 +347,32 @@ func (s *AppearanceSettings) clearLegacyNextinDefaults() {
 	if s.NextinLoginDescription == legacyNextinLoginDescription {
 		s.NextinLoginDescription = ""
 	}
+}
+
+func validEzSeason(value string) bool {
+	switch value {
+	case EzSeasonDefault, EzSeasonAuto, EzSeasonSpring, EzSeasonSummer, EzSeasonAutumn, EzSeasonWinter:
+		return true
+	default:
+		return false
+	}
+}
+
+// applyEzSeasonDefaults 给旧数据库补默认值；不合法的历史值也按 default 展示。
+func (s *AppearanceSettings) applyEzSeasonDefaults() {
+	s.EzSeason = strings.ToLower(strings.TrimSpace(s.EzSeason))
+	if !validEzSeason(s.EzSeason) {
+		s.EzSeason = EzSeasonDefault
+	}
+}
+
+// EffectiveEzSeason 始终返回可用的季节风格，供公开配置和旧数据兜底。
+func (s AppearanceSettings) EffectiveEzSeason() string {
+	season := strings.ToLower(strings.TrimSpace(s.EzSeason))
+	if validEzSeason(season) {
+		return season
+	}
+	return EzSeasonDefault
 }
 
 // PluginSettings 是编译进程序的安全扩展配置。只支持受控的内置 Webhook，
@@ -495,7 +532,7 @@ func defaultSettings() *Settings {
 		},
 		Appearance: AppearanceSettings{
 			ThemeColor: "#4F46E5", DefaultColorMode: "system", AllowCustomTheme: true, ExternalOrigins: []string{},
-			ThemeID: ThemeClassic, NextinLoginDeepLink: defaultNextinLoginDeepLink,
+			ThemeID: ThemeClassic, EzSeason: EzSeasonDefault, NextinLoginDeepLink: defaultNextinLoginDeepLink,
 		},
 		Plugins:     PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
 		LegacyTheme: LegacyThemeSettings{Configs: map[string]map[string]any{}},
@@ -1125,6 +1162,13 @@ func (s *AppearanceSettings) normalize() error {
 	default:
 		return httpx.Invalid("用户端主题不正确")
 	}
+	s.EzSeason = strings.ToLower(strings.TrimSpace(s.EzSeason))
+	if s.EzSeason == "" {
+		s.EzSeason = EzSeasonDefault
+	}
+	if !validEzSeason(s.EzSeason) {
+		return httpx.Invalid("季节风格只能是 default、auto、spring、summer、autumn 或 winter")
+	}
 	s.NextinLoginTitle = strings.TrimSpace(s.NextinLoginTitle)
 	s.NextinLoginDescription = strings.TrimSpace(s.NextinLoginDescription)
 	s.NextinLoginButton = strings.TrimSpace(s.NextinLoginButton)
@@ -1334,6 +1378,7 @@ func loadSettings(rows []db.Setting, err error) (*Settings, error) {
 		}
 	}
 	settings.Appearance.clearLegacyNextinDefaults()
+	settings.Appearance.applyEzSeasonDefaults()
 	settings.Client.applyDownloadDefaults()
 	return settings, nil
 }

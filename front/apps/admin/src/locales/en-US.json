@@ -2169,5 +2169,14 @@
   "已加载默认教程，请保存": "Default guide loaded. Click Save to apply.",
   "未找到该平台的默认教程": "No default guide found for this platform.",
   "24个月": "24 months",
-  "36个月": "36 months"
+  "36个月": "36 months",
+  "季节风格": "Season style",
+  "自动 (按月份)": "Auto (by month)",
+  "3–5 春 / 6–8 夏 / 9–11 秋 / 12–2 冬": "Mar–May Spring / Jun–Aug Summer / Sep–Nov Autumn / Dec–Feb Winter",
+  "春季": "Spring",
+  "夏季": "Summer",
+  "秋季": "Autumn",
+  "冬季": "Winter",
+  "启用季节轻动画": "Enable light seasonal effects",
+  "仅显示很轻的装饰（樱花 / 雪 / 落叶 / 光束），设备启用减少动态效果时自动关闭。": "Shows only very light decorations (petals / snow / leaves / light beams); automatically disabled when the device requests reduced motion."
 }

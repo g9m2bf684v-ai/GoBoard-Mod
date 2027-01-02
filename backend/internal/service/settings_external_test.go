@@ -580,6 +580,51 @@ func TestAppearanceThemeAndNextinNormalize(t *testing.T) {
 	}
 }
 
+func TestAppearanceEzSeasonNormalize(t *testing.T) {
+	for _, season := range []string{"default", "auto", "spring", "summer", "autumn", "winter", " SPring ", "SUMmer"} {
+		a := AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", EzSeason: season, EzSeasonEffect: true}
+		if err := a.normalize(); err != nil {
+			t.Fatalf("valid season %q rejected: %v", season, err)
+		}
+		want := strings.ToLower(strings.TrimSpace(season))
+		if a.EzSeason != want || !a.EzSeasonEffect {
+			t.Fatalf("season %q normalized to %+v", season, a)
+		}
+	}
+	for _, season := range []string{"monsoon", "springx", "winter!"} {
+		a := AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", EzSeason: season}
+		if err := a.normalize(); err == nil {
+			t.Fatalf("garbage season %q accepted", season)
+		}
+	}
+}
+
+func TestAppearanceEzSeasonOldDBFallback(t *testing.T) {
+	loaded, err := loadSettings([]storedb.Setting{{Name: "appearance", Value: []byte(`{"theme_id":"ez-goboard"}`)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Appearance.EzSeason != EzSeasonDefault || loaded.Appearance.EzSeasonEffect {
+		t.Fatalf("old DB season fallback = %+v", loaded.Appearance)
+	}
+	for _, raw := range []string{`{"ez_season":""}`, `{"ez_season":"garbage"}`} {
+		loaded, err := loadSettings([]storedb.Setting{{Name: "appearance", Value: []byte(raw)}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.Appearance.EzSeason != EzSeasonDefault {
+			t.Fatalf("invalid stored season %q became %q", raw, loaded.Appearance.EzSeason)
+		}
+	}
+	loaded, err = loadSettings([]storedb.Setting{{Name: "appearance", Value: []byte(`{"ez_season":"spring","ez_season_effect":true}`)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Appearance.EzSeason != EzSeasonSpring || !loaded.Appearance.EzSeasonEffect {
+		t.Fatalf("stored season = %+v", loaded.Appearance)
+	}
+}
+
 func TestSiteLogoUploadPathNormalize(t *testing.T) {
 	logo := "/uploads/logo_" + strings.Repeat("a", 64) + ".png"
 	valid := SiteSettings{Name: "GoBoard", Currency: "CNY", CurrencySymbol: "¥", LogoURL: logo}

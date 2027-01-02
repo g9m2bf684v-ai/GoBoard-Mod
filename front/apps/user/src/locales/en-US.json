@@ -579,5 +579,12 @@
   "验证码已发送，请查收邮件": "Code sent. Please check your email",
   "高": "High",
   "默认": "Default",
-  "不限设备": "Unlimited devices"
+  "不限设备": "Unlimited devices",
+  "季节风格": "Season style",
+  "自动 (按月份)": "Auto (by month)",
+  "3–5 春 / 6–8 夏 / 9–11 秋 / 12–2 冬": "Mar–May Spring / Jun–Aug Summer / Sep–Nov Autumn / Dec–Feb Winter",
+  "春季": "Spring",
+  "夏季": "Summer",
+  "秋季": "Autumn",
+  "冬季": "Winter"
 }

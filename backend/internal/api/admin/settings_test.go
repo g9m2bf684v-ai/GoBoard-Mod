@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"goboard/internal/auth"
+	"goboard/internal/httpx"
 	"goboard/internal/service"
 	"goboard/internal/store"
 	storedb "goboard/internal/store/db"
@@ -117,5 +119,38 @@ func TestClientDownloadDefaultsRejectsNonAdminToken(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestUpdateAppearanceRejectsInvalidEzSeason(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sqlDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	mock.ExpectQuery(`SELECT name, value, updated_at FROM setting`).
+		WillReturnRows(sqlmock.NewRows([]string{"name", "value", "updated_at"}))
+	st := &store.Store{Queries: storedb.New(sqlDB), DB: sqlDB}
+	settings, err := service.NewSettingsStore(context.Background(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{Settings: settings}
+	r := gin.New()
+	r.PUT("/settings/:group", func(c *gin.Context) {
+		c.Set("user", &storedb.User{ID: 1})
+		c.Set("session", int64(1))
+		httpx.Handler(h.updateSettings).Gin(c)
+	})
+	req := httptest.NewRequest(http.MethodPut, "/settings/appearance", strings.NewReader(`{"ez_season":"monsoon"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

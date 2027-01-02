@@ -28,6 +28,7 @@ import { PrivateConfigContext, SiteConfigContext } from "./site-config"
 import { SiteDocument } from "./site-document"
 import { SiteNotice } from "./components/site-notice"
 import { EZ_THEME_ID } from "./theme"
+import { resolveEzSeason } from "./theme/ez/season"
 
 const Layout = page(() => import("./Layout"), "Layout")
 const DownloadPage = page(() => import("./pages/DownloadPage"), "DownloadPage")
@@ -81,17 +82,27 @@ export function App({ initialConfig }: { initialConfig?: SiteConfig }) {
   useAutoRefresh(configQuery, false, 60_000)
   const config = configQuery.data ?? initialConfig
   const ezTheme = config?.appearance.theme_id === EZ_THEME_ID
+  const season = ezTheme ? resolveEzSeason(config?.appearance.ez_season) : undefined
 
   // 主题样式挂在 html 上，弹窗和提示等 Portal 内容也能继承。若构建产物内嵌的
   // 首屏配置与接口结果不同，使用接口结果覆盖。
   useLayoutEffect(() => {
     const root = document.documentElement
-    if (ezTheme) root.dataset.uiTheme = EZ_THEME_ID
-    else delete root.dataset.uiTheme
+    if (ezTheme) {
+      root.dataset.uiTheme = EZ_THEME_ID
+      root.dataset.themeVariant = "ez"
+      root.dataset.season = season
+    } else {
+      delete root.dataset.uiTheme
+      delete root.dataset.themeVariant
+      delete root.dataset.season
+    }
     return () => {
       delete root.dataset.uiTheme
+      delete root.dataset.themeVariant
+      delete root.dataset.season
     }
-  }, [ezTheme])
+  }, [ezTheme, season])
   const { data: privateConfig } = useQuery(
     async (signal) => {
       if (token === null) return undefined

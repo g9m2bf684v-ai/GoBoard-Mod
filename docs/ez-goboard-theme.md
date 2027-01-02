@@ -88,7 +88,7 @@ EZ-GoBoard 直接读取 GoBoard 的公开站点配置，不单独保存一份副
 
 - 站点名称、描述、Logo、favicon 与页标题。
 - 顶部公告。
-- 主色 `theme_color` 与深浅色偏好。橙色只用于 Nextin 卡片和认证页主按钮；其他控件继续跟随站点主色。
+- 主色 `theme_color` 与深浅色偏好。四季主题会覆盖主行动按钮、当前平台、底部当前 Tab、Nextin 和下载区块的季节强调色；其他控件继续跟随站点主色。
 - 背景图。
 - `自定义 HTML`：用户端内容页插入在主体内容之后，认证页插入在卡片之后，均使用独立容器避免撑破布局。
 - 页面语言：全部复用 GoBoard 现有的 i18n key，语言切换后立即重新渲染。
@@ -97,6 +97,25 @@ EZ-GoBoard 直接读取 GoBoard 的公开站点配置，不单独保存一份副
 建议在主题配置中把主色设为 `#F97316`，与 EZ-GoBoard 的橙色强调保持一致；主题不会覆盖管理员保存的主色，也不会改变 GoBoard 的默认主题。
 
 浏览器首屏通过 `appearance.js` 读取内嵌站点配置，在绘制前写入 `data-ui-theme`，避免默认主题闪烁。
+
+### 4.1 四季主题
+
+管理端 `主题配置 → 用户端主题 → 季节风格` 仅在选择 `EZ-GoBoard 主题` 时显示；选择 `GoBoard 默认主题` 时隐藏，用户端也不会写入 `data-season` 或渲染季节装饰。
+
+设置保存在 `appearance` 组的两个字段：
+
+- `ez_season`：`default`、`auto`、`spring`、`summer`、`autumn`、`winter`。
+- `ez_season_effect`：布尔值，默认 `false`。
+
+验证规则：保存时 trim + lowercase，空值按 `default` 处理；其他未知值返回 HTTP 400。旧数据库缺少字段或存有未知历史值时，读取和公开配置都会回退到 `default`，效果回退 `false`。
+
+`auto` 按用户本地月份解析：3–5 春、6–8 夏、9–11 秋、12–2 冬。用户端用纯函数 `resolveEzSeason` 解析后，在 `html` 上设置 `data-theme-variant="ez"` 与 `data-season`；切回默认主题时移除这两个属性。
+
+颜色优先级：Theme（仅 EZ）作为开关；EZ 下 `default` 使用暖橙 `#f97316`，四季和 `auto` 解析结果覆盖主行动按钮、当前平台边框、底部当前 Tab、Nextin 卡片、客户端下载图标/按钮/卡片微光；`theme_color` 继续控制其他非状态主色。红/绿/黄等状态色不变。
+
+季节 CSS 位于 `front/apps/user/src/theme/ez/ez-seasons.css`，选择器为 `[data-theme-variant="ez"][data-season="..."]`，变量为 `--ez-accent`、`--ez-accent-soft`、`--ez-glow`。
+
+轻动画由 `SeasonEffectLayer` 提供，只在 EZ、`ez_season_effect=true`、解析结果不是 `default`、且未开启 `prefers-reduced-motion` 时渲染；固定全屏、`pointer-events-none`、最多 16 个纯 CSS 粒子，不使用 canvas。
 
 ## 5. 客户端下载与 /download
 

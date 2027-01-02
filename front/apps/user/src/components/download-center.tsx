@@ -97,15 +97,15 @@ function DownloadRow({
   const guideAvailable = hasDownloadGuide(download)
   const actionLabel = t("下载 {{name}}", { name })
   const actionClass =
-    "grid size-9 place-items-center rounded-lg bg-orange-500 text-white shadow-[0_8px_18px_-10px_rgb(234_88_12/0.9)] transition-colors group-hover:bg-orange-600"
+    "ez-download-row-action grid size-9 place-items-center rounded-lg bg-orange-500 text-white shadow-[0_8px_18px_-10px_rgb(234_88_12/0.9)] transition-colors group-hover:bg-orange-600"
   return (
     <li className="min-w-0">
       <button
         type="button"
         className={cx(
-          "group flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-muted/25 p-2.5 text-start transition-colors hover:border-orange-400/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 active:bg-muted/40 dark:bg-muted/15",
+          "ez-download-row group flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-muted/25 p-2.5 text-start transition-colors hover:border-orange-400/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 active:bg-muted/40 dark:bg-muted/15",
           current &&
-            "border-orange-400/60 bg-orange-500/[0.045] dark:border-orange-400/45"
+            "is-current border-orange-400/60 bg-orange-500/[0.045] dark:border-orange-400/45"
         )}
         aria-label={actionLabel}
         title={actionLabel}
@@ -193,11 +193,11 @@ export function DownloadCard({
   return (
     <section
       aria-labelledby={titleId}
-      className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5"
+      className="ez-download-card rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5"
     >
       <header className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-orange-500/10 text-orange-500">
+          <span className="ez-download-header-icon grid size-10 shrink-0 place-items-center rounded-xl bg-orange-500/10 text-orange-500">
             <Download aria-hidden className="size-5" />
           </span>
           <div className="grid min-w-0 gap-1">

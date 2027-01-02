@@ -2169,5 +2169,14 @@
   "已加载默认教程，请保存": "Đã nạp hướng dẫn mẫu, hãy lưu.",
   "未找到该平台的默认教程": "Không tìm thấy hướng dẫn mẫu cho nền tảng này.",
   "24个月": "24 tháng",
-  "36个月": "36 tháng"
+  "36个月": "36 tháng",
+  "季节风格": "Phong cách theo mùa",
+  "自动 (按月份)": "Tự động (theo tháng)",
+  "3–5 春 / 6–8 夏 / 9–11 秋 / 12–2 冬": "Tháng 3–5 Xuân / 6–8 Hạ / 9–11 Thu / 12–2 Đông",
+  "春季": "Mùa xuân",
+  "夏季": "Mùa hạ",
+  "秋季": "Mùa thu",
+  "冬季": "Mùa đông",
+  "启用季节轻动画": "Bật hiệu ứng mùa nhẹ",
+  "仅显示很轻的装饰（樱花 / 雪 / 落叶 / 光束），设备启用减少动态效果时自动关闭。": "Chỉ hiển thị trang trí rất nhẹ (cánh hoa / tuyết / lá rụng / tia sáng); tự động tắt khi thiết bị bật giảm chuyển động."
 }

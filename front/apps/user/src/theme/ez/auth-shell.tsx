@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from "react"
 import { CustomHtml } from "../../components/custom-html"
 import { useSiteConfig } from "../../site-config"
 import { EzLanguageMenu, EzThemeToggle } from "./controls"
+import { SeasonEffectLayer } from "./season-effect"
 
 // 未登录页面的 EZ 外框：右上角语言与深浅色切换，中间为品牌卡片，底部保留自定义 HTML。
 export function EzAuthShell({
@@ -30,6 +31,7 @@ export function EzAuthShell({
     <main className="ez-auth" style={style}>
       <div aria-hidden className="ez-auth-orb ez-auth-orb-one" />
       <div aria-hidden className="ez-auth-orb ez-auth-orb-two" />
+      <SeasonEffectLayer />
       <div className="ez-auth-toolbar">
         <EzThemeToggle />
         <EzLanguageMenu />

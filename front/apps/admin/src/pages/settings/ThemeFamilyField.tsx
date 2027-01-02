@@ -20,9 +20,11 @@ const themes = [
 export function ThemeFamilyField({
   name,
   value,
+  onChange,
 }: {
   name: string
   value: string
+  onChange?: (value: string) => void
 }) {
   return (
     <fieldset className="min-w-0 sm:col-span-2">
@@ -34,7 +36,8 @@ export function ThemeFamilyField({
               type="radio"
               name={name}
               value={id}
-              defaultChecked={value === id}
+              checked={value === id}
+              onChange={() => onChange?.(id)}
               className="peer sr-only"
             />
             <span className="grid gap-3 rounded-xl border p-3 transition-colors peer-checked:border-primary peer-checked:bg-primary/5 peer-focus-visible:ring-3 peer-focus-visible:ring-ring/60 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/60">

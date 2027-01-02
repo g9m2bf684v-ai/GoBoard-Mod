@@ -24,6 +24,7 @@ import { Crisp } from "../../crisp"
 import { navigation, type UserNavGroup, type UserNavItem } from "../../navigation"
 import { usePrivateConfig, useSiteConfig } from "../../site-config"
 import { EzLanguageMenu, EzThemeToggle } from "./controls"
+import { SeasonEffectLayer } from "./season-effect"
 
 export function EzLayout() {
   const [open, setOpen] = useState(false)
@@ -81,6 +82,7 @@ export function EzLayout() {
     <div className="ez-shell">
       <SkipLink />
       <EzBackground url={config?.appearance.background_url} />
+      <SeasonEffectLayer />
       <aside className="ez-sidebar">
         <Link to="/" className="ez-sidebar-brand">
           <Brand

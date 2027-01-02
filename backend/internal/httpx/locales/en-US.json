@@ -658,5 +658,6 @@
   "客户端下载最多 60 个": "At most 60 clients can be configured",
   "教程标题": "Tutorial title",
   "教程 HTML": "Tutorial HTML",
-  "安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言": "Installation guides support only zh-CN, zh-TW, en, ja, ko, vi, ru and fa."
+  "安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言": "Installation guides support only zh-CN, zh-TW, en, ja, ko, vi, ru and fa.",
+  "季节风格只能是 default、auto、spring、summer、autumn 或 winter": "Season style must be default, auto, spring, summer, autumn or winter."
 }

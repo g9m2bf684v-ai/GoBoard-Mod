@@ -658,5 +658,6 @@
   "客户端下载最多 60 个": "クライアントは最大60個まで",
   "教程标题": "チュートリアルタイトル",
   "教程 HTML": "チュートリアル HTML",
-  "安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言": "インストールガイドは zh-CN、zh-TW、en、ja、ko、vi、ru、fa の8言語のみ対応しています"
+  "安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言": "インストールガイドは zh-CN、zh-TW、en、ja、ko、vi、ru、fa の8言語のみ対応しています",
+  "季节风格只能是 default、auto、spring、summer、autumn 或 winter": "季節スタイルは default、auto、spring、summer、autumn、winter のいずれかである必要があります"
 }

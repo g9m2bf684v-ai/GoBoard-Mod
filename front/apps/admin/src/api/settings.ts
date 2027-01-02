@@ -153,6 +153,8 @@ export interface AppearanceSettings {
   external_origins: string[]
   // 用户端主题：classic 为默认 React/TS 主题，ez-goboard 为 EZ-GoBoard 主题
   theme_id: "classic" | "ez-goboard"
+  ez_season: "default" | "auto" | "spring" | "summer" | "autumn" | "winter"
+  ez_season_effect: boolean
   nextin_login_enabled: boolean
   nextin_site_identifier: string
   nextin_login_title: string

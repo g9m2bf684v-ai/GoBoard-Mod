@@ -7,10 +7,11 @@ import {
 import { TagsField } from "@goboard/shared/components/tags-field"
 import { ThemePicker } from "@goboard/shared/components/theme-provider"
 import { msg, t } from "@goboard/shared/lib/i18n"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 import type { SiteSettings } from "../../api/settings"
 import { AppearancePreview } from "./AppearancePreview"
+import { SeasonField } from "./SeasonField"
 import { Section, SettingsForm, type GroupProps } from "./SettingsForm"
 import { ThemeFamilyField } from "./ThemeFamilyField"
 
@@ -25,8 +26,10 @@ export function AppearanceSettings({
   hosted: boolean
 }) {
   const [theme, setTheme] = useState<string>(props.settings.theme_color)
+  const [themeId, setThemeId] = useState<string>(props.settings.theme_id)
   const [background, setBackground] = useState(props.settings.background_url)
   const [html, setHtml] = useState(props.settings.custom_html)
+  useEffect(() => setThemeId(props.settings.theme_id), [props.settings.theme_id])
   return (
     <SettingsForm {...props}>
       {(fields) => (
@@ -34,8 +37,15 @@ export function AppearanceSettings({
           <Section title={t("用户端主题")}>
             <ThemeFamilyField
               name="theme_id"
-              value={props.settings.theme_id}
+              value={themeId}
+              onChange={setThemeId}
             />
+            {themeId === "ez-goboard" && (
+              <SeasonField
+                value={props.settings.ez_season}
+                effect={props.settings.ez_season_effect}
+              />
+            )}
           </Section>
           <Section title={t("用户端外观")}>
             <fieldset className="min-w-0 sm:col-span-2">

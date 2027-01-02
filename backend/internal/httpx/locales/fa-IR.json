@@ -658,5 +658,6 @@
   "客户端下载最多 60 个": "حداکثر ۶۰ کلاینت",
   "教程标题": "عنوان آموزش",
   "教程 HTML": "HTML آموزش",
-  "安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言": "راهنمای نصب فقط از زبان‌های zh-CN، zh-TW، en، ja، ko، vi، ru و fa پشتیبانی می‌کند."
+  "安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言": "راهنمای نصب فقط از زبان‌های zh-CN، zh-TW، en، ja، ko، vi، ru و fa پشتیبانی می‌کند.",
+  "季节风格只能是 default、auto、spring、summer、autumn 或 winter": "سبک فصلی فقط می‌تواند default، auto، spring، summer، autumn یا winter باشد."
 }

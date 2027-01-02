@@ -11,6 +11,8 @@ const base: SiteConfig["appearance"] = {
   custom_html: "",
   custom_notice: "",
   theme_id: "ez-goboard",
+  ez_season: "default",
+  ez_season_effect: false,
   nextin_login_enabled: true,
   nextin_site_identifier: "demo",
   nextin_login_title: "统一标题",

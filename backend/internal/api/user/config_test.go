@@ -22,7 +22,18 @@ func TestPublicConfigOnlyExposesValidClientDownloads(t *testing.T) {
 		{Platform: "macos", Name: "Unsafe", URL: "javascript:alert(1)", Enabled: &enabled},
 	}
 
+	s.Appearance.ThemeID = service.ThemeEZGoBoard
+	s.Appearance.EzSeason = "garbage"
 	out := PublicConfig(s).(config)
+	if out.Appearance.EzSeason != service.EzSeasonDefault || out.Appearance.EzSeasonEffect {
+		t.Fatalf("season fallback = %+v", out.Appearance)
+	}
+	s.Appearance.EzSeason = "summer"
+	s.Appearance.EzSeasonEffect = true
+	out = PublicConfig(s).(config)
+	if out.Appearance.EzSeason != service.EzSeasonSummer || !out.Appearance.EzSeasonEffect {
+		t.Fatalf("season public config = %+v", out.Appearance)
+	}
 	if len(out.Clients) != 1 || out.Clients[0].Platform != "ios" {
 		t.Fatalf("clients = %+v", out.Clients)
 	}
