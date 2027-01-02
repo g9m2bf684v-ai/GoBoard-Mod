@@ -340,6 +340,7 @@ export function ClientDownloadsEditor({
             </summary>
             <div className="mt-3">
               <ClientDownloadGuideEditor
+                platform={download.platform}
                 title={download.tutorial_title ?? {}}
                 html={download.tutorial_html ?? {}}
                 onChange={(tutorial_title, tutorial_html) =>

@@ -107,12 +107,13 @@ EZ-GoBoard 直接读取 GoBoard 的公开站点配置，不单独保存一份副
 - `/download` 的登录、注册按钮可以分别开关。
 - `下载平台` 支持 iOS（Nextin）、Android、macOS、Windows 等平台；每项可启用或禁用、填写名称、副标题、下载地址，选择使用站点 Logo 或上传/填写独立图标，并调整上下顺序。
 - 每个平台可编辑 `安装教程`：使用 HTML 文本域直接粘贴完整教程，并提供后台 `预览`。教程标题与 HTML 均支持 8 种语言：`zh-CN`、`zh-TW`、`en`、`ja`、`ko`、`vi`、`ru`、`fa`；当前语言为空时前台回退到 `en`，再回退到 `zh-CN`。
+- 每个平台的教程区有 `加载默认教程`，只把该平台 8 种语言替换为样例默认 HTML，不影响其他平台。
 - 用户端和后台预览统一用 DOMPurify 净化教程 HTML：移除 `<script>`、`<iframe>`、`on*` 事件属性、`javascript:` 链接和危险 `style`；保留安全布局标签、`class`、`style`、橙边备注与 Nextin 横幅。
 - 后台 `恢复默认` 会从后端重新载入 4 个默认平台和对应教程，点击保存后生效。
 - 下载地址会同时在前端和后端校验，只允许 `http://`、`https://`；`javascript:`、`data:` 会被拒绝。图标与教程字段也有长度、语言和结构校验。
 - 客户端图标上传复用 `POST /api/v1/admin/upload/logo?target=download`，不会改动站点 Logo。
 
-数据库为空或尚无 `client.downloads` 配置时，后台和公开接口会返回 4 个默认平台及 8 种语言的 HTML 安装教程（iOS Nextin、Android、macOS、Windows），并保留旧 `app` 设置中的 Windows、macOS、Android 下载地址。管理员保存过下载配置后（`downloads_configured` / `tutorial_configured`）不会被默认数据覆盖；旧版 `client.downloads` 中的 `guide.steps` 会在读取时转换为等效 HTML，保留已有的中文/越南语/英语内容，其余语言自动补默认种子；旧版没有 `enabled` 字段的条目按启用处理。公开配置只返回已启用、下载地址有效且按 `order` 排序的平台；用户端首页与 `/download` 复用同一套下载行组件和安装教程弹窗，`fa` 自动使用 RTL。`/download` 是独立公开页面，Nextin 深链在 2.5 秒内没有离开页面且下载页已开启时会跳转到该页面。
+数据库为空或尚无 `client.downloads` 配置时，后台和公开接口会返回 4 个默认平台及 8 种语言的 HTML 安装教程（iOS Nextin、Android、macOS、Windows），并保留旧 `app` 设置中的 Windows、macOS、Android 下载地址。管理员保存过下载配置后（`downloads_configured`）不会被默认平台数据覆盖；教程中已有内容的语言不会被覆盖，但 `tutorial_html` 为空（0/8）或部分语言为空时，会在后台和用户端返回前自动补齐对应平台的默认 HTML。旧版 `client.downloads` 中的 `guide.steps` 会在读取时转换为等效 HTML，保留已有的中文/越南语/英语内容，其余语言自动补默认种子；旧版没有 `enabled` 字段的条目按启用处理。公开配置只返回已启用、下载地址有效且按 `order` 排序的平台；用户端首页与 `/download` 复用同一套下载行组件和安装教程弹窗，`fa` 自动使用 RTL。`/download` 是独立公开页面，Nextin 深链在 2.5 秒内没有离开页面且下载页已开启时会跳转到该页面。
 
 ## 6. 第三方登录
 

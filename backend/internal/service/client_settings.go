@@ -150,9 +150,7 @@ func applyClientDownloadEntryDefaults(items []ClientDownload) {
 }
 
 func applyClientDownloadTutorialDefaults(d *ClientDownload) {
-	if d.TutorialConfigured {
-		return
-	}
+	// 教程为空（或部分语言为空）时补齐默认 HTML，但不覆盖已保存的内容。
 	base, hasBase := defaultClientDownloadByPlatform(d.Platform)
 	legacyTitle, legacyHTML := legacyGuideTutorial(d.Guide)
 	if d.TutorialTitle == nil {

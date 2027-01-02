@@ -294,6 +294,39 @@ func TestDefaultClientDownloadsNormalize(t *testing.T) {
 	}
 }
 
+func TestClientTutorialBackfillsEmptyHTMLWhenConfigured(t *testing.T) {
+	raw := `{"downloads":[`
+	raw += `{"id":"ios","platform":"ios","order":1,"name":"iOS","url":"https://example.com/ios","tutorial_configured":true,"tutorial_title":{"zh-CN":"自定义标题"},"tutorial_html":{}},`
+	raw += `{"id":"android","platform":"android","order":2,"name":"Android","url":"https://example.com/android","tutorial_configured":true,"tutorial_html":{"zh-CN":"","vi":"","en":""}},`
+	raw += `{"id":"macos","platform":"macos","order":3,"name":"macOS","url":"https://example.com/macos","tutorial_configured":true,"tutorial_html":null},`
+	raw += `{"id":"windows","platform":"windows","order":4,"name":"Windows","url":"https://example.com/windows","tutorial_configured":true,"tutorial_html":{"en":"<div class=\"custom\">my guide</div>"}}`
+	raw += `]}`
+	loaded, err := loadSettings([]storedb.Setting{{Name: "client", Value: []byte(raw)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range loaded.EffectiveClientDownloads() {
+		if len(entry.TutorialHTML) != 8 {
+			t.Fatalf("%s tutorial language count = %d", entry.Platform, len(entry.TutorialHTML))
+		}
+		for language, html := range entry.TutorialHTML {
+			if strings.TrimSpace(html) == "" {
+				t.Fatalf("%s/%s tutorial HTML was not backfilled", entry.Platform, language)
+			}
+		}
+		if entry.Platform != "windows" && (!strings.Contains(entry.TutorialHTML["zh-CN"], "guide-steps") || !strings.Contains(entry.TutorialHTML["en"], "guide-steps")) {
+			t.Fatalf("%s tutorial was not backfilled from defaults", entry.Platform)
+		}
+		if entry.Platform == "windows" && entry.TutorialHTML["en"] != `<div class="custom">my guide</div>` {
+			t.Fatalf("custom Windows HTML was overwritten: %q", entry.TutorialHTML["en"])
+		}
+	}
+	ios := loaded.EffectiveClientDownloads()[0]
+	if ios.TutorialTitle["zh-CN"] != "自定义标题" || ios.TutorialTitle["en"] != "Install on iPhone & iPad" {
+		t.Fatalf("titles = %+v", ios.TutorialTitle)
+	}
+}
+
 func TestClientDownloadLegacyGuideMigratesToHTML(t *testing.T) {
 	loaded, err := loadSettings([]storedb.Setting{{
 		Name:  "client",

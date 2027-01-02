@@ -1,14 +1,19 @@
 import { Button } from "@goboard/shared/components/button"
 import { InputField, TextareaField } from "@goboard/shared/components/fields"
+import { Toast } from "@goboard/shared/components/toast"
 import { TutorialHtml } from "@goboard/shared/components/tutorial-html"
+import { ApiError } from "@goboard/shared/lib/api-client"
 import {
   resolveTutorialText,
   tutorialLanguages,
+  type ClientPlatform,
   type TutorialLanguage,
 } from "@goboard/shared/lib/clients"
 import { t } from "@goboard/shared/lib/i18n"
-import { Eye, EyeOff } from "lucide-react"
+import { Eye, EyeOff, LoaderCircle, RotateCcw } from "lucide-react"
 import { useState } from "react"
+
+import { settingsApi } from "../../api/settings"
 
 function updateText(
   current: Record<string, string> | undefined,
@@ -19,23 +24,66 @@ function updateText(
 }
 
 export function ClientDownloadGuideEditor({
+  platform,
   title,
   html,
   onChange,
 }: {
+  platform: ClientPlatform
   title: Record<string, string>
   html: Record<string, string>
   onChange: (title: Record<string, string>, html: Record<string, string>) => void
 }) {
   const [language, setLanguage] = useState<TutorialLanguage>("zh-CN")
   const [preview, setPreview] = useState(false)
+  const [loading, setLoading] = useState(false)
   const previewTitle = resolveTutorialText(title, language)
   const previewHtml = resolveTutorialText(html, language)
+
+  async function loadDefaults() {
+    setLoading(true)
+    try {
+      const response = await settingsApi.clientDownloadDefaults()
+      const item = response.downloads.find(
+        (download) => download.platform === platform
+      )
+      if (!item) throw new Error(t("未找到该平台的默认教程"))
+      onChange(item.tutorial_title ?? {}, item.tutorial_html ?? {})
+      Toast.success(t("已加载默认教程，请保存"))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function handleLoadDefaults() {
+    void loadDefaults().catch((reason) =>
+      Toast.error(ApiError.messageOf(reason))
+    )
+  }
 
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm font-medium">{t("编辑安装教程")}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium">{t("编辑安装教程")}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={loading}
+            title={t(
+              "将覆盖当前平台 8 种语言的教程标题和 HTML；其他平台不受影响。"
+            )}
+            onClick={handleLoadDefaults}
+          >
+            {loading ? (
+              <LoaderCircle className="size-4 animate-spin" aria-hidden />
+            ) : (
+              <RotateCcw aria-hidden />
+            )}
+            {t("加载默认教程")}
+          </Button>
+        </div>
         <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border bg-muted/40 p-1">
           {tutorialLanguages.map(({ value, label }) => (
             <button
@@ -124,6 +172,7 @@ export function ClientDownloadGuideEditor({
           )}
         </section>
       )}
+
     </div>
   )
 }
