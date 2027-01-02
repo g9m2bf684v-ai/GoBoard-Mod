@@ -2165,5 +2165,7 @@
   "加载默认教程？": "Load default guide?",
   "将覆盖当前平台 8 种语言的教程标题和 HTML；其他平台不受影响。": "This will replace the current platform's 8-language tutorial title and HTML. Other platforms are not affected.",
   "已加载默认教程，请保存": "Default guide loaded. Click Save to apply.",
-  "未找到该平台的默认教程": "No default guide found for this platform."
+  "未找到该平台的默认教程": "No default guide found for this platform.",
+  "24个月": "24 months",
+  "36个月": "36 months"
 }

@@ -1587,5 +1587,7 @@
   "3个月": "3 months",
   "6个月": "6 months",
   "12个月": "12 months",
-  "已开启客户端模式，仅支持官方客户端": "Client mode is enabled. Only official clients are supported."
+  "已开启客户端模式，仅支持官方客户端": "Client mode is enabled. Only official clients are supported.",
+  "24个月": "24 months",
+  "36个月": "36 months"
 }

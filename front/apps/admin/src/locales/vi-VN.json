@@ -2165,5 +2165,7 @@
   "加载默认教程？": "Nạp hướng dẫn mẫu?",
   "将覆盖当前平台 8 种语言的教程标题和 HTML；其他平台不受影响。": "Thao tác này sẽ thay thế tiêu đề và HTML hướng dẫn 8 ngôn ngữ của nền tảng hiện tại; các nền tảng khác không bị ảnh hưởng.",
   "已加载默认教程，请保存": "Đã nạp hướng dẫn mẫu, hãy lưu.",
-  "未找到该平台的默认教程": "Không tìm thấy hướng dẫn mẫu cho nền tảng này."
+  "未找到该平台的默认教程": "Không tìm thấy hướng dẫn mẫu cho nền tảng này.",
+  "24个月": "24 tháng",
+  "36个月": "36 tháng"
 }

@@ -33,6 +33,8 @@ export const durationNames: Partial<Record<Period, string>> = {
   quarterly: msg("3个月"),
   half_yearly: msg("6个月"),
   yearly: msg("12个月"),
+  two_yearly: msg("24个月"),
+  three_yearly: msg("36个月"),
   onetime: msg("长期有效"),
 }
 

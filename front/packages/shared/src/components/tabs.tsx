@@ -24,10 +24,12 @@ export function Tabs({
   label,
   tabs,
   param = "tab",
+  listClassName,
 }: {
   label: string
   tabs: [Tab, ...Tab[]]
   param?: string
+  listClassName?: string
 }) {
   const [params, setParams] = useSearchParams()
   const current =
@@ -66,9 +68,10 @@ export function Tabs({
         aria-label={label}
         onScroll={checkMore}
         className={cn(
-          "mb-4 flex touch-pan-x [scrollbar-width:none] items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full bg-muted/70 p-1 overscroll-x-contain scroll-smooth",
+          "mb-4 flex touch-pan-x items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full bg-muted/70 p-1 overscroll-x-contain scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
           more &&
-            "mask-r-from-[calc(100%-3rem)] rtl:mask-r-from-100% rtl:mask-l-from-[calc(100%-3rem)]"
+            "mask-r-from-[calc(100%-3rem)] rtl:mask-r-from-100% rtl:mask-l-from-[calc(100%-3rem)]",
+          listClassName
         )}
       >
         {tabs.map(({ value, label, icon: Icon }) => (
