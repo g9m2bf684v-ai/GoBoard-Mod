@@ -58,7 +58,7 @@ export function LogoUploadField({
       setLogo(result.url)
       setUrl(result.url)
       setBroken(false)
-      onSaved(result.site)
+      if (result.site) onSaved(result.site)
       Toast.success(t("Logo 已更新"))
     } catch (reason) {
       setError(ApiError.messageOf(reason))

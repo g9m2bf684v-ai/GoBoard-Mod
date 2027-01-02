@@ -124,6 +124,12 @@ export interface TelegramSettings {
 export interface ClientSettings {
   client_only_mode: boolean
   downloads: ClientDownload[]
+  downloads_enabled: boolean
+  download_page_enabled: boolean
+  download_title: string
+  download_subtitle: string
+  download_login_enabled: boolean
+  download_register_enabled: boolean
   order_client_ua: string
 }
 
@@ -301,7 +307,7 @@ export interface ServerInfo {
 
 export interface LogoUploadResult {
   url: string
-  site: SiteSettings
+  site?: SiteSettings
 }
 
 export const settingsApi = {
@@ -314,10 +320,11 @@ export const settingsApi = {
     settings: Partial<Settings[Group]>
   ) => client.put<Settings[Group]>(`/settings/${group}`, settings),
 
-  // 上传站点图标并立即写入 site.logo_url
-  uploadLogo: (file: File) => {
+  // 上传站点图标并立即写入 site.logo_url；target=download 只返回 URL 供客户端图标使用
+  uploadLogo: (file: File, target: "site" | "download" = "site") => {
     const form = new FormData()
     form.append("file", file)
-    return client.postForm<LogoUploadResult>("/upload/logo", form)
+    const query = target === "download" ? "?target=download" : ""
+    return client.postForm<LogoUploadResult>(`/upload/logo${query}`, form)
   },
 }

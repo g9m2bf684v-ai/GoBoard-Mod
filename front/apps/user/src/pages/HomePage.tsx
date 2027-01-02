@@ -1,5 +1,4 @@
 import { Button, buttonVariants } from "@goboard/shared/components/button"
-import { ClientDownloadList } from "@goboard/shared/components/client-downloads"
 import {
   Card,
   CardContent,
@@ -27,6 +26,10 @@ import { Link } from "react-router"
 import { plansApi } from "../api/plans"
 import { subscriptionApi, type Subscription } from "../api/subscription"
 import { RateUsages, trafficApi, type UserTrafficDay } from "../api/traffic"
+import {
+  DownloadCard,
+  usableClientDownloads,
+} from "../components/download-center"
 import { ResetSubscriptionButton } from "../components/reset-subscription"
 import { PlanPeriods } from "../plan-periods"
 import { usePrivateConfig, useSiteConfig } from "../site-config"
@@ -47,6 +50,10 @@ function ClassicHomePage() {
   const subscription = useQuery((signal) => subscriptionApi.get(signal))
   const traffic = useQuery((signal) => trafficApi.recent(signal))
   const unfinished = useUnfinishedOrder()
+  const site = useSiteConfig()
+  const clients = usableClientDownloads(site?.clients ?? [])
+  const showDownloads =
+    !!site?.downloads_enabled && !site.client_only && clients.length > 0
 
   return (
     <>
@@ -56,12 +63,22 @@ function ClassicHomePage() {
         <OpenTicketNotice />
         <QueryView query={subscription}>
           {(data) => (
-            <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
-              <StatusCard subscription={data} />
-              <SubscribeCard
-                subscription={data}
-                onReset={subscription.reload}
-              />
+            <div className="grid gap-4">
+              <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
+                <StatusCard subscription={data} />
+                <SubscribeCard
+                  subscription={data}
+                  onReset={subscription.reload}
+                  showReset={!showDownloads}
+                />
+              </div>
+              {showDownloads && (
+                <DownloadCard
+                  downloads={clients}
+                  showReset
+                  onReset={subscription.reload}
+                />
+              )}
             </div>
           )}
         </QueryView>
@@ -76,6 +93,21 @@ function ClassicHomePage() {
         <HomeNotices />
       </div>
     </>
+  )
+}
+
+function PlanActionsCard({ subscription }: { subscription: Subscription }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>{t("套餐操作")}</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <PlanActions subscription={subscription} />
+      </CardContent>
+    </Card>
   )
 }
 
@@ -275,9 +307,11 @@ function PlanActions({ subscription }: { subscription: Subscription }) {
 function SubscribeCard({
   subscription,
   onReset,
+  showReset = true,
 }: {
   subscription: Subscription
   onReset: () => void
+  showReset?: boolean
 }) {
   const [dialog, setDialog] = useState<"import" | "qrcode">()
   const privateConfig = usePrivateConfig()
@@ -285,25 +319,16 @@ function SubscribeCard({
   const close = () => setDialog(undefined)
 
   if (site?.client_only) {
+    const clients = usableClientDownloads(site.clients ?? [])
+    if (!site.downloads_enabled || clients.length === 0) {
+      return <PlanActionsCard subscription={subscription} />
+    }
     return (
-      <Card>
-        <CardHeader className="flex flex-wrap items-center justify-between gap-1 [&>button]:bg-transparent [&>button]:px-1 [&>button:hover]:bg-destructive/10">
-          <CardTitle>
-            <h2 className="flex items-center gap-3 text-lg font-semibold">
-              <Download
-                aria-hidden
-                className="size-10 shrink-0 rounded-xl bg-primary/10 p-2 text-primary"
-              />
-              {t("客户端下载")}
-            </h2>
-          </CardTitle>
-          <ResetSubscriptionButton onReset={onReset} />
-        </CardHeader>
-        <CardContent className="grid gap-4">
-          <ClientDownloadList clients={site.clients ?? []} />
+      <DownloadCard downloads={clients} showReset={false}>
+        <div className="mt-4 border-t border-border pt-4">
           <PlanActions subscription={subscription} />
-        </CardContent>
-      </Card>
+        </div>
+      </DownloadCard>
     )
   }
 
@@ -323,7 +348,7 @@ function SubscribeCard({
             {t("订阅地址")}
           </h2>
         </CardTitle>
-        <ResetSubscriptionButton onReset={onReset} />
+        {showReset && <ResetSubscriptionButton onReset={onReset} />}
       </CardHeader>
       <CardContent className="flex grow flex-col justify-between gap-4">
         <div className="grid grid-cols-3 gap-2 [&>button]:h-auto [&>button]:flex-col [&>button]:border-transparent [&>button]:bg-primary/8 [&>button]:px-1 [&>button]:py-3 [&>button]:wrap-anywhere [&>button]:whitespace-normal [&>button:hover]:bg-primary/15 [&_button_svg]:size-6 [&_button_svg]:text-primary">

@@ -15,8 +15,8 @@ import (
 )
 
 type logoUploadResponse struct {
-	URL  string               `json:"url"`
-	Site service.SiteSettings `json:"site"`
+	URL  string                `json:"url"`
+	Site *service.SiteSettings `json:"site,omitempty"`
 }
 
 // 上传目录不可写属于服务器故障，不把文件系统路径返回给客户端；详细原因只写日志。
@@ -24,6 +24,14 @@ var errLogoStorage = httpx.New(http.StatusInternalServerError, "upload_storage",
 
 // uploadLogo 保存管理员上传的站点图标，并立即更新 site.logo_url。
 func (h *Handler) uploadLogo(c *gin.Context) {
+	target := c.Query("target")
+	if target == "" {
+		target = "site"
+	}
+	if target != "site" && target != "download" {
+		httpx.Abort(c, httpx.Invalid("上传目标不正确"))
+		return
+	}
 	if h.Uploads == nil {
 		slog.ErrorContext(c.Request.Context(), "上传存储未初始化")
 		httpx.Abort(c, httpx.ErrBusy)
@@ -47,6 +55,10 @@ func (h *Handler) uploadLogo(c *gin.Context) {
 		h.writeUploadError(c, err)
 		return
 	}
+	if target == "download" {
+		c.JSON(http.StatusOK, gin.H{"data": logoUploadResponse{URL: url}})
+		return
+	}
 	old := h.Settings.Get().Site.LogoURL
 	raw, err := json.Marshal(map[string]string{"logo_url": url})
 	if err != nil {
@@ -67,7 +79,8 @@ func (h *Handler) uploadLogo(c *gin.Context) {
 			slog.WarnContext(c.Request.Context(), "清理旧 Logo 文件失败", "err", err)
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"data": logoUploadResponse{URL: url, Site: h.Settings.Get().Site}})
+	site := h.Settings.Get().Site
+	c.JSON(http.StatusOK, gin.H{"data": logoUploadResponse{URL: url, Site: &site}})
 }
 
 func (h *Handler) writeUploadError(c *gin.Context, err error) {

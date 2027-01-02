@@ -30,6 +30,12 @@ type config struct {
 	Appearance               appearance               `json:"appearance"`
 	ClientOnly               bool                     `json:"client_only"`
 	Clients                  []service.ClientDownload `json:"clients"`
+	DownloadsEnabled         bool                     `json:"downloads_enabled"`
+	DownloadPageEnabled      bool                     `json:"download_page_enabled"`
+	DownloadTitle            string                   `json:"download_title"`
+	DownloadSubtitle         string                   `json:"download_subtitle"`
+	DownloadLoginEnabled     bool                     `json:"download_login_enabled"`
+	DownloadRegisterEnabled  bool                     `json:"download_register_enabled"`
 }
 
 type appearance struct {
@@ -83,8 +89,14 @@ func PublicConfig(s *service.Settings) any {
 			NextinLoginButtonEn: s.Appearance.NextinLoginButtonEn, NextinLoginIconURL: s.Appearance.NextinLoginIconURL,
 			NextinLoginDeepLink: s.Appearance.NextinLoginDeepLink,
 		},
-		ClientOnly: s.Client.ClientOnlyMode,
-		Clients:    s.Client.Downloads,
+		ClientOnly:              s.Client.ClientOnlyMode,
+		Clients:                 s.PublicClientDownloads(),
+		DownloadsEnabled:        s.Client.DownloadsEnabled,
+		DownloadPageEnabled:     s.Client.DownloadPageEnabled,
+		DownloadTitle:           s.Client.DownloadTitle,
+		DownloadSubtitle:        s.Client.DownloadSubtitle,
+		DownloadLoginEnabled:    s.Client.DownloadLoginEnabled,
+		DownloadRegisterEnabled: s.Client.DownloadRegisterEnabled,
 	}
 	if s.Safe.EmailSuffixWhitelistEnabled {
 		out.EmailSuffixes = s.Safe.EmailSuffixWhitelist

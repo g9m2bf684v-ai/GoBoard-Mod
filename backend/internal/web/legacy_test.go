@@ -150,6 +150,20 @@ func TestClientOnlyModeFallsBackToReact(t *testing.T) {
 	}
 }
 
+func TestDownloadPageSkipsLegacyTheme(t *testing.T) {
+	manager := legacyThemeForWebTest(t)
+	settings := webSettingsForTest(t, `{"enabled":true,"id":"alpha","configs":{}}`)
+	rec := httptest.NewRecorder()
+	pagesForLegacyTest(settings, manager).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/download", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `id="site-config"`) {
+		t.Fatalf("download page did not use the React site: %d %s", rec.Code, body)
+	}
+	if strings.Contains(body, "window.APP_CONFIG=") {
+		t.Fatal("legacy theme served the download page")
+	}
+}
+
 func TestLegacyThemeServesAssetsAndRejectsManifest(t *testing.T) {
 	settings := webSettingsForTest(t, `{"enabled":true,"id":"alpha","configs":{}}`)
 	p := pagesForLegacyTest(settings, legacyThemeForWebTest(t))

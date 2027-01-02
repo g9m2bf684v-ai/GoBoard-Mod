@@ -500,8 +500,11 @@ func defaultSettings() *Settings {
 		Plugins:     PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
 		LegacyTheme: LegacyThemeSettings{Configs: map[string]map[string]any{}},
 		External:    ExternalSettings{Enabled: true, ScanIntervalSeconds: 15, HealthIntervalSeconds: 15, TimeoutMillis: 3000, MaxConcurrency: 4},
-		Client:      ClientSettings{Downloads: []ClientDownload{}},
-		Backup:      BackupSettings{Schedule: BackupScheduleDaily, IntervalHours: 1, Time: "03:30", Keep: 7},
+		Client: ClientSettings{
+			Downloads: []ClientDownload{}, DownloadsEnabled: true, DownloadPageEnabled: true,
+			DownloadLoginEnabled: true, DownloadRegisterEnabled: true,
+		},
+		Backup: BackupSettings{Schedule: BackupScheduleDaily, IntervalHours: 1, Time: "03:30", Keep: 7},
 	}
 }
 
@@ -807,7 +810,7 @@ func (s *SafeSettings) CaptchaSiteKey() string {
 var apiPaths = []string{"api", "node", "healthz", "uploads", "assets", "admin", "staff"}
 
 // userPages 是用户端页面的第一段路径，与 front/apps/user/src/App.tsx 的路由保持一致。
-var userPages = []string{"", "login", "logout", "register", "forgot-password", "mail-login", "servers", "account", "notices", "knowledge", "tickets", "plans", "orders", "invites", "gift-cards", "traffic", "devices"}
+var userPages = []string{"", "login", "logout", "register", "forgot-password", "mail-login", "servers", "account", "notices", "knowledge", "tickets", "plans", "orders", "invites", "gift-cards", "traffic", "devices", "download"}
 
 // IsUserPage 判断第一段路径是否属于用户端页面。
 func IsUserPage(first string) bool { return slices.Contains(userPages, first) }
@@ -1331,6 +1334,7 @@ func loadSettings(rows []db.Setting, err error) (*Settings, error) {
 		}
 	}
 	settings.Appearance.clearLegacyNextinDefaults()
+	settings.Client.applyDownloadDefaults()
 	return settings, nil
 }
 

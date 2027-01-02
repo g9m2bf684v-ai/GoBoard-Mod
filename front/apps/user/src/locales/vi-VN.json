@@ -540,5 +540,16 @@
   "首页": "Trang chủ",
   "验证码已发送，请查收邮件": "Đã gửi mã. Vui lòng kiểm tra email",
   "高": "Cao",
-  "默认": "Mặc định"
+  "默认": "Mặc định",
+  "APK · Android": "APK · Android",
+  "App Store · iPhone & iPad": "App Store · iPhone & iPad",
+  "DMG · macOS": "DMG · macOS",
+  "EXE · Windows": "EXE · Windows",
+  "下载二维码": "Mã QR tải xuống",
+  "复制下载链接": "Sao chép liên kết tải xuống",
+  "官方下载": "Tải xuống chính thức",
+  "扫描二维码，在手机上打开下载链接。": "Quét mã QR để mở liên kết tải xuống trên điện thoại.",
+  "查看二维码与下载链接": "Xem mã QR và liên kết tải xuống",
+  "立即下载": "Tải xuống ngay",
+  "选择您的设备，下载官方应用。": "Chọn thiết bị của bạn để tải ứng dụng chính thức."
 }

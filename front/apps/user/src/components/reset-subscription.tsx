@@ -9,12 +9,18 @@ import { useState } from "react"
 import { subscriptionApi } from "../api/subscription"
 import { telegramApi } from "../api/telegram"
 
-export function ResetSubscriptionButton({ onReset }: { onReset?: () => void }) {
+export function ResetSubscriptionButton({
+  onReset,
+  size = "default",
+}: {
+  onReset?: () => void
+  size?: "default" | "sm"
+}) {
   const [confirming, setConfirming] = useState(false)
 
   return (
     <>
-      <Button variant="destructive" onClick={() => setConfirming(true)}>
+      <Button variant="destructive" size={size} onClick={() => setConfirming(true)}>
         {t("重置订阅")}
       </Button>
       {confirming && (

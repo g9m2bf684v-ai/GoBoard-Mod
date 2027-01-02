@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/png"
 	"log/slog"
@@ -196,6 +197,39 @@ func TestUploadLogoRejectsInvalidAndLargeFiles(t *testing.T) {
 				t.Fatalf("body = %s, want %q", rec.Body.String(), test.want)
 			}
 		})
+	}
+}
+
+func TestUploadLogoDownloadTargetDoesNotUpdateSiteSetting(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	uploads, err := upload.New(filepath.Join(t.TempDir(), "uploads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{Uploads: uploads}
+	req := logoUploadRequest(t, "logo.png", pngTestBytes(t), "")
+	req.URL.RawQuery = "target=download"
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = req
+	h.uploadLogo(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data struct {
+			URL  string `json:"url"`
+			Site any    `json:"site"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !upload.IsLogoURL(body.Data.URL) {
+		t.Fatalf("url = %q", body.Data.URL)
+	}
+	if body.Data.Site != nil {
+		t.Fatalf("site setting should be omitted: %s", rec.Body.String())
 	}
 }
 

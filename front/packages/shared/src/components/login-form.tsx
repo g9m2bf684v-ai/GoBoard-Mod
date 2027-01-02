@@ -63,7 +63,7 @@ export function EntryPage({
   background,
   children,
 }: {
-  title: string
+  title: ReactNode
   description?: string
   logo?: string
   background?: string

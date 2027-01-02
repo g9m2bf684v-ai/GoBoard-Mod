@@ -10,16 +10,21 @@ import { CustomHtml } from "./custom-html"
 // 带站点图标和背景的未登录页面
 export function SiteEntry({
   title,
+  description,
+  footer,
   children,
 }: {
-  title: string
+  title: ReactNode
+  description?: string
+  footer?: ReactNode
   children: ReactNode
 }) {
   const config = useSiteConfig()
   const ez = useEzTheme()
+  const subtitle = description ?? config?.description
   if (ez) {
     return (
-      <EzAuthShell title={title} description={config?.description}>
+      <EzAuthShell title={title} description={subtitle} footer={footer}>
         {children}
       </EzAuthShell>
     )
@@ -27,7 +32,7 @@ export function SiteEntry({
   return (
     <EntryPage
       title={title}
-      description={config?.description}
+      description={subtitle}
       logo={config?.logo_url}
       background={config?.appearance.background_url}
     >

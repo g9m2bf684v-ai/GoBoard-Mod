@@ -1,6 +1,5 @@
 import { buttonVariants, Button } from "@goboard/shared/components/button"
 import { CopyButton } from "@goboard/shared/components/copy-button"
-import { PlatformIcon } from "@goboard/shared/components/client-downloads"
 import { DateTimeText } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
 import { StatusBadge } from "@goboard/shared/components/status-badge"
@@ -10,7 +9,6 @@ import { I18n, t } from "@goboard/shared/lib/i18n"
 import { Money } from "@goboard/shared/lib/money"
 import { page } from "@goboard/shared/lib/page"
 import { Limit, Rate, Traffic } from "@goboard/shared/lib/units"
-import { clientPlatforms, type ClientDownload } from "@goboard/shared/lib/clients"
 import {
   Download,
   Link2,
@@ -31,6 +29,10 @@ import {
   trafficApi,
   type UserTrafficDay,
 } from "../../api/traffic"
+import {
+  DownloadCard,
+  usableClientDownloads,
+} from "../../components/download-center"
 import { ResetSubscriptionButton } from "../../components/reset-subscription"
 import { PlanPeriods } from "../../plan-periods"
 import { usePrivateConfig, useSiteConfig } from "../../site-config"
@@ -57,6 +59,8 @@ export function EzHomePage() {
   const traffic = useQuery((signal) => trafficApi.recent(signal))
   const unfinished = useUnfinishedOrder()
   const site = useSiteConfig()
+  const clients = usableClientDownloads(site?.clients ?? [])
+  const showDownloads = !!site?.downloads_enabled && clients.length > 0
 
   return (
     <div className="ez-home">
@@ -71,10 +75,20 @@ export function EzHomePage() {
             <div className="ez-overview">
               <EzPlanCard subscription={data} />
               {!site?.client_only && (
-                <EzSubscriptionCard subscription={data} />
+                <EzSubscriptionCard
+                  subscription={data}
+                  onReset={subscription.reload}
+                  showReset={!showDownloads}
+                />
               )}
             </div>
-            <EzClientCard subscription={data} onReset={subscription.reload} />
+            {showDownloads && (
+              <DownloadCard
+                downloads={clients}
+                showReset={!site?.client_only}
+                onReset={subscription.reload}
+              />
+            )}
           </>
         )}
       </QueryView>
@@ -201,6 +215,9 @@ function EzPlanCard({ subscription }: { subscription: Subscription }) {
           {Money.format(subscription.balance)}
         </span>
       </div>
+      <div className="mt-4 border-t border-border pt-4">
+        <EzPlanActions subscription={subscription} />
+      </div>
     </section>
   )
 }
@@ -270,7 +287,15 @@ function EzPlanActions({ subscription }: { subscription: Subscription }) {
 }
 
 // 订阅地址卡片：复制、二维码与一键导入，保持原有接口和参数不变。
-function EzSubscriptionCard({ subscription }: { subscription: Subscription }) {
+function EzSubscriptionCard({
+  subscription,
+  onReset,
+  showReset,
+}: {
+  subscription: Subscription
+  onReset: () => void
+  showReset: boolean
+}) {
   const [dialog, setDialog] = useState<"import" | "qrcode">()
   const privateConfig = usePrivateConfig()
   const target = new URL(subscription.subscribe_url, window.location.origin)
@@ -289,6 +314,7 @@ function EzSubscriptionCard({ subscription }: { subscription: Subscription }) {
             <h2 id="access-title">{t("订阅地址")}</h2>
           </div>
         </div>
+        {showReset && <ResetSubscriptionButton onReset={onReset} size="sm" />}
       </div>
       <div className="ez-access-actions">
         <Button variant="outline" onClick={() => setDialog("import")}>
@@ -322,83 +348,6 @@ function EzSubscriptionCard({ subscription }: { subscription: Subscription }) {
         )}
       </Suspense>
     </section>
-  )
-}
-
-// 客户端下载卡片：按平台分组，保留“重置订阅”和续费入口。
-function EzClientCard({
-  subscription,
-  onReset,
-}: {
-  subscription: Subscription
-  onReset: () => void
-}) {
-  const site = useSiteConfig()
-  const clients = site?.clients ?? []
-
-  return (
-    <section className="ez-panel ez-client-card" aria-labelledby="client-title">
-      <div className="ez-panel-head">
-        <div className="ez-plan-name">
-          <span className="ez-plan-icon">
-            <Download aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="ez-eyebrow">{t("跨平台")}</p>
-            <h2 id="client-title">{t("客户端下载")}</h2>
-          </div>
-        </div>
-        <ResetSubscriptionButton onReset={onReset} />
-      </div>
-      {clients.length === 0 ? (
-        <p className="ez-empty-line">{t("暂无官方客户端下载")}</p>
-      ) : (
-        <EzClientGrid clients={clients} />
-      )}
-      <div className="ez-client-actions">
-        <span className="ez-client-actions-label">{t("套餐操作")}</span>
-        <EzPlanActions subscription={subscription} />
-      </div>
-    </section>
-  )
-}
-
-function EzClientGrid({ clients }: { clients: ClientDownload[] }) {
-  const platforms = clientPlatforms.filter(({ value }) =>
-    clients.some((client) => client.platform === value)
-  )
-  return (
-    <ul className="ez-platform-grid">
-      {platforms.map(({ value, label }) => (
-        <li key={value} className="ez-platform-card">
-          <span className="ez-platform-icon">
-            <PlatformIcon platform={value} />
-          </span>
-          <div className="min-w-0">
-            <h3>{label}</h3>
-            <ul className="ez-platform-links">
-              {clients
-                .filter((client) => client.platform === value)
-                .map((client) => (
-                  <li key={`${client.platform}-${client.name}-${client.url}`}>
-                    <a
-                      href={client.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {client.icon && (
-                        <img src={client.icon} alt="" className="size-4" />
-                      )}
-                      <span>{client.name}</span>
-                      <Download aria-hidden className="size-3.5" />
-                    </a>
-                  </li>
-                ))}
-            </ul>
-          </div>
-        </li>
-      ))}
-    </ul>
   )
 }
 

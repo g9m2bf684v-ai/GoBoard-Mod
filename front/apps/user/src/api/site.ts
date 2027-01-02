@@ -49,6 +49,12 @@ export interface SiteConfig {
   }
   client_only: boolean
   clients: ClientDownload[]
+  downloads_enabled: boolean
+  download_page_enabled: boolean
+  download_title: string
+  download_subtitle: string
+  download_login_enabled: boolean
+  download_register_enabled: boolean
   // 后端启用第三方登录时返回；为空或缺省时不显示对应区域
   login_providers?: {
     id: string

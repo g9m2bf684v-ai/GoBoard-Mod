@@ -30,6 +30,7 @@ import { SiteNotice } from "./components/site-notice"
 import { EZ_THEME_ID } from "./theme"
 
 const Layout = page(() => import("./Layout"), "Layout")
+const DownloadPage = page(() => import("./pages/DownloadPage"), "DownloadPage")
 
 // 未登录时的页面，每个一行，键为路径
 const guestPages = {
@@ -121,6 +122,7 @@ export function App({ initialConfig }: { initialConfig?: SiteConfig }) {
                     ))}
                   </Route>
                   <Route path="/logout" element={<Logout auth={auth} />} />
+                  <Route path="/download" element={<DownloadPage />} />
                   <Route
                     element={
                       <SignedIn tokens={tokens}>

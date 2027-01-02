@@ -9,10 +9,12 @@ import { EzLanguageMenu, EzThemeToggle } from "./controls"
 export function EzAuthShell({
   title,
   description,
+  footer,
   children,
 }: {
-  title: string
+  title: ReactNode
   description?: string
+  footer?: ReactNode
   children: ReactNode
 }) {
   const config = useSiteConfig()
@@ -46,11 +48,15 @@ export function EzAuthShell({
         </header>
         {children}
       </section>
-      <footer className="ez-auth-footer">
-        <span>{config?.name}</span>
-        <span aria-hidden>·</span>
-        <span>{t("安全登录")}</span>
-      </footer>
+      {footer === undefined ? (
+        <footer className="ez-auth-footer">
+          <span>{config?.name}</span>
+          <span aria-hidden>·</span>
+          <span>{t("安全登录")}</span>
+        </footer>
+      ) : (
+        footer
+      )}
       <div className="ez-auth-custom">
         <CustomHtml />
       </div>

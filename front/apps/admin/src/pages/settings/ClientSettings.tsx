@@ -1,21 +1,13 @@
-import { Button } from "@goboard/shared/components/button"
-import { ClientDownloadList } from "@goboard/shared/components/client-downloads"
 import {
   InputField,
-  SelectField,
   SwitchField,
   TextareaField,
 } from "@goboard/shared/components/fields"
 import { HelpHint } from "@goboard/shared/components/help-hint"
+import type { ClientDownload } from "@goboard/shared/lib/clients"
 import { t } from "@goboard/shared/lib/i18n"
-import {
-  clientPlatforms,
-  type ClientDownload,
-  type ClientPlatform,
-} from "@goboard/shared/lib/clients"
-import { Plus, Trash2 } from "lucide-react"
-import { useState } from "react"
 
+import { ClientDownloadsEditor } from "./ClientDownloadsEditor"
 import { Section, SettingsForm, type GroupProps } from "./SettingsForm"
 
 export function ClientSettings(props: GroupProps<"client">) {
@@ -29,6 +21,52 @@ export function ClientSettings(props: GroupProps<"client">) {
     >
       {(fields) => (
         <>
+          <Section title={t("客户端下载")}>
+            <SwitchField
+              fieldClassName="sm:col-span-2"
+              label={t("在用户端首页显示客户端下载区块")}
+              {...fields.checked("downloads_enabled")}
+            />
+            <SwitchField
+              fieldClassName="sm:col-span-2"
+              label={t("开启公开下载页 /download")}
+              {...fields.checked("download_page_enabled")}
+            />
+            <InputField
+              fieldClassName="sm:col-span-2"
+              label={t("下载页标题")}
+              {...fields.value("download_title")}
+              maxLength={120}
+              placeholder={t("留空时首页显示“客户端下载”，下载页显示“下载 + 站点名称”")}
+            />
+            <TextareaField
+              fieldClassName="sm:col-span-2"
+              label={t("下载页副标题")}
+              {...fields.value("download_subtitle")}
+              rows={2}
+              maxLength={300}
+              placeholder={t("留空时使用默认说明")}
+            />
+            <SwitchField
+              label={t("下载页显示登录按钮")}
+              {...fields.checked("download_login_enabled")}
+            />
+            <SwitchField
+              label={t("下载页显示注册按钮")}
+              {...fields.checked("download_register_enabled")}
+            />
+            <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2">
+              {t("标题和副标题留空时按用户当前语言自动显示；首页与公开下载页共用这两个字段。")}
+            </p>
+          </Section>
+
+          <Section title={t("下载平台")}>
+            <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2">
+              {t("管理各平台的显示状态、名称、描述、下载地址、图标与顺序。")}
+            </p>
+            <ClientDownloadsEditor initial={props.settings.downloads ?? []} />
+          </Section>
+
           <Section title={t("客户端模式")}>
             <SwitchField
               fieldClassName="sm:col-span-2"
@@ -46,9 +84,7 @@ export function ClientSettings(props: GroupProps<"client">) {
               </HelpHint>
             </div>
           </Section>
-          <Section title={t("官方客户端下载")}>
-            <ClientDownloadsEditor initial={props.settings.downloads} />
-          </Section>
+
           <Section title={t("客户端 UA 识别")}>
             <TextareaField
               fieldClassName="sm:col-span-2"
@@ -71,89 +107,5 @@ export function ClientSettings(props: GroupProps<"client">) {
         </>
       )}
     </SettingsForm>
-  )
-}
-
-function ClientDownloadsEditor({ initial }: { initial: ClientDownload[] }) {
-  const [downloads, setDownloads] = useState(initial)
-  const update = (index: number, patch: Partial<ClientDownload>) =>
-    setDownloads((items) =>
-      items.map((item, i) => (i === index ? { ...item, ...patch } : item))
-    )
-  return (
-    <div className="grid gap-3 sm:col-span-2">
-      <input type="hidden" name="downloads" value={JSON.stringify(downloads)} />
-      {downloads.map((download, index) => (
-        <div
-          key={index}
-          className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[10rem_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
-        >
-          <SelectField
-            label={t("平台")}
-            value={download.platform}
-            onChange={(event) =>
-              update(index, { platform: event.target.value as ClientPlatform })
-            }
-          >
-            {clientPlatforms.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </SelectField>
-          <InputField
-            label={t("名称")}
-            value={download.name}
-            onChange={(event) => update(index, { name: event.target.value })}
-            maxLength={64}
-          />
-          <InputField
-            label={t("下载地址")}
-            value={download.url}
-            onChange={(event) => update(index, { url: event.target.value })}
-            type="url"
-            placeholder="https://"
-          />
-          <div className="grid gap-1 sm:col-span-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-            <InputField
-              label={t("图标地址（可选）")}
-              value={download.icon}
-              onChange={(event) => update(index, { icon: event.target.value })}
-              type="url"
-              placeholder={t("留空使用平台预置图标")}
-            />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="text-destructive"
-              aria-label={t("删除客户端")}
-              onClick={() =>
-                setDownloads((items) => items.filter((_, i) => i !== index))
-              }
-            >
-              <Trash2 className="size-4" />
-            </Button>
-          </div>
-        </div>
-      ))}
-      <div>
-        <Button
-          variant="outline"
-          onClick={() =>
-            setDownloads((items) => [
-              ...items,
-              { platform: "ios", name: "", url: "", icon: "" },
-            ])
-          }
-        >
-          <Plus className="size-4" />
-          {t("添加客户端")}
-        </Button>
-      </div>
-      <div className="rounded-lg border bg-muted/40 p-3">
-        <p className="mb-2 text-xs text-muted-foreground">{t("用户端预览")}</p>
-        <ClientDownloadList clients={downloads} />
-      </div>
-    </div>
   )
 }

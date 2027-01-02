@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -113,9 +114,23 @@ func TestServerInstallAndAuthFlagsNormalize(t *testing.T) {
 }
 
 func TestClientSettingsNormalize(t *testing.T) {
-	valid := ClientSettings{ClientOnlyMode: true, Downloads: []ClientDownload{{Platform: "ios", Name: "App", URL: "https://example.com/app"}}, OrderClientUA: "Clash=clash-verge"}
+	valid := ClientSettings{
+		ClientOnlyMode: true,
+		Downloads: []ClientDownload{{
+			Platform: "ios", Name: "App", Description: "  App Store  ", URL: "https://example.com/app",
+			Icon: "/uploads/logo_" + strings.Repeat("a", 64) + ".png", UseSiteLogo: false,
+		}},
+		DownloadTitle: "  Test  ", DownloadSubtitle: "  Subtitle  ",
+		OrderClientUA: "Clash=clash-verge",
+	}
 	if err := valid.normalize(); err != nil {
 		t.Fatal(err)
+	}
+	if !valid.Downloads[0].IsEnabled() || valid.Downloads[0].Enabled == nil {
+		t.Fatal("download should default to enabled")
+	}
+	if valid.Downloads[0].Description != "App Store" || valid.DownloadTitle != "Test" || valid.DownloadSubtitle != "Subtitle" {
+		t.Fatalf("normalized client settings = %+v", valid)
 	}
 	if err := (&ClientSettings{Downloads: []ClientDownload{{Platform: "ios", Name: "App", URL: "javascript:alert(1)"}}}).normalize(); err == nil {
 		t.Fatal("javascript download URL accepted")
@@ -123,8 +138,99 @@ func TestClientSettingsNormalize(t *testing.T) {
 	if err := (&ClientSettings{Downloads: []ClientDownload{{Platform: "ios", Name: "App", URL: "https://example.com/app", Icon: "http://example.com/icon.png"}}}).normalize(); err == nil {
 		t.Fatal("http icon accepted")
 	}
+	if err := (&ClientSettings{Downloads: []ClientDownload{{Platform: "ios", Name: "App", Description: strings.Repeat("x", 121)}}}).normalize(); err == nil {
+		t.Fatal("long client description accepted")
+	}
 	if err := (&ClientSettings{OrderClientUA: "missing separator"}).normalize(); err == nil {
 		t.Fatal("invalid client UA rule accepted")
+	}
+}
+
+func TestClientDownloadPublicFilters(t *testing.T) {
+	s := defaultSettings()
+	s.Client.Downloads = []ClientDownload{
+		{Platform: "ios", Name: "Disabled", URL: "https://example.com/ios", Enabled: boolPtr(false)},
+		{Platform: "android", Name: "Empty", URL: ""},
+		{Platform: "macos", Name: "Unsafe", URL: "javascript:alert(1)"},
+		{Platform: "windows", Name: "Valid", URL: "https://example.com/windows"},
+	}
+	got := s.PublicClientDownloads()
+	if len(got) != 1 || got[0].Platform != "windows" || got[0].Name != "Valid" {
+		t.Fatalf("public clients = %+v", got)
+	}
+}
+
+func TestClientDownloadsBackwardCompatibility(t *testing.T) {
+	loaded, err := loadSettings([]storedb.Setting{
+		{Name: "app", Value: []byte(`{"windows_download_url":"https://example.com/windows.exe","macos_download_url":"https://example.com/app.dmg","android_download_url":"https://example.com/app.apk"}`)},
+		{Name: "client", Value: []byte(`{"client_only_mode":false,"downloads":[{"platform":"ios","name":"Nextin","url":"https://example.com/nextin"}],"order_client_ua":""}`)},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.Client.DownloadsEnabled || !loaded.Client.DownloadPageEnabled || !loaded.Client.DownloadLoginEnabled || !loaded.Client.DownloadRegisterEnabled {
+		t.Fatalf("legacy client defaults = %+v", loaded.Client)
+	}
+	if len(loaded.Client.Downloads) != 1 {
+		t.Fatalf("old client downloads should stay in the client group: %+v", loaded.Client.Downloads)
+	}
+	if loaded.Client.Downloads[0].Enabled == nil || !*loaded.Client.Downloads[0].Enabled {
+		t.Fatalf("legacy download not enabled: %+v", loaded.Client.Downloads[0])
+	}
+	public := loaded.PublicClientDownloads()
+	if len(public) != 4 {
+		t.Fatalf("public legacy downloads = %+v", public)
+	}
+
+	empty, err := loadSettings([]storedb.Setting{{Name: "client", Value: []byte(`{"downloads":null}`)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.Client.Downloads == nil || len(empty.Client.Downloads) != 0 {
+		t.Fatalf("null downloads should become an empty list: %+v", empty.Client.Downloads)
+	}
+}
+
+func TestUpdateClientDownloadSettings(t *testing.T) {
+	st, mock := newTestStore(t)
+	mock.ExpectQuery(`SELECT name, value, updated_at FROM setting`).
+		WillReturnRows(sqlmock.NewRows([]string{"name", "value", "updated_at"}))
+	settings, err := NewSettingsStore(context.Background(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{
+		"client_only_mode": false,
+		"downloads_enabled": false,
+		"download_page_enabled": true,
+		"download_title": "Get the app",
+		"download_subtitle": "For every device",
+		"download_login_enabled": false,
+		"download_register_enabled": false,
+		"downloads": [
+			{"platform":"ios","name":"iOS (Nextin)","description":"App Store · iPhone & iPad","url":"https://example.com/nextin","icon":"/uploads/logo_` + strings.Repeat("b", 64) + `.png","use_site_logo":false,"enabled":true},
+			{"platform":"android","name":"Android","url":"https://example.com/android.apk","use_site_logo":true,"enabled":false}
+		],
+		"order_client_ua": ""
+	}`)
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT name, value, updated_at FROM setting FOR UPDATE`).
+		WillReturnRows(sqlmock.NewRows([]string{"name", "value", "updated_at"}))
+	mock.ExpectExec(`INSERT INTO setting`).WithArgs("client", sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	if err := settings.Update(context.Background(), "client", raw); err != nil {
+		t.Fatal(err)
+	}
+	got := settings.Get().Client
+	if got.DownloadsEnabled || !got.DownloadPageEnabled || got.DownloadTitle != "Get the app" || got.DownloadLoginEnabled || got.DownloadRegisterEnabled {
+		t.Fatalf("saved client settings = %+v", got)
+	}
+	if len(got.Downloads) != 2 || !got.Downloads[0].IsEnabled() || got.Downloads[1].IsEnabled() {
+		t.Fatalf("saved downloads = %+v", got.Downloads)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

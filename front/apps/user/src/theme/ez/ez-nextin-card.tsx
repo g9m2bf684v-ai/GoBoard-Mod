@@ -1,7 +1,8 @@
 import { Toast } from "@goboard/shared/components/toast"
 import { I18n, t } from "@goboard/shared/lib/i18n"
 import { LoaderCircle } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { useNavigate } from "react-router"
 
 import { tokens } from "../../api/client"
 import { useSiteConfig } from "../../site-config"
@@ -29,10 +30,14 @@ export function buildNextinDeepLink(
 
 // EZ-GoBoard 首页顶部的 Nextin 一键登录卡片。开关、文案与图标都来自主题配置。
 export function EzNextinCard() {
+  const navigate = useNavigate()
   const config = useSiteConfig()
   const appearance = config?.appearance
   const [failedIcon, setFailedIcon] = useState(false)
   const [opening, setOpening] = useState(false)
+  const fallback = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => window.clearTimeout(fallback.current), [])
 
   if (
     !appearance?.nextin_login_enabled ||
@@ -53,8 +58,10 @@ export function EzNextinCard() {
 
   function openNextin() {
     const token = tokens.get()
+    const downloadPageEnabled = config?.download_page_enabled
     if (!token) {
-      Toast.error(t("未找到登录令牌，请重新登录"))
+      if (downloadPageEnabled) navigate("/download")
+      else Toast.error(t("未找到登录令牌，请重新登录"))
       return
     }
     const link = buildNextinDeepLink(
@@ -67,7 +74,13 @@ export function EzNextinCard() {
     )
     setOpening(true)
     window.location.href = link
-    setTimeout(() => setOpening(false), 2500)
+    window.clearTimeout(fallback.current)
+    fallback.current = window.setTimeout(() => {
+      setOpening(false)
+      if (document.visibilityState === "visible" && downloadPageEnabled) {
+        navigate("/download")
+      }
+    }, 2500)
   }
 
   return (

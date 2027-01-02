@@ -12,3 +12,12 @@ func TestDevicesIsReservedUserPage(t *testing.T) {
 		t.Fatal("devices must be reserved from subscription/admin paths")
 	}
 }
+
+func TestDownloadIsReservedUserPage(t *testing.T) {
+	if !IsUserPage("download") {
+		t.Fatal("download is not listed as a user page")
+	}
+	if !reservedPath("download") || !reservedPath("Download") {
+		t.Fatal("download must be reserved from subscription/admin paths")
+	}
+}
