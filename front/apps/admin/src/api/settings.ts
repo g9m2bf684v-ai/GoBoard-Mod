@@ -121,6 +121,11 @@ export interface TelegramSettings {
   group_ids: string[]
 }
 
+export interface CrispSettings {
+  crisp_enabled: boolean
+  crisp_website_id: string
+}
+
 export interface ClientSettings {
   client_only_mode: boolean
   downloads: ClientDownload[]
@@ -285,6 +290,7 @@ export interface Settings {
   server: ServerSettings
   email: EmailSettings
   telegram: TelegramSettings
+  crisp: CrispSettings
   risk: RiskSettings
   guard: GuardSettings
   app: AppSettings

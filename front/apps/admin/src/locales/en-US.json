@@ -2178,5 +2178,11 @@
   "秋季": "Autumn",
   "冬季": "Winter",
   "启用季节轻动画": "Enable light seasonal effects",
-  "仅显示很轻的装饰（樱花 / 雪 / 落叶 / 光束），设备启用减少动态效果时自动关闭。": "Shows only very light decorations (petals / snow / leaves / light beams); automatically disabled when the device requests reduced motion."
+  "仅显示很轻的装饰（樱花 / 雪 / 落叶 / 光束），设备启用减少动态效果时自动关闭。": "Shows only very light decorations (petals / snow / leaves / light beams); automatically disabled when the device requests reduced motion.",
+  "在线客服": "Live chat",
+  "Crisp 在线客服": "Crisp Live Chat",
+  "开启 Crisp Chat": "Enable Crisp Chat",
+  "Crisp Website ID": "Crisp Website ID",
+  "在 Crisp Dashboard 的 Settings -> Website Settings -> Setup Instructions 中可以找到 Website ID。": "Find the Website ID in Crisp Dashboard under Settings -> Website Settings -> Setup Instructions.",
+  "此配置只影响用户端；管理端和员工端不会加载 Crisp。启用后用户端右下角会出现在线客服入口，季节主题时会自动同步强调色。": "This only affects the user portal; Admin and Staff never load Crisp. When enabled, a live chat entry appears at the bottom right and follows the seasonal accent color."
 }

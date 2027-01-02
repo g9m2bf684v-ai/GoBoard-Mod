@@ -1,0 +1,18 @@
+/* Crisp chat is loaded only by the user app. Keep it above the EZ mobile nav. */
+@media (max-width: 767px) {
+  html body .crisp-client .cc-165wh .cc-lk42u .cc-13wro,
+  html body .crisp-client .cc-1brb6,
+  html body .crisp-client [data-id="chat_box"] {
+    bottom: calc(74px + env(safe-area-inset-bottom)) !important;
+    right: 14px !important;
+  }
+}
+
+@media (min-width: 768px) {
+  html body .crisp-client .cc-165wh .cc-lk42u .cc-13wro,
+  html body .crisp-client .cc-1brb6,
+  html body .crisp-client [data-id="chat_box"] {
+    bottom: 20px !important;
+    right: 20px !important;
+  }
+}

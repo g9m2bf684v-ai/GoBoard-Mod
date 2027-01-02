@@ -11,12 +11,11 @@ import { Loading } from "@goboard/shared/components/query-view"
 import { useAutoRefresh, useQuery } from "@goboard/shared/hooks/use-query"
 import { msg, t } from "@goboard/shared/lib/i18n"
 import { Ellipsis, FileText, LogOut, Menu, Send } from "lucide-react"
-import { Suspense, useEffect, useState } from "react"
+import { Suspense, useState } from "react"
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router"
 
 import { ticketsApi } from "./api/tickets"
 import { CustomHtml } from "./components/custom-html"
-import { Crisp } from "./crisp"
 import { navigation, type UserNavGroup, type UserNavItem } from "./navigation"
 import { usePrivateConfig, useSiteConfig } from "./site-config"
 import { useEzTheme } from "./theme"
@@ -59,17 +58,6 @@ function ClassicLayout() {
       className="absolute start-[calc(50%+0.375rem)] top-1 px-1.5 py-0"
     />
   )
-
-  // 自定义 HTML 随站点配置显示，配置加载后才知道有没有客服
-  useEffect(() => {
-    const controller = new AbortController()
-    // 客服看不到用户信息不影响页面使用
-    Crisp.identify(controller.signal).catch(() => {})
-    return () => {
-      controller.abort()
-      Crisp.signOut()
-    }
-  }, [config])
 
   return (
     <div className="flex min-h-svh">

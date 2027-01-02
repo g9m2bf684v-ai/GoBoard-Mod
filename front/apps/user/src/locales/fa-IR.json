@@ -574,5 +574,11 @@
   "春季": "بهار",
   "夏季": "تابستان",
   "秋季": "پاییز",
-  "冬季": "زمستان"
+  "冬季": "زمستان",
+  "在线客服": "پشتیبانی آنلاین",
+  "Crisp 在线客服": "چت زنده Crisp",
+  "开启 Crisp Chat": "فعال‌سازی Crisp Chat",
+  "Crisp Website ID": "Crisp Website ID",
+  "在 Crisp Dashboard 的 Settings -> Website Settings -> Setup Instructions 中可以找到 Website ID。": "Website ID را در Crisp Dashboard در مسیر Settings -> Website Settings -> Setup Instructions پیدا کنید.",
+  "此配置只影响用户端；管理端和员工端不会加载 Crisp。启用后用户端右下角会出现在线客服入口，季节主题时会自动同步强调色。": "این تنظیم فقط روی پرتال کاربر تاثیر دارد؛ Admin و Staff هرگز Crisp را بارگذاری نمی‌کنند. پس از فعال‌سازی، دکمه چت در پایین سمت راست ظاهر می‌شود و رنگ آن با فصل همگام می‌شود."
 }

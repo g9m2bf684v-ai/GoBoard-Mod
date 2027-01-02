@@ -22,9 +22,24 @@ func TestPublicConfigOnlyExposesValidClientDownloads(t *testing.T) {
 		{Platform: "macos", Name: "Unsafe", URL: "javascript:alert(1)", Enabled: &enabled},
 	}
 
+	s.Crisp = service.CrispSettings{CrispEnabled: true, CrispWebsiteID: "not-a-uuid"}
+	out := PublicConfig(s).(config)
+	if out.CrispEnabled || out.CrispWebsiteID != "" {
+		t.Fatalf("invalid crisp config leaked: %+v", out)
+	}
+	s.Crisp = service.CrispSettings{CrispEnabled: false, CrispWebsiteID: "123e4567-e89b-12d3-a456-426614174000"}
+	out = PublicConfig(s).(config)
+	if out.CrispEnabled || out.CrispWebsiteID != "" {
+		t.Fatalf("disabled crisp config leaked: %+v", out)
+	}
+	s.Crisp = service.CrispSettings{CrispEnabled: true, CrispWebsiteID: "123e4567-e89b-12d3-a456-426614174000"}
+	out = PublicConfig(s).(config)
+	if !out.CrispEnabled || out.CrispWebsiteID != "123e4567-e89b-12d3-a456-426614174000" {
+		t.Fatalf("valid crisp config = %+v", out)
+	}
 	s.Appearance.ThemeID = service.ThemeEZGoBoard
 	s.Appearance.EzSeason = "garbage"
-	out := PublicConfig(s).(config)
+	out = PublicConfig(s).(config)
 	if out.Appearance.EzSeason != service.EzSeasonDefault || out.Appearance.EzSeasonEffect {
 		t.Fatalf("season fallback = %+v", out.Appearance)
 	}

@@ -574,5 +574,11 @@
   "春季": "봄",
   "夏季": "여름",
   "秋季": "가을",
-  "冬季": "겨울"
+  "冬季": "겨울",
+  "在线客服": "온라인 고객지원",
+  "Crisp 在线客服": "Crisp 라이브 채팅",
+  "开启 Crisp Chat": "Crisp Chat 사용",
+  "Crisp Website ID": "Crisp Website ID",
+  "在 Crisp Dashboard 的 Settings -> Website Settings -> Setup Instructions 中可以找到 Website ID。": "Crisp Dashboard의 Settings -> Website Settings -> Setup Instructions에서 Website ID를 확인할 수 있습니다.",
+  "此配置只影响用户端；管理端和员工端不会加载 Crisp。启用后用户端右下角会出现在线客服入口，季节主题时会自动同步强调色。": "이 설정은 사용자 포털에만 적용됩니다. Admin과 Staff는 Crisp를 로드하지 않습니다. 사용하면 오른쪽 아래에 채팅 버튼이 표시되고 계절 테마 강조색과 동기화됩니다."
 }

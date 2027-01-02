@@ -51,6 +51,7 @@ type Settings struct {
 	Server      ServerSettings      `json:"server"`
 	Email       EmailSettings       `json:"email"`
 	Telegram    TelegramSettings    `json:"telegram"`
+	Crisp       CrispSettings       `json:"crisp"`
 	Risk        RiskSettings        `json:"risk"`
 	Guard       guardSettings       `json:"guard"`
 	App         AppSettings         `json:"app"`
@@ -225,6 +226,31 @@ type TelegramSettings struct {
 
 // RiskSettings 控制风控中心。所有开关和阈值都由管理员修改，风险状态只保存在
 // MySQL 与进程内的有界计数器里（不使用 Redis）。
+// CrispSettings 控制用户端 Crisp Live Chat。只影响用户端，Admin/Staff 页面不加载。
+type CrispSettings struct {
+	CrispEnabled   bool   `json:"crisp_enabled"`
+	CrispWebsiteID string `json:"crisp_website_id"`
+}
+
+var crispWebsiteIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func (s *CrispSettings) normalize() error {
+	s.CrispWebsiteID = strings.TrimSpace(s.CrispWebsiteID)
+	if s.CrispEnabled && !crispWebsiteIDPattern.MatchString(s.CrispWebsiteID) {
+		return httpx.Invalid("Crisp Website ID 格式不正确")
+	}
+	return nil
+}
+
+// PublicWebsiteID 仅在启用且 UUID 合法时返回；其他情况不向用户端暴露 ID。
+func (s CrispSettings) PublicWebsiteID() string {
+	websiteID := strings.TrimSpace(s.CrispWebsiteID)
+	if !s.CrispEnabled || !crispWebsiteIDPattern.MatchString(websiteID) {
+		return ""
+	}
+	return websiteID
+}
+
 type RiskSettings struct {
 	// Enabled 关闭后不拦截黑名单，也不再产生新的自动封禁；已有数据保留。
 	Enabled bool `json:"enabled"`
@@ -522,6 +548,7 @@ func defaultSettings() *Settings {
 			TicketNotifyEnabled: true, PaymentNotifyEnabled: true, ServerNotifyEnabled: true, OrderNotifyEnabled: true,
 			WelcomeText: defaultTelegramWelcome, HelpText: defaultTelegramHelp, GroupIDs: []string{},
 		},
+		Crisp: CrispSettings{},
 		Guard: guardSettings(guard.DefaultSettings()),
 		Risk: RiskSettings{
 			Enabled: true, BlockStatusCode: http.StatusForbidden,
@@ -660,6 +687,8 @@ func (s *Settings) group(name string) settingsGroup {
 		return &s.Email
 	case "telegram":
 		return &s.Telegram
+	case "crisp":
+		return &s.Crisp
 	case "risk":
 		return &s.Risk
 	case "guard":

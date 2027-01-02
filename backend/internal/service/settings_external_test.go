@@ -580,6 +580,49 @@ func TestAppearanceThemeAndNextinNormalize(t *testing.T) {
 	}
 }
 
+func TestCrispOldDatabaseFallback(t *testing.T) {
+	loaded, err := loadSettings(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Crisp.CrispEnabled || loaded.Crisp.CrispWebsiteID != "" {
+		t.Fatalf("missing crisp group = %+v", loaded.Crisp)
+	}
+	loaded, err = loadSettings([]storedb.Setting{{Name: "crisp", Value: []byte(`{}`)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Crisp.CrispEnabled || loaded.Crisp.CrispWebsiteID != "" {
+		t.Fatalf("empty crisp row = %+v", loaded.Crisp)
+	}
+}
+
+func TestCrispWebsiteIDValidation(t *testing.T) {
+	valid := CrispSettings{CrispEnabled: true, CrispWebsiteID: "  123e4567-e89b-12d3-a456-426614174000  "}
+	if err := valid.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if valid.CrispWebsiteID != "123e4567-e89b-12d3-a456-426614174000" {
+		t.Fatalf("trimmed website id = %q", valid.CrispWebsiteID)
+	}
+	if got := valid.PublicWebsiteID(); got != valid.CrispWebsiteID {
+		t.Fatalf("public website id = %q", got)
+	}
+	for _, websiteID := range []string{"bad", "", "123e4567-e89b-12d3-a456-42661417400", "123e4567e89b12d3a456426614174000", "123e4567-e89b-12d3-a456-426614174000-extra"} {
+		invalid := CrispSettings{CrispEnabled: true, CrispWebsiteID: websiteID}
+		if err := invalid.normalize(); err == nil {
+			t.Fatalf("invalid enabled website id %q accepted", websiteID)
+		}
+	}
+	disabled := CrispSettings{CrispEnabled: false, CrispWebsiteID: "not-a-uuid"}
+	if err := disabled.normalize(); err != nil {
+		t.Fatalf("disabled website id should be allowed: %v", err)
+	}
+	if got := disabled.PublicWebsiteID(); got != "" {
+		t.Fatalf("disabled public website id = %q", got)
+	}
+}
+
 func TestAppearanceEzSeasonNormalize(t *testing.T) {
 	for _, season := range []string{"default", "auto", "spring", "summer", "autumn", "winter", " SPring ", "SUMmer"} {
 		a := AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", EzSeason: season, EzSeasonEffect: true}

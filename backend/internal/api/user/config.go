@@ -36,6 +36,8 @@ type config struct {
 	DownloadSubtitle         string                   `json:"download_subtitle"`
 	DownloadLoginEnabled     bool                     `json:"download_login_enabled"`
 	DownloadRegisterEnabled  bool                     `json:"download_register_enabled"`
+	CrispEnabled             bool                     `json:"crisp_enabled,omitempty"`
+	CrispWebsiteID           string                   `json:"crisp_website_id,omitempty"`
 }
 
 type appearance struct {
@@ -100,6 +102,10 @@ func PublicConfig(s *service.Settings) any {
 		DownloadSubtitle:        s.Client.DownloadSubtitle,
 		DownloadLoginEnabled:    s.Client.DownloadLoginEnabled,
 		DownloadRegisterEnabled: s.Client.DownloadRegisterEnabled,
+	}
+	if websiteID := s.Crisp.PublicWebsiteID(); websiteID != "" {
+		out.CrispEnabled = true
+		out.CrispWebsiteID = websiteID
 	}
 	if s.Safe.EmailSuffixWhitelistEnabled {
 		out.EmailSuffixes = s.Safe.EmailSuffixWhitelist

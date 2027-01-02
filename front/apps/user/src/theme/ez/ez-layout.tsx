@@ -20,7 +20,6 @@ import { Link, NavLink, Outlet, useLocation } from "react-router"
 
 import { ticketsApi } from "../../api/tickets"
 import { CustomHtml } from "../../components/custom-html"
-import { Crisp } from "../../crisp"
 import { navigation, type UserNavGroup, type UserNavItem } from "../../navigation"
 import { usePrivateConfig, useSiteConfig } from "../../site-config"
 import { EzLanguageMenu, EzThemeToggle } from "./controls"
@@ -65,16 +64,6 @@ export function EzLayout() {
   useEffect(() => {
     setOpen(false)
   }, [pathname])
-
-  // 自定义 HTML 可能依赖客服脚本，配置更新后重新识别。
-  useEffect(() => {
-    const controller = new AbortController()
-    Crisp.identify(controller.signal).catch(() => {})
-    return () => {
-      controller.abort()
-      Crisp.signOut()
-    }
-  }, [config])
 
   const support = privateConfig?.telegram_discuss_link
 

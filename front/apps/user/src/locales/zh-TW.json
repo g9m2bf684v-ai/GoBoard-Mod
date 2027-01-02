@@ -574,5 +574,11 @@
   "春季": "春季",
   "夏季": "夏季",
   "秋季": "秋季",
-  "冬季": "冬季"
+  "冬季": "冬季",
+  "在线客服": "線上客服",
+  "Crisp 在线客服": "Crisp 線上客服",
+  "开启 Crisp Chat": "啟用 Crisp Chat",
+  "Crisp Website ID": "Crisp Website ID",
+  "在 Crisp Dashboard 的 Settings -> Website Settings -> Setup Instructions 中可以找到 Website ID。": "在 Crisp Dashboard 的 Settings -> Website Settings -> Setup Instructions 中取得 Website ID。",
+  "此配置只影响用户端；管理端和员工端不会加载 Crisp。启用后用户端右下角会出现在线客服入口，季节主题时会自动同步强调色。": "此設定只影響用戶端；管理端與員工端不會載入 Crisp。啟用後用戶端右下角會出現線上客服入口，季節主題時會自動同步強調色。"
 }

@@ -8,6 +8,7 @@ import {
   Globe2,
   HandCoins,
   Mail,
+  MessageCircle,
   MonitorSmartphone,
   Palette,
   Send,
@@ -31,6 +32,7 @@ import { AppearanceSettings } from "./AppearanceSettings"
 import { AppSettings } from "./AppSettings"
 import { BackupSettings } from "./BackupSettings"
 import { ClientSettings } from "./ClientSettings"
+import { CrispSettings } from "./CrispSettings"
 import { EmailSettings } from "./EmailSettings"
 import { InviteSettings } from "./InviteSettings"
 import { SafeSettings } from "./SafeSettings"
@@ -141,6 +143,12 @@ function SettingsTabs({
           icon: Send,
           label: "Telegram",
           content: () => <TelegramSettings {...tab("telegram")} />,
+        },
+        {
+          value: "crisp",
+          icon: MessageCircle,
+          label: t("在线客服"),
+          content: () => <CrispSettings {...tab("crisp")} />,
         },
         {
           value: "app",

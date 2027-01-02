@@ -27,6 +27,7 @@ import { LoginLink } from "./login-link"
 import { PrivateConfigContext, SiteConfigContext } from "./site-config"
 import { SiteDocument } from "./site-document"
 import { SiteNotice } from "./components/site-notice"
+import { CrispChat } from "./crisp-chat"
 import { EZ_THEME_ID } from "./theme"
 import { resolveEzSeason } from "./theme/ez/season"
 
@@ -124,6 +125,7 @@ export function App({ initialConfig }: { initialConfig?: SiteConfig }) {
         <SiteConfigContext value={config}>
           <PrivateConfigContext value={privateConfig}>
             <SiteNotice />
+            <CrispChat />
             <BrowserRouter basename={import.meta.env.BASE_URL}>
               <Suspense fallback={<Loading />}>
                 <Routes>

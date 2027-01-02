@@ -659,5 +659,6 @@
   "教程标题": "教學標題",
   "教程 HTML": "教學 HTML",
   "安装教程仅支持 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八种语言": "安裝教學僅支援 zh-CN、zh-TW、en、ja、ko、vi、ru、fa 八種語言",
-  "季节风格只能是 default、auto、spring、summer、autumn 或 winter": "季節風格只能是 default、auto、spring、summer、autumn 或 winter"
+  "季节风格只能是 default、auto、spring、summer、autumn 或 winter": "季節風格只能是 default、auto、spring、summer、autumn 或 winter",
+  "Crisp Website ID 格式不正确": "Crisp Website ID 格式不正確"
 }

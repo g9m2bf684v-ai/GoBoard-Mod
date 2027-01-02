@@ -39,6 +39,11 @@ func userPolicy(s *service.Settings, nonce string) string {
 			p.connects = append(p.connects, "wss://"+strings.TrimPrefix(origin, "https://"))
 		}
 	}
+	if s.Crisp.PublicWebsiteID() != "" {
+		// Crisp 的脚本、样式、字体和窗口都来自 client.crisp.chat；消息通道还使用 wss 和文件域名。
+		p.origins = append(p.origins, "https://client.crisp.chat")
+		p.connects = append(p.connects, "wss://client.crisp.chat", "https://storage.crisp.chat")
+	}
 	return p.String()
 }
 

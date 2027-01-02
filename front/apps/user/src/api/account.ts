@@ -8,6 +8,7 @@ export interface Reminders {
 }
 
 export interface UserProfile extends Profile, Reminders {
+  display_name: string
   // 单位分
   balance: number
 }
