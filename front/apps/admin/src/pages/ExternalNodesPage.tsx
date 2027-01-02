@@ -58,6 +58,7 @@ import {
   type ExternalDDNSHistoryItem,
   type ExternalHealthItem,
   type ExternalHeartbeat,
+  type ExternalImportInput,
   type ExternalImportResult,
   type ExternalNode,
   type ExternalNodeGroup,
@@ -990,12 +991,14 @@ function ExternalMonitorTab({
             </Button>
           </div>
         </div>
-        <FilterPills
-          label={t("状态筛选")}
-          value={filter}
-          onChange={setFilter}
-          items={filterItems}
-        />
+        {allItems.length > 0 && (
+          <FilterPills
+            label={t("状态筛选")}
+            value={filter}
+            onChange={setFilter}
+            items={filterItems}
+          />
+        )}
       </div>
 
       <QueryView query={healthQuery} loading={<ListSkeleton />}>
@@ -2708,6 +2711,7 @@ function ExternalImportModal({
   onDone: () => void
 }) {
   const [result, setResult] = useState<ExternalImportResult>()
+  const [ddnsEnabled, setDdnsEnabled] = useState(false)
   const isClash = source === "clash"
   // The API may return `errors: null` for a fully successful import (a nil Go
   // slice). Always render from a normalised, array-shaped result.
@@ -2730,6 +2734,17 @@ function ExternalImportModal({
               : null,
             show: values.checked("show"),
             health_enabled: values.checked("health_enabled"),
+            allow_private: values.checked("allow_private"),
+            proxy_dns_url: values.text("proxy_dns_url"),
+            proxy_url: values.text("proxy_url"),
+            doh_conf_url: values.text("doh_conf_url"),
+            ddns_enabled: values.checked("ddns_enabled"),
+            cf_api_token: values.raw("cf_api_token"),
+            cf_zone_id: values.text("cf_zone_id"),
+            ddns_domain_suffix: values.text("ddns_domain_suffix"),
+            ddns_record_type: (values.text("ddns_record_type") ||
+              "v4") as ExternalImportInput["ddns_record_type"],
+            ddns_interval: values.number("ddns_interval"),
           })
         )
         setResult(response)
@@ -2780,11 +2795,111 @@ function ExternalImportModal({
         name="plan_ids"
         options={plans.map(({ id, name }) => ({ value: id, label: name }))}
       />
+      <InputField
+        fieldClassName="sm:col-span-2"
+        label={t("Proxy DNS (DoH)")}
+        name="proxy_dns_url"
+        autoCapitalize="none"
+        spellCheck={false}
+        placeholder={t(
+          "留空则使用默认 DNS（例如：https://1.2.3.4:443/dns-query）"
+        )}
+      />
+      <div className="rounded-lg border bg-muted/20 p-3 sm:col-span-2">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">
+              {t("启用 Cloudflare DDNS")}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {t(
+                "后台任务会通过代理地址自动获取 DoH 并按周期同步 A 记录（仅 DNS）。客户端拉取订阅时仅使用 DDNS 域名作为 server/host，不会发起外部请求。"
+              )}
+            </p>
+          </div>
+          <SwitchField
+            label=""
+            name="ddns_enabled"
+            aria-label={t("启用 Cloudflare DDNS")}
+            checked={ddnsEnabled}
+            onChange={(event) => setDdnsEnabled(event.target.checked)}
+          />
+        </div>
+        {ddnsEnabled && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <SecretField
+              fieldClassName="sm:col-span-2"
+              label={t("Cloudflare API Token")}
+              name="cf_api_token"
+              placeholder="cf_..."
+              required
+            />
+            <InputField
+              label={t("Cloudflare Zone ID (可选)")}
+              name="cf_zone_id"
+              placeholder={t("自动")}
+              autoCapitalize="none"
+            />
+            <SelectField
+              label={t("DDNS 记录类型")}
+              name="ddns_record_type"
+              defaultValue="v4"
+            >
+              <option value="v4">{t("仅 IPv4 (A)")}</option>
+              <option value="v6">{t("仅 IPv6 (AAAA)")}</option>
+              <option value="both">{t("双栈 (A + AAAA)")}</option>
+            </SelectField>
+            <NumberField
+              label={t("同步周期（分钟）")}
+              name="ddns_interval"
+              min={1}
+              max={525600}
+              defaultValue={360}
+            />
+            <div className="grid gap-1 sm:col-span-2">
+              <InputField
+                label={t("DDNS 主域名 / 后缀")}
+                name="ddns_domain_suffix"
+                placeholder="example.com"
+                autoCapitalize="none"
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "填写后按“源域名第一段.后缀”为每个节点生成 DDNS 域名，重名时自动追加序号。"
+                )}
+              </p>
+            </div>
+            <InputField
+              fieldClassName="sm:col-span-2"
+              label={t("自动获取 DoH 的 .conf 链接 (可选)")}
+              name="doh_conf_url"
+              placeholder="https://example.com/dns.conf"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+            <TextareaField
+              fieldClassName="sm:col-span-2"
+              label={t("代理地址 (SOCKS5 / HTTP / 节点链接)")}
+              name="proxy_url"
+              rows={3}
+              className="font-mono text-xs"
+              placeholder={"socks5://user:pass@host:1080\nhttps://sub.example.com/sub?token=..."}
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </div>
+        )}
+      </div>
       <SwitchField label={t("对用户显示")} name="show" defaultChecked />
       <SwitchField
         label={t("启用健康检查")}
         name="health_enabled"
         defaultChecked
+      />
+      <SwitchField
+        label={t("允许内网地址（仅限可信节点/测试）")}
+        name="allow_private"
       />
       <p className="text-sm text-muted-foreground sm:col-span-2">
         {t(

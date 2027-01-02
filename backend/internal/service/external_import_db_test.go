@@ -166,3 +166,95 @@ func TestExternalNodeImportClashFlowBatchKeepsEmojiAndLongNames(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func ddnsImportInsertArgs(name, domain, source string) []driver.Value {
+	args := make([]driver.Value, 24)
+	for i := range args {
+		args[i] = sqlmock.AnyArg()
+	}
+	args[0] = name
+	args[4] = true  // visible
+	args[7] = false // allow_private
+	args[8] = true  // ddns_enabled
+	args[9] = domain
+	args[10] = source
+	args[11] = "" // ddns_update_url
+	args[12] = "https://example.com/dns.conf"
+	args[13] = "https://1.1.1.1/dns-query"
+	args[14] = "socks5://user:pass@proxy.example.com:1080"
+	args[15] = "cf-token-secret"
+	args[16] = "zone-123"
+	args[17] = "v4"
+	args[19] = true // health_enabled
+	return args
+}
+
+func TestExternalNodeImportClashPersistsDDNSAndProxyDNS(t *testing.T) {
+	st, mock := newTestStore(t)
+	content := `proxies:
+  - name: node-a
+    type: ss
+    server: a.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: pass-a
+  - name: node-b
+    type: ss
+    server: b.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: pass-b
+`
+	type nodeCase struct {
+		id     int64
+		name   string
+		host   string
+		domain string
+	}
+	nodes := []nodeCase{
+		{id: 1, name: "node-a", host: "a.example.com", domain: "a.ddns.example.com"},
+		{id: 2, name: "node-b", host: "b.example.com", domain: "b.ddns.example.com"},
+	}
+	for _, node := range nodes {
+		mock.ExpectQuery(`SELECT cf_api_token FROM v2_server_external WHERE id = \?`).
+			WithArgs(int64(0)).WillReturnRows(sqlmock.NewRows([]string{"cf_api_token"}))
+		mock.ExpectExec(`(?s)INSERT INTO v2_server_external`).
+			WithArgs(ddnsImportInsertArgs(node.name, node.domain, node.host)...).
+			WillReturnResult(sqlmock.NewResult(node.id, 1))
+		mock.ExpectQuery(`(?s)SELECT .* FROM v2_server_external WHERE id = \?`).
+			WithArgs(node.id).
+			WillReturnRows(sqlmock.NewRows(externalNodeTestColumns).
+				AddRow(externalNodeTestRow(t, node.id, node.name, nil, nil, true, true, node.host)...))
+	}
+	s := NewExternalNodes(st, &SettingsStore{})
+	result, err := s.Import(context.Background(), "clash", content, ExternalImportOptions{
+		Show: true, HealthEnabled: true,
+		ProxyDNSURL:      "https://1.1.1.1/dns-query",
+		ProxyURL:         "socks5://user:pass@proxy.example.com:1080",
+		DohConfURL:       "https://example.com/dns.conf",
+		DDNSEnabled:      true,
+		DDNSDomainSuffix: "ddns.example.com",
+		CFAPIToken:       "cf-token-secret",
+		CFZoneID:         "zone-123",
+		DDNSRecordType:   "v4",
+		DDNSInterval:     120,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Imported != 2 || result.Skipped != 0 || len(result.Errors) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalImportDDNSDomainAvoidsCollisions(t *testing.T) {
+	used := map[string]struct{}{}
+	first := externalImportDDNSDomain("a.example.com", "node-a", "ddns.example.com", 0, used)
+	second := externalImportDDNSDomain("a.other.example", "node-b", "ddns.example.com", 1, used)
+	if first != "a.ddns.example.com" || second != "a-2.ddns.example.com" {
+		t.Fatalf("generated DDNS domains = %q, %q", first, second)
+	}
+}

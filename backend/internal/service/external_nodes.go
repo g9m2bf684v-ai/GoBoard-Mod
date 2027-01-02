@@ -1009,6 +1009,11 @@ func (s *ExternalNodes) RunDue(ctx context.Context) error {
 	var wg sync.WaitGroup
 	for i := range nodes {
 		n := nodes[i]
+		// A hidden/disabled external node must not consume DDNS or health-check
+		// worker capacity. Deleting a row already removes it from List.
+		if !n.Show {
+			continue
+		}
 		ddnsDue := externalDDNSDue(&n, now)
 		healthDue := externalHealthDue(&n, now, cfg.HealthIntervalSeconds)
 		if !ddnsDue && !healthDue {

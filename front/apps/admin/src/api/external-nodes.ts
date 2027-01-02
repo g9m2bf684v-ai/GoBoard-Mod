@@ -273,6 +273,16 @@ export interface ExternalImportInput {
   node_group_id: number | null
   show: boolean
   health_enabled: boolean
+  allow_private: boolean
+  proxy_dns_url: string
+  proxy_url: string
+  doh_conf_url: string
+  ddns_enabled: boolean
+  cf_api_token: string
+  cf_zone_id: string
+  ddns_domain_suffix: string
+  ddns_record_type: "v4" | "v6" | "both"
+  ddns_interval: number
 }
 
 export interface ExternalImportResult {

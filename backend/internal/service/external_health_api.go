@@ -111,6 +111,13 @@ func externalHealthAddresses(n *ExternalNode) []string {
 	return out
 }
 
+// externalNodeMonitorsDDNS reports whether a node belongs in the DDNS health
+// monitor. Hidden/disabled external nodes are excluded, and a node must either
+// have DDNS enabled or carry a configured DDNS target domain.
+func externalNodeMonitorsDDNS(n *ExternalNode) bool {
+	return n != nil && n.Show && (n.DDNSEnabled || strings.TrimSpace(n.DDNSDomain) != "")
+}
+
 // HealthItems returns the DDNS health monitor rows. filter is all, online or
 // alert; empty means all. The response is stable and ordered like List.
 func (s *ExternalNodes) HealthItems(ctx context.Context, filter string) ([]ExternalHealthItem, error) {
@@ -122,7 +129,7 @@ func (s *ExternalNodes) HealthItems(ctx context.Context, filter string) ([]Exter
 	visible := make([]*ExternalNode, 0, len(nodes))
 	for i := range nodes {
 		n := &nodes[i]
-		if !n.HealthEnabled && !n.DDNSEnabled {
+		if !externalNodeMonitorsDDNS(n) {
 			continue
 		}
 		status := externalHealthStatus(n)
