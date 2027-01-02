@@ -4,7 +4,7 @@ import {
   type ClientPlatform,
 } from "@goboard/shared/lib/clients"
 import { t } from "@goboard/shared/lib/i18n"
-import { BookOpen, Download } from "lucide-react"
+import { Download } from "lucide-react"
 import {
   Suspense,
   lazy,
@@ -42,6 +42,26 @@ export function usableClientDownloads(downloads: ClientDownload[]) {
     )
 }
 
+export function hasDownloadGuide(download: ClientDownload) {
+  if (
+    Object.values(download.tutorial_html ?? {}).some((value) => value.trim())
+  ) {
+    return true
+  }
+  const guide = download.guide
+  if (!guide) return false
+  const hasText = (values?: Record<string, string>) =>
+    Object.values(values ?? {}).some((value) => value.trim())
+  return (
+    hasText(guide.title) ||
+    hasText(guide.intro) ||
+    (guide.steps ?? []).some(
+      (step) =>
+        hasText(step.title) || hasText(step.desc) || hasText(step.note)
+    )
+  )
+}
+
 function detectPlatform(): ClientPlatform | undefined {
   if (typeof navigator === "undefined") return undefined
   const ua = navigator.userAgent
@@ -69,6 +89,10 @@ function DownloadRow({
 }) {
   const name = download.name || clientPlatformLabels[download.platform]
   const subtitle = download.subtitle?.trim() || download.description?.trim()
+  const guideAvailable = hasDownloadGuide(download)
+  const actionClass =
+    "grid size-9 place-items-center rounded-lg bg-orange-500 text-white shadow-[0_8px_18px_-10px_rgb(234_88_12/0.9)] transition-colors hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500"
+  const actionLabel = t("下载 {{name}}", { name })
   return (
     <li
       className={cx(
@@ -94,26 +118,30 @@ function DownloadRow({
           )}
         </span>
       </a>
-      <span className="flex shrink-0 items-center gap-1.5">
-        <button
-          type="button"
-          className="grid size-9 place-items-center rounded-lg border border-border bg-background/60 text-muted-foreground transition-colors hover:border-orange-400/45 hover:bg-orange-500/10 hover:text-orange-600 dark:hover:text-orange-400"
-          aria-label={t("安装教程")}
-          title={t("安装教程")}
-          onClick={onGuide}
-        >
-          <BookOpen aria-hidden className="size-4" />
-        </button>
-        <a
-          href={download.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="grid size-9 place-items-center rounded-lg bg-orange-500 text-white shadow-[0_8px_18px_-10px_rgb(234_88_12/0.9)] transition-colors hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500"
-          aria-label={t("下载 {{name}}", { name })}
-          title={t("下载 {{name}}", { name })}
-        >
-          <Download aria-hidden className="size-4" />
-        </a>
+      <span className="flex shrink-0 items-center">
+        {guideAvailable ? (
+          <button
+            type="button"
+            className={actionClass}
+            aria-label={actionLabel}
+            title={actionLabel}
+            aria-haspopup="dialog"
+            onClick={onGuide}
+          >
+            <Download aria-hidden className="size-4" />
+          </button>
+        ) : (
+          <a
+            href={download.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={actionClass}
+            aria-label={actionLabel}
+            title={actionLabel}
+          >
+            <Download aria-hidden className="size-4" />
+          </a>
+        )}
       </span>
     </li>
   )

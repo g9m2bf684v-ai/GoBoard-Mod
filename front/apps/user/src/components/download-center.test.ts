@@ -1,7 +1,7 @@
 import type { ClientDownload } from "@goboard/shared/lib/clients"
 import { describe, expect, it } from "vitest"
 
-import { usableClientDownloads } from "./download-center"
+import { hasDownloadGuide, usableClientDownloads } from "./download-center"
 
 const base: ClientDownload = {
   id: "ios",
@@ -40,5 +40,28 @@ describe("usableClientDownloads", () => {
       "android",
       "macos",
     ])
+  })
+})
+
+describe("hasDownloadGuide", () => {
+  it("recognizes tutorial HTML and legacy guide content", () => {
+    expect(hasDownloadGuide({ ...base, tutorial_html: { en: "<p>guide</p>" } })).toBe(true)
+    expect(
+      hasDownloadGuide({
+        ...base,
+        guide: {
+          title: {},
+          intro: {},
+          steps: [{ title: { en: "Step" }, desc: {}, note: {} }],
+        },
+      })
+    ).toBe(true)
+  })
+
+  it("returns false when both HTML and legacy guide are empty", () => {
+    expect(hasDownloadGuide(base)).toBe(false)
+    expect(
+      hasDownloadGuide({ ...base, tutorial_html: { en: "  " }, guide: undefined })
+    ).toBe(false)
   })
 })
