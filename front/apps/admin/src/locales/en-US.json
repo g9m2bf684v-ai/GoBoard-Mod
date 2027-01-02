@@ -2111,5 +2111,12 @@
   "简体中文": "Simplified Chinese",
   "越南语": "Vietnamese",
   "英语": "English",
-  "按钮文字": "Button label"
+  "按钮文字": "Button label",
+  "{{count}} 个代理条目": "{{count}} proxy entries",
+  "可用 {{healthy}} / {{total}}": "Available {{healthy}} / {{total}}",
+  "支持 socks5://、socks5h://、http://、https://、vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus:// 等节点链接，以及返回 Clash YAML / base64 节点列表的订阅链接。节点链接需要服务器安装 mihomo 或 sing-box。": "Supports node links such as socks5://, socks5h://, http://, https://, vless://, vmess://, ss://, trojan://, hysteria2://, hy2://, tuic://, anytls://, naive+https://, mierus://, and subscription links that return Clash YAML or a base64 node list. Node links require mihomo or sing-box on the server.",
+  "来源：{{source}}": "Source: {{source}}",
+  "查看 {{count}} 个节点详情": "View {{count}} node details",
+  "每次更新 DDNS 会自动轮换到下一个可用代理，并在节点失败时自动故障转移。": "Each DDNS update rotates to the next available proxy and automatically fails over when a node fails.",
+  "每行一个节点链接或一个订阅链接。": "One node link or subscription link per line."
 }

@@ -208,7 +208,7 @@ func (s *ExternalNodes) BatchSetProxyURL(ctx context.Context, ids []int64, proxy
 	if err != nil {
 		return 0, err
 	}
-	proxyURL, err = normalizeProxyAddress(proxyURL)
+	proxyURL, err = normalizeProxyPoolText(proxyURL)
 	if err != nil {
 		return 0, httpx.Invalid(strings.TrimSpace(err.Error()))
 	}
@@ -222,6 +222,10 @@ func (s *ExternalNodes) BatchSetProxyURL(ctx context.Context, ids []int64, proxy
 	if err != nil {
 		return 0, err
 	}
+	for _, id := range ids {
+		s.forgetPoolState(id)
+	}
+	s.invalidateProxySubscriptions(proxyURL)
 	s.invalidateSnapshot()
 	return n, nil
 }
@@ -242,6 +246,7 @@ func (s *ExternalNodes) BatchDelete(ctx context.Context, ids []int64) (int64, er
 	}
 	for _, id := range ids {
 		s.locks.forget(id)
+		s.forgetPoolState(id)
 	}
 	s.invalidateSnapshot()
 	return count, nil

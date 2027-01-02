@@ -24,6 +24,34 @@ Redis.
   node's public IP.
 - Any successful probe resets the failure counter, alarm and next-retry time.
 
+## Proxy pool
+
+The external-node **代理地址** field accepts a multi-line pool: one direct proxy
+or node link per line, and/or one subscription URL per line. Blank lines and
+lines beginning with `#` are ignored, and exact duplicates are removed. A
+subscription may return Clash YAML, a base64 list of node links, or plain-text
+node links. For compatibility, an `http://`/`https://` entry with no path and no
+query is treated as a direct HTTP proxy; add a path or query (for example
+`/sub`) to mark an entry as a subscription URL.
+
+- Parsed subscription nodes are cached in memory for 25 minutes and kept for up
+  to 4 hours after that as a stale-if-error fallback.
+- Each DDNS/DoH cycle round-robins to the next node that is not cooling down.
+  A failing node is cooled down for 3, 6 and then 10 minutes on consecutive
+  failures; one cycle tries at most 5 different nodes.
+- When every node is cooling down, the one whose cooldown ends first is still
+  tried, so the pool never gets stuck permanently.
+- Saving a pool or clicking **测试代理** clears the subscription cache for that
+  pool and forces a fresh subscription download.
+- A subscription response is limited to 4 MiB with a 10-second timeout.
+- `/external-nodes/test-proxy` additionally returns `total`, `healthy`,
+  `failed`, `active_label` and up to 20 per-node `details`. Every label, source
+  and error is masked before it is returned or logged; UUID, password and
+  subscription token values are never included.
+- The health-monitor API exposes the latest in-memory metadata as
+  `active_proxy_index`, `active_proxy_label`, `proxy_pool_total` and
+  `proxy_pool_healthy`.
+
 ## API
 
 The admin endpoint returns the compact monitor view:
@@ -52,7 +80,11 @@ Each row includes:
   ],
   "last_checked_at": "2026-12-31T12:00:00Z",
   "last_doh_sync_at": "2026-12-31T11:00:00Z",
-  "last_error": "URL 测速失败: ..."
+  "last_error": "URL 测速失败: ...",
+  "active_proxy_index": 1,
+  "active_proxy_label": "trojan://***@hk01.example.com:443",
+  "proxy_pool_total": 3,
+  "proxy_pool_healthy": 2
 }
 ```
 

@@ -428,6 +428,15 @@ func TestExternalNodeInputNormalizesProxyAndHealthFields(t *testing.T) {
 	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 0, &bad); err == nil {
 		t.Fatal("plain HTTP .conf URL must require allow_private")
 	}
+	pool := input
+	pool.ProxyURL = "# comment\n socks5://proxy.example.com:1080 \n\nsocks5://proxy.example.com:1080\nhttps://sub.example.com/sub?token=abc"
+	if _, err := (&ExternalNodes{}).normalizeInput(context.Background(), 0, &pool); err != nil {
+		t.Fatal(err)
+	}
+	wantPool := "socks5://proxy.example.com:1080\nhttps://sub.example.com/sub?token=abc"
+	if pool.ProxyURL != wantPool {
+		t.Fatalf("multi-line pool = %q, want %q", pool.ProxyURL, wantPool)
+	}
 }
 
 func TestExternalBatchUpdateSQL(t *testing.T) {

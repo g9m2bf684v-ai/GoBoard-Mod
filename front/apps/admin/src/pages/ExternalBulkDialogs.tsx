@@ -5,11 +5,14 @@ import {
   MultiSelectField,
   SecretField,
   SelectField,
+  TextareaField,
 } from "@goboard/shared/components/fields"
 import { Toast } from "@goboard/shared/components/toast"
 import { t } from "@goboard/shared/lib/i18n"
+import { useState } from "react"
 
 import { externalNodesApi } from "../api/external-nodes"
+import { proxyPoolEntryCount } from "../proxy-pool"
 import type { Group } from "../api/groups"
 import type { ExternalNodeGroup } from "../api/external-nodes"
 import { NumberField } from "./settings/SettingsForm"
@@ -25,11 +28,12 @@ export function ExternalBulkProxyModal({
   onClose: () => void
   onDone: () => void
 }) {
+  const [proxyText, setProxyText] = useState(() => defaultValue ?? "")
   return (
     <FormModal
       title={t("批量修改代理地址")}
       submitLabel={t("保存")}
-      className="sm:max-w-lg"
+      className="sm:max-w-2xl"
       onClose={onClose}
       onSubmit={async (values) => {
         await externalNodesApi.batchSetProxy(ids, values.text("proxy_url"))
@@ -37,21 +41,37 @@ export function ExternalBulkProxyModal({
         onDone()
       }}
     >
-      <InputField
+      <TextareaField
         fieldClassName="sm:col-span-2"
         label={t("代理地址 (SOCKS5 / HTTP / 节点链接)")}
         name="proxy_url"
-        defaultValue={defaultValue}
-        placeholder="socks5://user:pass@host:1080"
+        rows={4}
+        className="font-mono text-xs"
+        value={proxyText}
+        onChange={(event) => setProxyText(event.target.value)}
+        placeholder={"socks5://user:pass@host:1080\nhttps://sub.example.com/sub?token=..."}
         autoCapitalize="none"
         spellCheck={false}
       />
+      <p className="text-xs text-muted-foreground sm:col-span-2">
+        {t("{{count}} 个代理条目", {
+          count: proxyPoolEntryCount(proxyText),
+        })}
+      </p>
       <p className="text-sm text-muted-foreground sm:col-span-2">
         {t("留空表示清除代理地址。")}
       </p>
       <p className="text-xs text-muted-foreground sm:col-span-2">
+        {t("每行一个节点链接或一个订阅链接。")}
+      </p>
+      <p className="text-xs text-muted-foreground sm:col-span-2">
         {t(
-          "支持 socks5://、socks5h://、http://、https:// 以及受支持的节点链接（vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus://）。节点链接需要服务器安装 mihomo。"
+          "支持 socks5://、socks5h://、http://、https://、vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus:// 等节点链接，以及返回 Clash YAML / base64 节点列表的订阅链接。节点链接需要服务器安装 mihomo 或 sing-box。"
+        )}
+      </p>
+      <p className="text-xs text-muted-foreground sm:col-span-2">
+        {t(
+          "每次更新 DDNS 会自动轮换到下一个可用代理，并在节点失败时自动故障转移。"
         )}
       </p>
     </FormModal>

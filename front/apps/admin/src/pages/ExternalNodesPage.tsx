@@ -20,7 +20,6 @@ import {
 import { FilterPills, type FilterPillItem } from "@goboard/shared/components/filter-pills"
 import { HelpHint } from "@goboard/shared/components/help-hint"
 import { Input } from "@goboard/shared/components/input"
-import { Label } from "@goboard/shared/components/label"
 import { ListFilters } from "@goboard/shared/components/list-filters"
 import { PageHeader } from "@goboard/shared/components/page"
 import { QueryView } from "@goboard/shared/components/query-view"
@@ -49,7 +48,7 @@ import {
   TriangleAlert,
   Waypoints,
 } from "lucide-react"
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
 
 import {
   externalNodeGroupsApi,
@@ -85,6 +84,7 @@ import {
   ExternalBulkProxyModal,
   ExternalBulkRecordTypeModal,
 } from "./ExternalBulkDialogs"
+import { proxyPoolEntryCount } from "../proxy-pool"
 import { NumberField, Section } from "./settings/SettingsForm"
 
 const refreshInterval = 30_000
@@ -1899,7 +1899,7 @@ function ExternalNodeModal({
   onClose: () => void
   onDone: () => void
 }) {
-  const proxyInputID = useId()
+  const [proxyText, setProxyText] = useState(() => node?.proxy_url ?? "")
   const [protocol, setProtocol] = useState(node?.protocol ?? "vless")
   const [config, setConfig] = useState<Record<string, unknown>>(
     () => ({ ...(node?.config ?? {}) })
@@ -2179,20 +2179,26 @@ function ExternalNodeModal({
           spellCheck={false}
         />
         <div className="grid w-full min-w-0 content-start gap-2 sm:col-span-2">
-          <Label htmlFor={proxyInputID}>
-            {t("代理地址 (SOCKS5 / HTTP / 节点链接)")}
-          </Label>
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <Input
-                id={proxyInputID}
-                name="proxy_url"
-                defaultValue={node?.proxy_url}
-                placeholder="socks5://user:pass@host:1080"
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-            </div>
+          <TextareaField
+            label={t("代理地址 (SOCKS5 / HTTP / 节点链接)")}
+            name="proxy_url"
+            rows={4}
+            className="font-mono text-xs"
+            value={proxyText}
+            onChange={(event) => {
+              setProxyText(event.target.value)
+              setProxyTest(undefined)
+            }}
+            placeholder={"socks5://user:pass@host:1080\nhttps://sub.example.com/sub?token=..."}
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              {t("{{count}} 个代理条目", {
+                count: proxyPoolEntryCount(proxyText),
+              })}
+            </span>
             <Button
               type="button"
               variant="outline"
@@ -2206,24 +2212,101 @@ function ExternalNodeModal({
               {testingProxy ? t("测试中…") : t("测试代理")}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs break-words text-muted-foreground">
+            {t("每行一个节点链接或一个订阅链接。")}
+          </p>
+          <p className="text-xs break-words text-muted-foreground">
             {t(
-              "支持 socks5://、socks5h://、http://、https:// 以及受支持的节点链接（vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus://）。节点链接需要服务器安装 mihomo 或 sing-box。"
+              "支持 socks5://、socks5h://、http://、https://、vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus:// 等节点链接，以及返回 Clash YAML / base64 节点列表的订阅链接。节点链接需要服务器安装 mihomo 或 sing-box。"
+            )}
+          </p>
+          <p className="text-xs break-words text-muted-foreground">
+            {t(
+              "每次更新 DDNS 会自动轮换到下一个可用代理，并在节点失败时自动故障转移。"
             )}
           </p>
           {proxyTest && (
-            <p
+            <div
               role="status"
-              className={
-                proxyTest.ok
-                  ? "text-xs text-emerald-600 dark:text-emerald-400"
-                  : "text-xs wrap-anywhere text-destructive"
-              }
+              className="grid min-w-0 gap-2 rounded-lg border p-2"
             >
-              {proxyTest.ok
-                ? `${t("成功")} · ${proxyTest.latency_ms} ms${proxyTest.ip ? ` · ${proxyTest.ip}` : ""}`
-                : `${t("失败")}：${proxyTest.error ?? ""}`}
-            </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={proxyTest.ok ? "good" : "danger"}>
+                  {(proxyTest.total ?? 0) > 0
+                    ? t("可用 {{healthy}} / {{total}}", {
+                        healthy: proxyTest.healthy ?? 0,
+                        total: proxyTest.total ?? 0,
+                      })
+                    : proxyTest.ok
+                      ? t("成功")
+                      : t("失败")}
+                </Badge>
+                {(proxyTest.ok || proxyTest.latency_ms > 0) && (
+                  <span className="text-xs text-muted-foreground">
+                    · {proxyTest.latency_ms} ms
+                  </span>
+                )}
+              </div>
+              {proxyTest.active_label && (
+                <p className="font-mono text-xs break-all text-muted-foreground">
+                  {proxyTest.active_label}
+                </p>
+              )}
+              {proxyTest.ok && proxyTest.ip && (
+                <p className="text-xs break-all text-muted-foreground">
+                  IP: {proxyTest.ip}
+                </p>
+              )}
+              {!proxyTest.ok && proxyTest.error && (
+                <p className="text-xs wrap-anywhere text-destructive">
+                  {proxyTest.error}
+                </p>
+              )}
+              {(proxyTest.details?.length ?? 0) > 0 && (
+                <details className="min-w-0 text-xs">
+                  <summary className="cursor-pointer text-muted-foreground">
+                    {t("查看 {{count}} 个节点详情", {
+                      count: proxyTest.details?.length ?? 0,
+                    })}
+                  </summary>
+                  <ul className="mt-2 grid gap-1">
+                    {proxyTest.details?.map((detail, index) => (
+                      <li
+                        key={`${detail.label}-${index}`}
+                        className="grid min-w-0 gap-1 rounded border bg-muted/40 p-2"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone={detail.ok ? "good" : "danger"}>
+                            {detail.ok ? t("成功") : t("失败")}
+                          </Badge>
+                          {(detail.ok || detail.latency_ms > 0) && (
+                            <span className="text-muted-foreground">
+                              {detail.latency_ms} ms
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono break-all">
+                          {detail.label}
+                        </span>
+                        <span className="break-all text-muted-foreground">
+                          {t("来源：{{source}}", {
+                            source:
+                              detail.source === "direct"
+                                ? t("直连")
+                                : detail.source,
+                          })}
+                        </span>
+                        {detail.error && (
+                          <span className="wrap-anywhere text-destructive">
+                            {detail.error}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
           )}
         </div>
         <InputField

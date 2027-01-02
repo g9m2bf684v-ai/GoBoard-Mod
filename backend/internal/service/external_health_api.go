@@ -35,6 +35,12 @@ type ExternalHealthItem struct {
 	HealthAlert    bool   `json:"health_alert"`
 	DDNSRecordType string `json:"ddns_record_type"`
 	Port           int32  `json:"port"`
+	// In-memory metadata from the most recent DDNS proxy-pool check. The label
+	// is always masked and never contains UUID/password/token values.
+	ActiveProxyIndex int    `json:"active_proxy_index"`
+	ActiveProxyLabel string `json:"active_proxy_label,omitempty"`
+	ProxyPoolTotal   int    `json:"proxy_pool_total"`
+	ProxyPoolHealthy int    `json:"proxy_pool_healthy"`
 }
 
 func externalHealthStatus(n *ExternalNode) string {
@@ -140,6 +146,7 @@ func (s *ExternalNodes) HealthItems(ctx context.Context, filter string) ([]Exter
 	for _, n := range visible {
 		status := externalHealthStatus(n)
 		addresses := externalHealthAddresses(n)
+		proxy := s.proxyStatus(n.ID)
 		entry := history[n.ID]
 		beats := entry.heartbeats
 		if beats == nil {
@@ -168,6 +175,10 @@ func (s *ExternalNodes) HealthItems(ctx context.Context, filter string) ([]Exter
 			HealthAlert:         n.HealthAlert,
 			DDNSRecordType:      n.DDNSRecordType,
 			Port:                n.Port,
+			ActiveProxyIndex:    proxy.ActiveIndex,
+			ActiveProxyLabel:    proxy.ActiveLabel,
+			ProxyPoolTotal:      proxy.Total,
+			ProxyPoolHealthy:    proxy.Healthy,
 		})
 	}
 	return out, nil

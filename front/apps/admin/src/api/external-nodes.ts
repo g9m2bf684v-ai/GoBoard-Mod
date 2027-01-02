@@ -77,6 +77,10 @@ export interface ExternalHealthItem {
   health_alert: boolean
   ddns_record_type: "v4" | "v6" | "both"
   port: number
+  active_proxy_index?: number
+  active_proxy_label?: string
+  proxy_pool_total?: number
+  proxy_pool_healthy?: number
 }
 
 export interface ExternalBulkDoHInput {
@@ -226,11 +230,24 @@ export interface ProxyTestInput {
   allow_private: boolean
 }
 
+export interface ProxyTestDetail {
+  label: string
+  source: string
+  ok: boolean
+  latency_ms: number
+  error?: string
+}
+
 export interface ProxyTestResult {
   ok: boolean
   latency_ms: number
   ip?: string
   error?: string
+  total?: number
+  healthy?: number
+  failed?: number
+  active_label?: string
+  details?: ProxyTestDetail[]
 }
 
 export interface ExternalNodeGroup {

@@ -2111,5 +2111,12 @@
   "简体中文": "Tiếng Trung giản thể",
   "越南语": "Tiếng Việt",
   "英语": "Tiếng Anh",
-  "按钮文字": "Chữ trên nút"
+  "按钮文字": "Chữ trên nút",
+  "{{count}} 个代理条目": "{{count}} mục proxy",
+  "可用 {{healthy}} / {{total}}": "Khả dụng {{healthy}} / {{total}}",
+  "支持 socks5://、socks5h://、http://、https://、vless://、vmess://、ss://、trojan://、hysteria2://、hy2://、tuic://、anytls://、naive+https://、mierus:// 等节点链接，以及返回 Clash YAML / base64 节点列表的订阅链接。节点链接需要服务器安装 mihomo 或 sing-box。": "Hỗ trợ link node như socks5://, socks5h://, http://, https://, vless://, vmess://, ss://, trojan://, hysteria2://, hy2://, tuic://, anytls://, naive+https://, mierus:// và link subscription trả về Clash YAML hoặc danh sách node base64. Link node cần cài mihomo hoặc sing-box trên máy chủ.",
+  "来源：{{source}}": "Nguồn: {{source}}",
+  "查看 {{count}} 个节点详情": "Xem chi tiết {{count}} node",
+  "每次更新 DDNS 会自动轮换到下一个可用代理，并在节点失败时自动故障转移。": "Mỗi lần cập nhật DDNS sẽ xoay vòng sang proxy khả dụng tiếp theo và tự động chuyển dự phòng khi node lỗi.",
+  "每行一个节点链接或一个订阅链接。": "Mỗi dòng một link node hoặc một link subscription."
 }

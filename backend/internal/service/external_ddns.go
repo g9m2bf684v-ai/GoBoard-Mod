@@ -113,6 +113,16 @@ func extractExternalDoHURL(text string, allowPrivate bool) (string, error) {
 }
 
 func (s *ExternalNodes) resolveDDNSDoHConf(ctx context.Context, n *ExternalNode) (string, error) {
+	var endpoint string
+	err := s.withProxyPool(ctx, n, func(_ context.Context, proxy externalProxyEndpoint) error {
+		var fetchErr error
+		endpoint, fetchErr = s.resolveDDNSDoHConfWithProxy(ctx, n, proxy)
+		return fetchErr
+	})
+	return endpoint, err
+}
+
+func (s *ExternalNodes) resolveDDNSDoHConfWithProxy(ctx context.Context, n *ExternalNode, proxy externalProxyEndpoint) (string, error) {
 	if strings.TrimSpace(n.ProxyDNSURL) != "" {
 		return strings.TrimSpace(n.ProxyDNSURL), nil
 	}
@@ -137,7 +147,7 @@ func (s *ExternalNodes) resolveDDNSDoHConf(ctx context.Context, n *ExternalNode)
 
 	loadCtx, cancel := context.WithTimeout(ctx, externalDoHConfTimeout)
 	defer cancel()
-	endpoint, fetchErr := fetchExternalDoHConf(loadCtx, normalizedURL, n.ProxyURL, n.AllowPrivate)
+	endpoint, fetchErr := fetchExternalDoHConfWithPolicy(loadCtx, normalizedURL, proxy.URL, proxy.AllowPrivateProxy, n.AllowPrivate)
 	if fetchErr != nil {
 		if ok && entry.endpoint != "" {
 			slog.WarnContext(ctx, "下载 .conf 获取 DoH 失败，继续使用缓存", "node", n.ID, "err", fetchErr)
@@ -155,14 +165,18 @@ func (s *ExternalNodes) resolveDDNSDoHConf(ctx context.Context, n *ExternalNode)
 }
 
 func fetchExternalDoHConf(ctx context.Context, confURL, proxyURL string, allowPrivate bool) (string, error) {
+	return fetchExternalDoHConfWithPolicy(ctx, confURL, proxyURL, allowPrivate, allowPrivate)
+}
+
+func fetchExternalDoHConfWithPolicy(ctx context.Context, confURL, proxyURL string, allowPrivateProxy, allowPrivateTarget bool) (string, error) {
 	parsed, err := url.Parse(confURL)
 	if err != nil || parsed.Hostname() == "" {
 		return "", errors.New(".conf 地址无效")
 	}
-	if err := ensureExternalURLPublic(ctx, parsed, allowPrivate); err != nil {
+	if err := ensureExternalURLPublic(ctx, parsed, allowPrivateTarget); err != nil {
 		return "", err
 	}
-	client, err := newExternalProxyHTTPClient(ctx, proxyURL, externalDoHConfTimeout, allowPrivate, allowPrivate)
+	client, err := newExternalProxyHTTPClient(ctx, proxyURL, externalDoHConfTimeout, allowPrivateProxy, allowPrivateTarget)
 	if err != nil {
 		return "", err
 	}
@@ -187,38 +201,52 @@ func fetchExternalDoHConf(ctx context.Context, confURL, proxyURL string, allowPr
 	if len(body) > externalDoHConfMaxBody {
 		return "", errors.New(".conf 文件过大")
 	}
-	return extractExternalDoHURL(string(body), allowPrivate)
+	return extractExternalDoHURL(string(body), allowPrivateTarget)
 }
 
 func (s *ExternalNodes) resolveDDNSSourceIPs(ctx context.Context, n *ExternalNode) (string, string, error) {
-	dohURL, err := s.resolveDDNSDoHConf(ctx, n)
+	var v4, v6 string
+	err := s.withProxyPool(ctx, n, func(_ context.Context, proxy externalProxyEndpoint) error {
+		var resolveErr error
+		v4, v6, resolveErr = s.resolveDDNSSourceIPsWithProxy(ctx, n, proxy)
+		return resolveErr
+	})
+	return v4, v6, err
+}
+
+func (s *ExternalNodes) resolveDDNSSourceIPsWithProxy(ctx context.Context, n *ExternalNode, proxy externalProxyEndpoint) (string, string, error) {
+	dohURL, err := s.resolveDDNSDoHConfWithProxy(ctx, n, proxy)
 	if err != nil {
 		return "", "", err
 	}
 	if dohURL == "" {
 		return resolveExternalSourceIPs(ctx, n.DDNSSourceDomain, n.AllowPrivate)
 	}
-	return resolveExternalSourceIPsViaDoH(ctx, dohURL, n.ProxyURL, n.DDNSSourceDomain, n.AllowPrivate, n.DDNSRecordType)
+	return resolveExternalSourceIPsViaDoHWithPolicy(ctx, dohURL, proxy.URL, n.DDNSSourceDomain, proxy.AllowPrivateProxy, n.AllowPrivate, n.DDNSRecordType)
 }
 
 func resolveExternalSourceIPsViaDoH(ctx context.Context, endpoint, proxyURL, domain string, allowPrivate bool, recordType string) (string, string, error) {
+	return resolveExternalSourceIPsViaDoHWithPolicy(ctx, endpoint, proxyURL, domain, allowPrivate, allowPrivate, recordType)
+}
+
+func resolveExternalSourceIPsViaDoHWithPolicy(ctx context.Context, endpoint, proxyURL, domain string, allowPrivateProxy, allowPrivateTarget bool, recordType string) (string, string, error) {
 	var v4, v6 string
 	if externalNeedsV4(recordType) {
-		ips, err := lookupExternalDoH(ctx, endpoint, proxyURL, domain, 1, allowPrivate)
+		ips, err := lookupExternalDoHWithPolicy(ctx, endpoint, proxyURL, domain, 1, allowPrivateProxy, allowPrivateTarget)
 		if err != nil {
 			return "", "", fmt.Errorf("DoH 解析 IPv4 失败：%w", err)
 		}
-		v4 = firstExternalPublicIP(ips, allowPrivate, false)
+		v4 = firstExternalPublicIP(ips, allowPrivateTarget, false)
 		if v4 == "" {
 			return "", "", errors.New("DDNS 来源域名没有公网 IPv4 地址")
 		}
 	}
 	if externalNeedsV6(recordType) {
-		ips, err := lookupExternalDoH(ctx, endpoint, proxyURL, domain, 28, allowPrivate)
+		ips, err := lookupExternalDoHWithPolicy(ctx, endpoint, proxyURL, domain, 28, allowPrivateProxy, allowPrivateTarget)
 		if err != nil {
 			return "", "", fmt.Errorf("DoH 解析 IPv6 失败：%w", err)
 		}
-		v6 = firstExternalPublicIP(ips, allowPrivate, true)
+		v6 = firstExternalPublicIP(ips, allowPrivateTarget, true)
 		if v6 == "" {
 			return "", "", errors.New("DDNS 来源域名没有公网 IPv6 地址")
 		}
@@ -249,6 +277,10 @@ func normalizeDoHConfURL(raw string, allowPrivate bool) (string, error) {
 }
 
 func (s *ExternalNodes) lookupCloudflareZoneID(ctx context.Context, token, domain string) (string, error) {
+	return s.lookupCloudflareZoneIDWithProxy(ctx, token, domain, externalProxyEndpoint{})
+}
+
+func (s *ExternalNodes) lookupCloudflareZoneIDWithProxy(ctx context.Context, token, domain string, proxy externalProxyEndpoint) (string, error) {
 	token = strings.TrimSpace(token)
 	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if token == "" || domain == "" {
@@ -281,7 +313,7 @@ func (s *ExternalNodes) lookupCloudflareZoneID(ctx context.Context, token, domai
 				Message string `json:"message"`
 			} `json:"errors"`
 		}
-		if err := s.cloudflareRequest(lookupCtx, "GET", "/zones?"+query.Encode(), token, nil, &out); err != nil {
+		if err := s.cloudflareRequestWithProxy(lookupCtx, "GET", "/zones?"+query.Encode(), token, nil, &out, proxy); err != nil {
 			lastErr = err
 			continue
 		}

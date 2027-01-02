@@ -22,6 +22,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"goboard/internal/httpx"
 	"goboard/internal/node"
 	"goboard/internal/publicnet"
@@ -168,6 +170,12 @@ type ExternalNodes struct {
 	dohConfCache map[string]dohConfCacheEntry
 	zoneMu       sync.Mutex
 	zoneCache    map[string]zoneCacheEntry
+
+	proxySubMu     sync.RWMutex
+	proxySubCache  map[string]proxySubscriptionCacheEntry
+	proxySubFlight singleflight.Group
+	poolMu         sync.Mutex
+	poolStates     map[int64]*poolState
 
 	snapshotMu    sync.RWMutex
 	snapshot      []ExternalNode
@@ -627,8 +635,8 @@ func (s *ExternalNodes) normalizeInput(ctx context.Context, id int64, in *Extern
 	if in.ProxyDNSURL, err = normalizeExternalURLField("Proxy DNS (DoH)", in.ProxyDNSURL, in.AllowPrivate, 512); err != nil {
 		return externalNodeConfig{}, err
 	}
-	if in.ProxyURL, err = normalizeProxyAddress(in.ProxyURL); err != nil {
-		return externalNodeConfig{}, err
+	if in.ProxyURL, err = normalizeProxyPoolText(in.ProxyURL); err != nil {
+		return externalNodeConfig{}, httpx.Invalid(strings.TrimSpace(err.Error()))
 	}
 	if in.CFZoneID = strings.TrimSpace(in.CFZoneID); len(in.CFZoneID) > 64 || strings.ContainsFunc(in.CFZoneID, node.Unprintable) {
 		return externalNodeConfig{}, httpx.Invalid("Cloudflare Zone ID 不正确")
@@ -724,7 +732,13 @@ func (s *ExternalNodes) Save(ctx context.Context, id int64, in ExternalNodeInput
 	// Raw SQL avoids adding a sqlc model for a table whose protocol payload is
 	// deliberately stored as a JSON document. MySQL JSON columns reject []byte
 	// parameters (Error 3144: CHARACTER SET 'binary'), so bind text strings.
-	return s.saveTx(ctx, id, &in, string(groups), string(plans), string(configJSON))
+	node, err := s.saveTx(ctx, id, &in, string(groups), string(plans), string(configJSON))
+	if err != nil {
+		return nil, err
+	}
+	s.forgetPoolState(node.ID)
+	s.invalidateProxySubscriptions(in.ProxyURL)
+	return node, nil
 }
 
 // saveTx is a small helper kept separate to make the transaction boundaries explicit.
@@ -810,6 +824,7 @@ func (s *ExternalNodes) Delete(ctx context.Context, id int64) error {
 		return httpx.ErrNotFound
 	}
 	s.locks.forget(id)
+	s.forgetPoolState(id)
 	s.invalidateSnapshot()
 	return nil
 }
@@ -1055,13 +1070,15 @@ func (s *ExternalNodes) CheckHealthNow(ctx context.Context, id int64) error {
 func (s *ExternalNodes) syncDDNSLocked(ctx context.Context, n *ExternalNode, trigger string) error {
 	cfg := s.externalCfg()
 	now := s.now().UTC()
-	if n.DDNSEnabled && n.cfAPIToken != "" && n.CFZoneID == "" && n.DDNSDomain != "" {
-		if zone, zoneErr := s.lookupCloudflareZoneID(ctx, n.cfAPIToken, n.DDNSDomain); zoneErr == nil {
-			n.CFZoneID = zone
-		}
-	}
 	oldV4, oldV6 := n.DDNSLastIP, n.DDNSLastIPv6
-	err := s.syncDDNS(ctx, n, cfg)
+	err := s.withProxyPool(ctx, n, func(_ context.Context, proxy externalProxyEndpoint) error {
+		if n.DDNSEnabled && n.cfAPIToken != "" && n.CFZoneID == "" && n.DDNSDomain != "" {
+			if zone, zoneErr := s.lookupCloudflareZoneIDWithProxy(ctx, n.cfAPIToken, n.DDNSDomain, proxy); zoneErr == nil {
+				n.CFZoneID = zone
+			}
+		}
+		return s.syncDDNSWithProxy(ctx, n, cfg, proxy)
+	})
 	n.DDNSLastSyncAt = &now
 	if err != nil {
 		n.DDNSLastError = truncateExternalError(err)
@@ -1087,6 +1104,12 @@ func (s *ExternalNodes) syncDDNSLocked(ctx context.Context, n *ExternalNode, tri
 }
 
 func (s *ExternalNodes) syncDDNS(ctx context.Context, n *ExternalNode, cfg ExternalSettings) error {
+	return s.withProxyPool(ctx, n, func(_ context.Context, proxy externalProxyEndpoint) error {
+		return s.syncDDNSWithProxy(ctx, n, cfg, proxy)
+	})
+}
+
+func (s *ExternalNodes) syncDDNSWithProxy(ctx context.Context, n *ExternalNode, cfg ExternalSettings, proxy externalProxyEndpoint) error {
 	if n.DDNSDomain == "" || n.DDNSSourceDomain == "" {
 		return errors.New("DDNS 域名或来源域名未填写")
 	}
@@ -1099,7 +1122,7 @@ func (s *ExternalNodes) syncDDNS(ctx context.Context, n *ExternalNode, cfg Exter
 	}
 	opCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	v4, v6, err := s.resolveDDNSSourceIPs(opCtx, n)
+	v4, v6, err := s.resolveDDNSSourceIPsWithProxy(opCtx, n, proxy)
 	if err != nil {
 		return err
 	}
@@ -1126,23 +1149,27 @@ func (s *ExternalNodes) syncDDNS(ctx context.Context, n *ExternalNode, cfg Exter
 		updates = append(updates, update{"A", v4})
 	}
 	cloudflare := n.cfAPIToken != "" && n.CFZoneID != ""
+	newV4, newV6 := n.DDNSLastIP, n.DDNSLastIPv6
 	for _, item := range updates {
 		var err error
 		if cloudflare {
-			err = s.updateCloudflareRecord(opCtx, n, item.recordType, item.value)
+			err = s.updateCloudflareRecordWithProxy(opCtx, n, item.recordType, item.value, proxy)
 		} else {
-			err = s.updateGenericDDNS(opCtx, n, item.recordType, item.value)
+			err = s.updateGenericDDNSWithProxy(opCtx, n, item.recordType, item.value, proxy)
 		}
 		if err != nil {
 			return err
 		}
 		switch item.recordType {
 		case "A":
-			n.DDNSLastIP = item.value
+			newV4 = item.value
 		case "AAAA":
-			n.DDNSLastIPv6 = item.value
+			newV6 = item.value
 		}
 	}
+	// Only publish the new addresses after every record update succeeded. A
+	// retry with another proxy therefore never leaves a half-updated DDNS row.
+	n.DDNSLastIP, n.DDNSLastIPv6 = newV4, newV6
 	return nil
 }
 
@@ -1176,6 +1203,12 @@ func resolveExternalSourceIPs(ctx context.Context, domain string, allowPrivate b
 }
 
 func (s *ExternalNodes) updateGenericDDNS(ctx context.Context, n *ExternalNode, recordType, ip string) error {
+	return s.withProxyPool(ctx, n, func(_ context.Context, proxy externalProxyEndpoint) error {
+		return s.updateGenericDDNSWithProxy(ctx, n, recordType, ip, proxy)
+	})
+}
+
+func (s *ExternalNodes) updateGenericDDNSWithProxy(ctx context.Context, n *ExternalNode, recordType, ip string, proxy externalProxyEndpoint) error {
 	if n.DDNSUpdateURL == "" {
 		return errors.New("DDNS 更新地址未填写")
 	}
@@ -1206,7 +1239,10 @@ func (s *ExternalNodes) updateGenericDDNS(ctx context.Context, n *ExternalNode, 
 		return errors.New("DDNS 请求创建失败")
 	}
 	req.Header.Set("User-Agent", "GoBoard-DDNS/1.0")
-	client := externalHTTPClient(ctx, n.AllowPrivate)
+	client, err := s.externalHTTPClientForProxy(ctx, proxy, n.AllowPrivate)
+	if err != nil {
+		return err
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("DDNS 更新失败：%w", sanitizeExternalHTTPError(err))
@@ -1220,6 +1256,12 @@ func (s *ExternalNodes) updateGenericDDNS(ctx context.Context, n *ExternalNode, 
 }
 
 func (s *ExternalNodes) updateCloudflareRecord(ctx context.Context, n *ExternalNode, recordType, ip string) error {
+	return s.withProxyPool(ctx, n, func(_ context.Context, proxy externalProxyEndpoint) error {
+		return s.updateCloudflareRecordWithProxy(ctx, n, recordType, ip, proxy)
+	})
+}
+
+func (s *ExternalNodes) updateCloudflareRecordWithProxy(ctx context.Context, n *ExternalNode, recordType, ip string, proxy externalProxyEndpoint) error {
 	zone := url.PathEscape(n.CFZoneID)
 	query := url.Values{"type": {recordType}, "name": {n.DDNSDomain}}
 	path := "/zones/" + zone + "/dns_records?" + query.Encode()
@@ -1232,7 +1274,7 @@ func (s *ExternalNodes) updateCloudflareRecord(ctx context.Context, n *ExternalN
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := s.cloudflareRequest(ctx, http.MethodGet, path, n.cfAPIToken, nil, &list); err != nil {
+	if err := s.cloudflareRequestWithProxy(ctx, http.MethodGet, path, n.cfAPIToken, nil, &list, proxy); err != nil {
 		return err
 	}
 	if !list.Success {
@@ -1244,10 +1286,10 @@ func (s *ExternalNodes) updateCloudflareRecord(ctx context.Context, n *ExternalN
 	}
 	if len(list.Result) > 0 {
 		path = "/zones/" + zone + "/dns_records/" + url.PathEscape(list.Result[0].ID)
-		if err := s.cloudflareRequest(ctx, http.MethodPatch, path, n.cfAPIToken, body, &result); err != nil {
+		if err := s.cloudflareRequestWithProxy(ctx, http.MethodPatch, path, n.cfAPIToken, body, &result, proxy); err != nil {
 			return err
 		}
-	} else if err := s.cloudflareRequest(ctx, http.MethodPost, "/zones/"+zone+"/dns_records", n.cfAPIToken, body, &result); err != nil {
+	} else if err := s.cloudflareRequestWithProxy(ctx, http.MethodPost, "/zones/"+zone+"/dns_records", n.cfAPIToken, body, &result, proxy); err != nil {
 		return err
 	}
 	if !result.Success {
@@ -1257,6 +1299,10 @@ func (s *ExternalNodes) updateCloudflareRecord(ctx context.Context, n *ExternalN
 }
 
 func (s *ExternalNodes) cloudflareRequest(ctx context.Context, method, path, token string, body any, out any) error {
+	return s.cloudflareRequestWithProxy(ctx, method, path, token, body, out, externalProxyEndpoint{})
+}
+
+func (s *ExternalNodes) cloudflareRequestWithProxy(ctx context.Context, method, path, token string, body any, out any, proxy externalProxyEndpoint) error {
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -1272,7 +1318,10 @@ func (s *ExternalNodes) cloudflareRequest(ctx context.Context, method, path, tok
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "GoBoard-DDNS/1.0")
-	client := externalHTTPClient(ctx, false)
+	client, err := s.externalHTTPClientForProxy(ctx, proxy, false)
+	if err != nil {
+		return err
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("Cloudflare 请求失败：%w", sanitizeExternalHTTPError(err))

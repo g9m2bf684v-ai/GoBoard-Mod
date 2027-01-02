@@ -16,7 +16,10 @@ external-node snapshot cache only after the commit succeeds.
 | Cloudflare credentials | `POST /batch-cf` | `cf_api_token`, `cf_zone_id`, `cf_api_token_clear`; empty token without the clear flag keeps each node's token, empty zone keeps each node's zone |
 
 The existing `batch-sync-doh`, `batch-proxy`, `batch-show`, `batch-group`,
-`batch-groups` and `batch-delete` endpoints are unchanged.
+`batch-groups` and `batch-delete` endpoints are unchanged. `batch-proxy` now
+accepts the same multi-line proxy pool as the single-node editor; an empty value
+clears the pool. Saving it invalidates that pool's subscription cache and the
+per-node round-robin state.
 
 ## Safety rules
 

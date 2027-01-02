@@ -27,10 +27,13 @@ import (
 )
 
 const (
-	maxExternalProxyAddressLen = 4096
-	externalProxyDialTimeout   = 8 * time.Second
-	externalProxyTestTimeout   = 10 * time.Second
-	externalProxyControlTarget = "www.cloudflare.com:443"
+	// proxy_url is stored in a MySQL TEXT column now. Keep a margin below the
+	// 65,535-byte TEXT limit and count bytes as well as runes.
+	maxExternalProxyAddressLen   = 60_000
+	maxExternalProxyAddressBytes = 65_535
+	externalProxyDialTimeout     = 8 * time.Second
+	externalProxyTestTimeout     = 10 * time.Second
+	externalProxyControlTarget   = "www.cloudflare.com:443"
 )
 
 var externalNodeLinkSchemes = []string{
@@ -54,6 +57,11 @@ func hasControlChars(value string) bool {
 }
 
 func normalizeProxyAddress(raw string) (string, error) {
+	// A legacy single proxy/node link stays a single endpoint. When the field
+	// contains multiple lines it is a proxy pool, so reuse the pool normalizer.
+	if strings.ContainsAny(raw, "\r\n") {
+		return normalizeProxyPoolText(raw)
+	}
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "", nil
@@ -379,7 +387,14 @@ func ensureExternalHostPublic(ctx context.Context, host string, allowPrivate boo
 }
 
 func lookupExternalDoH(ctx context.Context, endpoint, proxyURL, host string, qtype uint16, allowPrivate bool) ([]string, error) {
-	normalized, err := normalizeDoHURL(endpoint, allowPrivate)
+	return lookupExternalDoHWithPolicy(ctx, endpoint, proxyURL, host, qtype, allowPrivate, allowPrivate)
+}
+
+// lookupExternalDoHWithPolicy keeps the DoH endpoint's privacy policy separate
+// from the proxy host's policy. A locally bridged node link always listens on
+// loopback while the DoH target still has to obey allow_private.
+func lookupExternalDoHWithPolicy(ctx context.Context, endpoint, proxyURL, host string, qtype uint16, allowPrivateProxy, allowPrivateTarget bool) ([]string, error) {
+	normalized, err := normalizeDoHURL(endpoint, allowPrivateTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -390,12 +405,12 @@ func lookupExternalDoH(ctx context.Context, endpoint, proxyURL, host string, qty
 	if err != nil {
 		return nil, errors.New("DoH 地址格式无效")
 	}
-	if err := ensureExternalURLPublic(ctx, base, allowPrivate); err != nil {
+	if err := ensureExternalURLPublic(ctx, base, allowPrivateTarget); err != nil {
 		return nil, err
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, externalDoHTimeout)
 	defer cancel()
-	client, err := newExternalProxyHTTPClient(reqCtx, proxyURL, externalDoHTimeout, allowPrivate, allowPrivate)
+	client, err := newExternalProxyHTTPClient(reqCtx, proxyURL, externalDoHTimeout, allowPrivateProxy, allowPrivateTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -557,11 +572,24 @@ func lookupExternalDoHWire(ctx context.Context, client *http.Client, base *url.U
 	return ips, nil
 }
 
-type ExternalProxyTestResult struct {
+type ExternalProxyTestDetail struct {
+	Label     string `json:"label"`
+	Source    string `json:"source"`
 	OK        bool   `json:"ok"`
 	LatencyMS int64  `json:"latency_ms"`
-	IP        string `json:"ip,omitempty"`
 	Error     string `json:"error,omitempty"`
+}
+
+type ExternalProxyTestResult struct {
+	OK          bool                      `json:"ok"`
+	LatencyMS   int64                     `json:"latency_ms"`
+	IP          string                    `json:"ip,omitempty"`
+	Error       string                    `json:"error,omitempty"`
+	Total       int                       `json:"total"`
+	Healthy     int                       `json:"healthy"`
+	Failed      int                       `json:"failed"`
+	ActiveLabel string                    `json:"active_label,omitempty"`
+	Details     []ExternalProxyTestDetail `json:"details,omitempty"`
 }
 
 type ExternalProxyTestInput struct {
@@ -571,15 +599,22 @@ type ExternalProxyTestInput struct {
 	AllowPrivate     bool   `json:"allow_private"`
 }
 
-// TestProxy validates the proxy by reaching the configured DoH endpoint when
-// possible, otherwise by CONNECTing to a stable public control target.
+type proxyProbeOutcome struct {
+	candidate proxyPoolCandidate
+	ip        string
+	latency   int64
+	err       error
+}
+
+// TestProxy validates every node in the proxy pool. Each candidate is probed
+// through the configured DoH endpoint when present, otherwise through a stable
+// public control target. The response is intentionally bounded: only 20
+// per-node details are returned, and every label/error is stripped of
+// credentials before it leaves the process.
 func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestInput) (*ExternalProxyTestResult, error) {
-	proxyURL, err := normalizeProxyAddress(input.ProxyURL)
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureProxyAddressAllowed(ctx, proxyURL, input.AllowPrivate); err != nil {
-		return nil, err
+	rawPool := strings.TrimSpace(input.ProxyURL)
+	if len(proxyPoolLines(rawPool)) == 0 {
+		rawPool = ""
 	}
 	dohURL := strings.TrimSpace(input.ProxyDNSURL)
 	if dohURL != "" {
@@ -587,9 +622,166 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 			return nil, err
 		}
 	}
-	if proxyURL == "" && dohURL == "" {
-		return nil, errors.New("请填写代理地址或 Proxy DNS (DoH)")
+	if rawPool == "" {
+		if dohURL == "" {
+			return nil, errors.New("请填写代理地址或 Proxy DNS (DoH)")
+		}
+		return s.testDirectProxy(ctx, input, dohURL)
 	}
+	if _, err := ParseProxyPool(rawPool); err != nil {
+		return nil, err
+	}
+	// An explicit test must not reuse a subscription fetched before the admin
+	// edited the pool.
+	s.invalidateProxySubscriptions(rawPool)
+	candidates, warnings, err := s.proxyPoolCandidates(ctx, rawPool, input.AllowPrivate, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(candidates) == 0 {
+		errorText := strings.Join(warnings, "；")
+		if errorText == "" {
+			errorText = "代理池为空或没有可用节点"
+		}
+		return &ExternalProxyTestResult{OK: false, Error: errorText}, nil
+	}
+	if len(candidates) == 1 {
+		if err := s.validateTestCandidate(ctx, candidates[0], input.AllowPrivate); err != nil {
+			return nil, err
+		}
+	}
+	host := strings.TrimSpace(input.DDNSSourceDomain)
+	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
+		host = "www.cloudflare.com"
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, externalProxyTestTimeout)
+	defer cancel()
+	outcomes := make([]proxyProbeOutcome, len(candidates))
+	const workers = 4
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i := range candidates {
+		i := i
+		if probeCtx.Err() != nil {
+			outcomes[i] = proxyProbeOutcome{candidate: candidates[i], err: probeCtx.Err()}
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			candidate := candidates[i]
+			child, childCancel := context.WithTimeout(probeCtx, externalProxyTestTimeout)
+			defer childCancel()
+			ip, latency, probeErr := s.probeProxyCandidate(child, candidate, input, dohURL, host)
+			if probeErr != nil {
+				probeErr = sanitizeProxyPoolError(probeErr, candidates)
+			}
+			outcomes[i] = proxyProbeOutcome{candidate: candidate, ip: ip, latency: latency, err: probeErr}
+		}()
+	}
+	wg.Wait()
+
+	result := &ExternalProxyTestResult{Total: len(candidates)}
+	bestIdx := -1
+	var bestLatency int64
+	lastError := ""
+	for i := range outcomes {
+		outcome := outcomes[i]
+		if outcome.err == nil {
+			result.Healthy++
+			if bestIdx < 0 || outcome.latency < bestLatency {
+				bestIdx, bestLatency = i, outcome.latency
+			}
+		} else {
+			result.Failed++
+			lastError = outcome.err.Error()
+		}
+	}
+	result.OK = result.Healthy > 0
+	if bestIdx >= 0 {
+		best := outcomes[bestIdx]
+		result.LatencyMS = best.latency
+		result.IP = best.ip
+		result.ActiveLabel = best.candidate.Label
+	} else {
+		result.Error = lastError
+		if len(warnings) > 0 {
+			warningText := strings.Join(warnings, "；")
+			if result.Error != "" {
+				result.Error = warningText + "；" + result.Error
+			} else {
+				result.Error = warningText
+			}
+		}
+		if result.Error == "" {
+			result.Error = "没有可用节点"
+		}
+	}
+	details := len(outcomes)
+	if details > proxyTestMaxDetails {
+		details = proxyTestMaxDetails
+	}
+	result.Details = make([]ExternalProxyTestDetail, 0, details)
+	for i := 0; i < details; i++ {
+		outcome := outcomes[i]
+		detail := ExternalProxyTestDetail{
+			Label: outcome.candidate.Label, Source: outcome.candidate.SourceLabel,
+			OK: outcome.err == nil, LatencyMS: outcome.latency,
+		}
+		if detail.Source == "" {
+			detail.Source = "direct"
+		}
+		if outcome.err != nil {
+			detail.Error = outcome.err.Error()
+		}
+		result.Details = append(result.Details, detail)
+	}
+	return result, nil
+}
+
+func (s *ExternalNodes) validateTestCandidate(ctx context.Context, candidate proxyPoolCandidate, allowPrivate bool) error {
+	if candidate.Input != nil {
+		return ensureExternalHostPublic(ctx, candidate.Input.Host, allowPrivate)
+	}
+	return ensureProxyAddressAllowed(ctx, candidate.URI, allowPrivate)
+}
+
+func (s *ExternalNodes) probeProxyCandidate(ctx context.Context, candidate proxyPoolCandidate, input ExternalProxyTestInput, dohURL, host string) (string, int64, error) {
+	endpoint, err := s.acquireProxyCandidate(ctx, candidate, input.AllowPrivate)
+	if err != nil {
+		return "", 0, err
+	}
+	start := time.Now()
+	if dohURL != "" {
+		ips, probeErr := lookupExternalDoHWithPolicy(ctx, dohURL, endpoint.URL, host, 1, endpoint.AllowPrivateProxy, input.AllowPrivate)
+		latency := time.Since(start).Milliseconds()
+		if probeErr != nil {
+			return "", latency, probeErr
+		}
+		ip := ""
+		if len(ips) > 0 {
+			ip = ips[0]
+		}
+		return ip, latency, nil
+	}
+	conn, proxyErr, dialErr := dialExternalTargetViaProxyPolicy(ctx, endpoint.URL, externalProxyControlTarget, externalProxyDialTimeout, endpoint.AllowPrivateProxy)
+	latency := time.Since(start).Milliseconds()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if dialErr != nil {
+		errText := dialErr.Error()
+		if proxyErr {
+			errText = "代理链路不可用：" + errText
+		}
+		return "", latency, errors.New(errText)
+	}
+	return "", latency, nil
+}
+
+func (s *ExternalNodes) testDirectProxy(ctx context.Context, input ExternalProxyTestInput, dohURL string) (*ExternalProxyTestResult, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, externalProxyTestTimeout)
 	defer cancel()
 	start := time.Now()
@@ -598,7 +790,7 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 		if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
 			host = "www.cloudflare.com"
 		}
-		ips, probeErr := lookupExternalDoH(probeCtx, dohURL, proxyURL, host, 1, input.AllowPrivate)
+		ips, probeErr := lookupExternalDoHWithPolicy(probeCtx, dohURL, "", host, 1, input.AllowPrivate, input.AllowPrivate)
 		latency := time.Since(start).Milliseconds()
 		if probeErr != nil {
 			return &ExternalProxyTestResult{OK: false, LatencyMS: latency, Error: probeErr.Error()}, nil
@@ -609,7 +801,7 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 		}
 		return &ExternalProxyTestResult{OK: true, LatencyMS: latency, IP: ip}, nil
 	}
-	conn, proxyErr, dialErr := dialExternalTargetViaProxy(probeCtx, proxyURL, externalProxyControlTarget, externalProxyDialTimeout, input.AllowPrivate)
+	conn, proxyErr, dialErr := dialExternalTargetViaProxyPolicy(probeCtx, "", externalProxyControlTarget, externalProxyDialTimeout, input.AllowPrivate)
 	latency := time.Since(start).Milliseconds()
 	if conn != nil {
 		_ = conn.Close()
@@ -625,6 +817,13 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 }
 
 func dialExternalTargetViaProxy(ctx context.Context, proxyURL, target string, timeout time.Duration, allowPrivate bool) (net.Conn, bool, error) {
+	return dialExternalTargetViaProxyPolicy(ctx, proxyURL, target, timeout, allowPrivate)
+}
+
+// dialExternalTargetViaProxyPolicy separates the proxy-host privacy policy
+// from the local bridge policy. A node-link bridge is loopback after the
+// original node host has been validated by the caller.
+func dialExternalTargetViaProxyPolicy(ctx context.Context, proxyURL, target string, timeout time.Duration, allowPrivateProxy bool) (net.Conn, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -637,7 +836,7 @@ func dialExternalTargetViaProxy(ctx context.Context, proxyURL, target string, ti
 	if err != nil {
 		return nil, true, err
 	}
-	if err := ensureProxyAddressAllowed(ctx, normalized, allowPrivate); err != nil {
+	if err := ensureProxyAddressAllowed(ctx, normalized, allowPrivateProxy); err != nil {
 		return nil, true, err
 	}
 	if isNodeLinkProxy(normalized) {
@@ -654,10 +853,10 @@ func dialExternalTargetViaProxy(ctx context.Context, proxyURL, target string, ti
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "socks5", "socks5h":
-		conn, err := dialExternalSOCKS5(ctx, u, target, timeout, allowPrivate)
+		conn, err := dialExternalSOCKS5(ctx, u, target, timeout, allowPrivateProxy)
 		return conn, err != nil, err
 	case "http", "https":
-		return dialExternalHTTPProxy(ctx, u, target, timeout, allowPrivate)
+		return dialExternalHTTPProxy(ctx, u, target, timeout, allowPrivateProxy)
 	default:
 		return nil, true, errors.New("不支持的代理协议")
 	}
