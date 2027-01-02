@@ -246,6 +246,8 @@ export interface ProxyTestResult {
   total?: number
   healthy?: number
   failed?: number
+  dns_failed?: number
+  timed_out?: number
   active_label?: string
   details?: ProxyTestDetail[]
 }

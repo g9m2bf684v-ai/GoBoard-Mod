@@ -330,12 +330,12 @@ func TestProxySubscriptionBodyLimit(t *testing.T) {
 }
 
 func TestProxySubscriptionAllowsClashUserAgent(t *testing.T) {
-	seenUA := make(chan string, len(proxySubscriptionUserAgents))
+	seenUA := make(chan string, len(subUserAgents))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenUA <- r.UserAgent()
 		// Emulate a provider that blocks Go's default client identity and only
 		// serves Clash clients.
-		if !strings.Contains(r.UserAgent(), "clash-verge") {
+		if r.UserAgent() != subUserAgents[0] {
 			http.Error(w, "blocked", http.StatusForbidden)
 			return
 		}
@@ -347,24 +347,44 @@ func TestProxySubscriptionAllowsClashUserAgent(t *testing.T) {
 	if err != nil || len(nodes) != 2 {
 		t.Fatalf("clash subscription fetch = %d nodes, err=%v", len(nodes), err)
 	}
-	if ua := <-seenUA; ua != "clash-verge/v2.0.0" {
+	if ua := <-seenUA; ua != subUserAgents[0] {
 		t.Fatalf("first request User-Agent = %q", ua)
 	}
 }
 
-func TestProxySubscriptionFallsBackToV2RayNUserAgent(t *testing.T) {
+func TestProxySubscriptionRotatesUserAgents(t *testing.T) {
+	seenUA := make(chan string, len(subUserAgents)+1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenUA <- r.UserAgent()
+		_, _ = w.Write([]byte(testVlessLink + "\n" + testTrojanLink + "\n"))
+	}))
+	defer server.Close()
+	s := &ExternalNodes{}
+	for i := 0; i < len(subUserAgents)+1; i++ {
+		if nodes, err := s.fetchProxySubscription(context.Background(), server.URL+"/sub", true); err != nil || len(nodes) != 2 {
+			t.Fatalf("fetch %d = %d nodes, err=%v", i, len(nodes), err)
+		}
+	}
+	for i := 0; i < len(subUserAgents)+1; i++ {
+		want := subUserAgents[i%len(subUserAgents)]
+		if got := <-seenUA; got != want {
+			t.Fatalf("request %d User-Agent = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestProxySubscriptionFallsBackToNextUserAgent(t *testing.T) {
 	var requests atomic.Int32
+	seenUA := make(chan string, len(subUserAgents))
 	body := base64.StdEncoding.EncodeToString([]byte(testVlessLink + "\n" + testTrojanLink + "\n"))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		switch {
-		case strings.Contains(r.UserAgent(), "clash-verge"):
+		seenUA <- r.UserAgent()
+		if r.UserAgent() == subUserAgents[0] {
 			http.Error(w, "blocked", http.StatusForbidden)
-		case strings.Contains(r.UserAgent(), "v2rayN"):
-			_, _ = w.Write([]byte(body))
-		default:
-			http.Error(w, "blocked", http.StatusForbidden)
+			return
 		}
+		_, _ = w.Write([]byte(body))
 	}))
 	defer server.Close()
 	s := &ExternalNodes{}
@@ -375,21 +395,25 @@ func TestProxySubscriptionFallsBackToV2RayNUserAgent(t *testing.T) {
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("fallback requested %d times, want 2", got)
 	}
+	if first := <-seenUA; first != subUserAgents[0] {
+		t.Fatalf("first request User-Agent = %q", first)
+	}
+	if second := <-seenUA; second != subUserAgents[1] {
+		t.Fatalf("fallback User-Agent = %q, want %q", second, subUserAgents[1])
+	}
 }
 
 func TestProxySubscriptionFallsBackOnUnparseableBody(t *testing.T) {
 	var requests atomic.Int32
+	seenUA := make(chan string, len(subUserAgents))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		if strings.Contains(r.UserAgent(), "clash-verge") {
+		seenUA <- r.UserAgent()
+		if r.UserAgent() == subUserAgents[0] {
 			_, _ = w.Write([]byte("<html>not a subscription</html>"))
 			return
 		}
-		if strings.Contains(r.UserAgent(), "v2rayN") {
-			_, _ = w.Write([]byte(testVlessLink + "\n" + testTrojanLink + "\n"))
-			return
-		}
-		http.Error(w, "blocked", http.StatusForbidden)
+		_, _ = w.Write([]byte(testVlessLink + "\n" + testTrojanLink + "\n"))
 	}))
 	defer server.Close()
 	s := &ExternalNodes{}
@@ -399,6 +423,12 @@ func TestProxySubscriptionFallsBackOnUnparseableBody(t *testing.T) {
 	}
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("parse fallback requested %d times, want 2", got)
+	}
+	if first := <-seenUA; first != subUserAgents[0] {
+		t.Fatalf("first request User-Agent = %q", first)
+	}
+	if second := <-seenUA; second != subUserAgents[1] {
+		t.Fatalf("parse fallback User-Agent = %q, want %q", second, subUserAgents[1])
 	}
 }
 
@@ -450,14 +480,18 @@ func TestProxySubscriptionErrorReasonMasksSecrets(t *testing.T) {
 
 func TestProxyPoolResultSerialization(t *testing.T) {
 	result := ExternalProxyTestResult{
-		OK: true, Total: 3, Healthy: 2, Failed: 1, ActiveLabel: "trojan://***@hk01.example.com:443",
-		Details: []ExternalProxyTestDetail{{Label: "trojan://***@hk01.example.com:443", Source: "https://sub.example.com/***", OK: true}},
+		OK: true, Total: 3, Healthy: 2, Failed: 1, DNSFailed: 0, TimedOut: 0,
+		ActiveLabel: "trojan://***@hk01.example.com:443",
+		Details:     []ExternalProxyTestDetail{{Label: "trojan://***@hk01.example.com:443", Source: "https://sub.example.com/***", OK: true}},
 	}
 	raw, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"total":3`, `"healthy":2`, `"failed":1`, `"active_label"`, `"details"`} {
+	for _, want := range []string{
+		`"total":3`, `"healthy":2`, `"failed":1`, `"dns_failed":0`, `"timed_out":0`,
+		`"active_label"`, `"details"`,
+	} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("result JSON missing %q: %s", want, raw)
 		}

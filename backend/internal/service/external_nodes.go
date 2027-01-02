@@ -165,6 +165,9 @@ type ExternalNodes struct {
 	now      func() time.Time
 	lastScan atomic.Int64
 	locks    keyedLocks
+	// subUserAgent rotates the three real client identities used to fetch
+	// proxy subscriptions so providers/WAFs do not see one fixed UA forever.
+	subUserAgent atomic.Uint64
 
 	dohConfMu    sync.Mutex
 	dohConfCache map[string]dohConfCacheEntry

@@ -2247,6 +2247,15 @@ function ExternalNodeModal({
                   </span>
                 )}
               </div>
+              {(proxyTest.total ?? 0) > 0 && (
+                <p className="text-xs break-words text-muted-foreground">
+                  {t("DNS 失败 {{count}}", {
+                    count: proxyTest.dns_failed ?? 0,
+                  })}
+                  {" · "}
+                  {t("超时 {{count}}", { count: proxyTest.timed_out ?? 0 })}
+                </p>
+              )}
               {proxyTest.active_label && (
                 <p className="font-mono text-xs break-all text-muted-foreground">
                   {proxyTest.active_label}

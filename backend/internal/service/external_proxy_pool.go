@@ -40,14 +40,14 @@ const (
 	proxyTestMaxDetails    = 20
 )
 
-// proxySubscriptionUserAgents mimics the clients subscription providers expect.
-// Some providers reject Go's default UA (or a panel-specific UA) with HTTP 403,
-// so requests fall back through common client identities when the first attempt
+// subUserAgents are real client identities rotated for every subscription
+// fetch/update. Some providers/WAFs block a fixed or Go default UA, so the
+// selected UA falls back through the remaining two when the first attempt
 // returns 403/404 or a body that cannot be parsed as a subscription.
-var proxySubscriptionUserAgents = []string{
-	"clash-verge/v2.0.0",
-	"v2rayN/6.0",
-	"Shadowrocket/2.2.0",
+var subUserAgents = []string{
+	"ClashVerge/2.0.0",
+	"Shadowrocket/2134 CFNetwork/1496.0.7 Darwin/23.5.0",
+	"v2rayN/6.45",
 }
 
 // proxySubscriptionFetchFailure carries a concise, client-safe failure reason
@@ -454,8 +454,10 @@ func (s *ExternalNodes) fetchProxySubscription(ctx context.Context, subURL strin
 	if err := ensureExternalURLPublic(ctx, u, allowPrivate); err != nil {
 		return nil, err
 	}
-	reasons := make([]string, 0, len(proxySubscriptionUserAgents))
-	for _, userAgent := range proxySubscriptionUserAgents {
+	reasons := make([]string, 0, len(subUserAgents))
+	start := s.nextSubUserAgentStart()
+	for offset := 0; offset < len(subUserAgents); offset++ {
+		userAgent := subUserAgents[(start+offset)%len(subUserAgents)]
 		nodes, failure, err := s.fetchProxySubscriptionOnce(ctx, subURL, allowPrivate, userAgent)
 		if err != nil {
 			return nil, err
@@ -483,6 +485,14 @@ func (s *ExternalNodes) fetchProxySubscription(ctx context.Context, subURL strin
 		return nil, errors.New("订阅请求失败")
 	}
 	return nil, errors.New(strings.Join(reasons, "；"))
+}
+
+func (s *ExternalNodes) nextSubUserAgentStart() int {
+	if len(subUserAgents) == 0 {
+		return 0
+	}
+	// Add(1) returns the new value, so the first fetch starts at index 0.
+	return int((s.subUserAgent.Add(1) - 1) % uint64(len(subUserAgents)))
 }
 
 // fetchProxySubscriptionOnce performs one fetch with a specific client

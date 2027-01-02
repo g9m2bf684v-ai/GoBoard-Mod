@@ -3,16 +3,20 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/goccy/go-yaml"
 	"golang.org/x/net/dns/dnsmessage"
 
 	"goboard/internal/node"
@@ -165,6 +169,37 @@ func TestNodeProxyMihomoConfig(t *testing.T) {
 			t.Fatalf("mihomo config missing %q:\n%s", want, text)
 		}
 	}
+	var doc struct {
+		DNS struct {
+			Enable                bool     `yaml:"enable"`
+			IPv6                  bool     `yaml:"ipv6"`
+			EnhancedMode          string   `yaml:"enhanced-mode"`
+			DefaultNameserver     []string `yaml:"default-nameserver"`
+			Nameserver            []string `yaml:"nameserver"`
+			ProxyServerNameserver []string `yaml:"proxy-server-nameserver"`
+		} `yaml:"dns"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("mihomo config is not valid YAML: %v", err)
+	}
+	if !doc.DNS.Enable || doc.DNS.IPv6 || (doc.DNS.EnhancedMode != "normal" && doc.DNS.EnhancedMode != "redir-host") {
+		t.Fatalf("mihomo dns block = %+v", doc.DNS)
+	}
+	for _, want := range []string{"223.5.5.5", "119.29.29.29", "1.1.1.1", "8.8.8.8"} {
+		if !slices.Contains(doc.DNS.DefaultNameserver, want) {
+			t.Fatalf("mihomo default-nameserver missing %q: %+v", want, doc.DNS.DefaultNameserver)
+		}
+	}
+	for _, want := range []string{
+		"https://223.5.5.5/dns-query", "https://1.1.1.1/dns-query", "https://dns.alidns.com/dns-query",
+	} {
+		if !slices.Contains(doc.DNS.Nameserver, want) {
+			t.Fatalf("mihomo nameserver missing %q: %+v", want, doc.DNS.Nameserver)
+		}
+		if !slices.Contains(doc.DNS.ProxyServerNameserver, want) {
+			t.Fatalf("mihomo proxy-server-nameserver missing %q: %+v", want, doc.DNS.ProxyServerNameserver)
+		}
+	}
 	naive := ExternalNodeInput{
 		Name: "node", Protocol: node.Naive, Host: "n.example.com", Port: 443,
 		Config: node.Config{Port: 443, TLSType: node.TLS},
@@ -311,6 +346,10 @@ func TestNodeProxySingBoxConfig(t *testing.T) {
 		t.Fatalf("sing-box config filename = %q", fileName)
 	}
 	var doc struct {
+		DNS struct {
+			Servers []map[string]any `json:"servers"`
+			Final   string           `json:"final"`
+		} `json:"dns"`
 		Inbounds  []map[string]any `json:"inbounds"`
 		Outbounds []map[string]any `json:"outbounds"`
 		Route     map[string]any   `json:"route"`
@@ -333,6 +372,29 @@ func TestNodeProxySingBoxConfig(t *testing.T) {
 	}
 	if nodeOutbound["transport"] == nil || nodeOutbound["tls"] == nil {
 		t.Fatalf("sing-box node missing transport/tls: %+v", nodeOutbound)
+	}
+	var localDNS, udp223, doh1111 bool
+	for _, server := range doc.DNS.Servers {
+		switch server["type"] {
+		case "local":
+			localDNS = true
+		case "udp":
+			udp223 = udp223 || server["server"] == "223.5.5.5"
+		case "https":
+			doh1111 = doh1111 || server["server"] == "1.1.1.1"
+		}
+	}
+	if !localDNS || !udp223 || !doh1111 || doc.DNS.Final == "" {
+		t.Fatalf("sing-box dns servers = %+v (local=%v udp223=%v doh1111=%v)",
+			doc.DNS.Servers, localDNS, udp223, doh1111)
+	}
+	defaultResolver, ok := doc.Route["default_domain_resolver"].(map[string]any)
+	if !ok || defaultResolver["server"] == "" || defaultResolver["strategy"] != "prefer_ipv4" {
+		t.Fatalf("sing-box route default_domain_resolver = %+v", doc.Route["default_domain_resolver"])
+	}
+	nodeResolver, ok := nodeOutbound["domain_resolver"].(map[string]any)
+	if !ok || nodeResolver["server"] == "" || nodeResolver["strategy"] != "prefer_ipv4" {
+		t.Fatalf("sing-box node domain_resolver = %+v", nodeOutbound["domain_resolver"])
 	}
 	if doc.Route["final"] != "proxy" {
 		t.Fatalf("sing-box route = %+v", doc.Route)
@@ -394,6 +456,38 @@ func TestTestProxyNodeLinkMissingCoreIsReported(t *testing.T) {
 	}
 	if result == nil || result.OK || !strings.Contains(result.Error, "缺少代理核心") {
 		t.Fatalf("proxy test result = %+v", result)
+	}
+}
+
+func TestTestProxyAggregatesAllCandidates(t *testing.T) {
+	oldProbe := externalProxyTestProbe
+	t.Cleanup(func() { externalProxyTestProbe = oldProbe })
+	var probes atomic.Int32
+	externalProxyTestProbe = func(_ *ExternalNodes, _ context.Context, candidate proxyPoolCandidate, _ ExternalProxyTestInput, _, _ string) (string, int64, error) {
+		probes.Add(1)
+		switch candidate.URI {
+		case "socks5://node1.example:1080":
+			return "", 0, errors.New("无法解析目标域名 node1.example")
+		case "socks5://node2.example:1080":
+			return "", 0, context.DeadlineExceeded
+		default:
+			return "", 12, nil
+		}
+	}
+	pool := strings.Join([]string{
+		"socks5://node1.example:1080",
+		"socks5://node2.example:1080",
+		"socks5://node3.example:1080",
+	}, "\n")
+	result, err := (&ExternalNodes{}).TestProxy(context.Background(), ExternalProxyTestInput{
+		ProxyURL: pool, AllowPrivate: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probes.Load() != 3 || !result.OK || result.Total != 3 || result.Healthy != 1 || result.Failed != 2 ||
+		result.DNSFailed != 1 || result.TimedOut != 1 {
+		t.Fatalf("aggregated proxy test result = %+v (probes=%d)", result, probes.Load())
 	}
 }
 

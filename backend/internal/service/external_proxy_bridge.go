@@ -516,7 +516,29 @@ func buildNodeProxyMihomoConfig(input ExternalNodeInput, port int) ([]byte, erro
 		"allow-lan":    false,
 		"mode":         "rule",
 		"log-level":    "warning",
-		"proxies":      []any{proxy},
+		// The bridge must not depend on the host's system resolver. Node
+		// hostnames are resolved by the core through public DNS/DoH instead.
+		"dns": map[string]any{
+			"enable":        true,
+			"ipv6":          false,
+			"enhanced-mode": "redir-host",
+			"default-nameserver": []any{
+				"223.5.5.5", "119.29.29.29", "1.1.1.1", "8.8.8.8",
+			},
+			"nameserver": []any{
+				"https://223.5.5.5/dns-query",
+				"https://1.1.1.1/dns-query",
+				"https://dns.alidns.com/dns-query",
+				"223.5.5.5",
+				"1.1.1.1",
+			},
+			"proxy-server-nameserver": []any{
+				"https://223.5.5.5/dns-query",
+				"https://1.1.1.1/dns-query",
+				"https://dns.alidns.com/dns-query",
+			},
+		},
+		"proxies": []any{proxy},
 		"proxy-groups": []any{map[string]any{
 			"name": "PROXY", "type": "select", "proxies": []any{"node"},
 		}},
@@ -575,8 +597,24 @@ func buildNodeProxySingBoxConfig(input ExternalNodeInput, port int) ([]byte, err
 		return nil, fmt.Errorf("当前协议无法由 sing-box 桥接：%s", input.Protocol)
 	}
 	nodeOutbound["tag"] = "node"
+	// Resolve the node host through public DoH (IPv4 first) instead of the
+	// host's system resolver, which may be missing or poisoned on a VPS.
+	nodeOutbound["domain_resolver"] = map[string]any{
+		"server":   "dns-doh-1111",
+		"strategy": "prefer_ipv4",
+	}
 	root := map[string]any{
 		"log": map[string]any{"level": "warn"},
+		"dns": map[string]any{
+			"servers": []any{
+				map[string]any{"type": "local", "tag": "dns-local"},
+				map[string]any{"type": "udp", "tag": "dns-udp-223", "server": "223.5.5.5"},
+				map[string]any{"type": "udp", "tag": "dns-udp-1111", "server": "1.1.1.1"},
+				map[string]any{"type": "https", "tag": "dns-doh-1111", "server": "1.1.1.1"},
+				map[string]any{"type": "https", "tag": "dns-doh-223", "server": "223.5.5.5"},
+			},
+			"final": "dns-doh-1111",
+		},
 		"inbounds": []any{map[string]any{
 			"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port,
 		}},
@@ -585,7 +623,13 @@ func buildNodeProxySingBoxConfig(input ExternalNodeInput, port int) ([]byte, err
 			nodeOutbound,
 			map[string]any{"type": "direct", "tag": "direct"},
 		},
-		"route": map[string]any{"final": "proxy"},
+		"route": map[string]any{
+			"final": "proxy",
+			"default_domain_resolver": map[string]any{
+				"server":   "dns-doh-1111",
+				"strategy": "prefer_ipv4",
+			},
+		},
 	}
 	return json.MarshalIndent(root, "", "  ")
 }

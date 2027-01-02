@@ -33,6 +33,8 @@ const (
 	maxExternalProxyAddressBytes = 65_535
 	externalProxyDialTimeout     = 8 * time.Second
 	externalProxyTestTimeout     = 10 * time.Second
+	externalProxyTestWorkers     = 4
+	externalProxyTestMaxPoolWait = 45 * time.Second
 	externalProxyControlTarget   = "www.cloudflare.com:443"
 )
 
@@ -41,6 +43,10 @@ var externalNodeLinkSchemes = []string{
 	"hysteria2://", "hy2://", "hysteria://", "tuic://", "anytls://",
 	"naive+https://", "naive+quic://", "mierus://", "wireguard://",
 }
+
+// Replaceable in tests so a whole-pool test can exercise aggregation without
+// starting real proxy cores or making network connections.
+var externalProxyTestProbe func(*ExternalNodes, context.Context, proxyPoolCandidate, ExternalProxyTestInput, string, string) (string, int64, error)
 
 func isNodeLinkProxy(raw string) bool {
 	value := strings.ToLower(strings.TrimSpace(raw))
@@ -376,15 +382,16 @@ func ensureExternalHostPublic(ctx context.Context, host string, allowPrivate boo
 		}
 		return nil
 	}
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(addrs) == 0 {
-		return fmt.Errorf("无法解析目标域名 %s", host)
-	}
-	for _, item := range addrs {
-		addr, ok := netip.AddrFromSlice(item.IP)
-		if !ok || !publicnet.Allowed(addr.Unmap()) {
-			return publicnet.ErrPrivate
+	// Do not give up on the host's system resolver alone. VPS hosts commonly
+	// have a missing or broken /etc/resolv.conf while mihomo/sing-box (and the
+	// public DNS/DoH fallbacks below) can resolve the node domain just fine.
+	resolveCtx, cancel := context.WithTimeout(ctx, externalHostResolveTimeout)
+	defer cancel()
+	if _, err := lookupExternalHostPublicAddresses(resolveCtx, host); err != nil {
+		if errors.Is(err, publicnet.ErrPrivate) {
+			return err
 		}
+		return fmt.Errorf("%w %s", errExternalHostUnresolved, host)
 	}
 	return nil
 }
@@ -591,6 +598,8 @@ type ExternalProxyTestResult struct {
 	Total       int                       `json:"total"`
 	Healthy     int                       `json:"healthy"`
 	Failed      int                       `json:"failed"`
+	DNSFailed   int                       `json:"dns_failed"`
+	TimedOut    int                       `json:"timed_out"`
 	ActiveLabel string                    `json:"active_label,omitempty"`
 	Details     []ExternalProxyTestDetail `json:"details,omitempty"`
 }
@@ -648,20 +657,35 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 		}
 		return &ExternalProxyTestResult{OK: false, Error: errorText}, nil
 	}
-	if len(candidates) == 1 {
-		if err := s.validateTestCandidate(ctx, candidates[0], input.AllowPrivate); err != nil {
-			return nil, err
-		}
-	}
 	host := strings.TrimSpace(input.DDNSSourceDomain)
 	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
 		host = "www.cloudflare.com"
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, externalProxyTestTimeout)
+	// Keep the existing explicit rejection for a single private/invalid
+	// candidate, but never stop because a node hostname cannot be resolved:
+	// that node must be measured and counted in the aggregate result.
+	if len(candidates) == 1 {
+		if err := s.validateTestCandidate(ctx, candidates[0], input.AllowPrivate); err != nil &&
+			!errors.Is(err, errExternalHostUnresolved) {
+			return nil, err
+		}
+	}
+	// A subscription pool can contain many nodes. Measure every candidate
+	// instead of letting one slow/DNS-broken node consume the whole test budget:
+	// allow one per-probe timeout per worker batch, capped below the HTTP write
+	// timeout so the aggregated result can still reach the browser.
+	poolWait := time.Duration((len(candidates)+externalProxyTestWorkers-1)/externalProxyTestWorkers) * externalProxyTestTimeout
+	if poolWait > externalProxyTestMaxPoolWait {
+		poolWait = externalProxyTestMaxPoolWait
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, poolWait)
 	defer cancel()
 	outcomes := make([]proxyProbeOutcome, len(candidates))
-	const workers = 4
-	sem := make(chan struct{}, workers)
+	sem := make(chan struct{}, externalProxyTestWorkers)
+	probe := externalProxyTestProbe
+	if probe == nil {
+		probe = (*ExternalNodes).probeProxyCandidate
+	}
 	var wg sync.WaitGroup
 	for i := range candidates {
 		i := i
@@ -669,15 +693,20 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 			outcomes[i] = proxyProbeOutcome{candidate: candidates[i], err: probeCtx.Err()}
 			continue
 		}
+		select {
+		case sem <- struct{}{}:
+		case <-probeCtx.Done():
+			outcomes[i] = proxyProbeOutcome{candidate: candidates[i], err: probeCtx.Err()}
+			continue
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
 			candidate := candidates[i]
 			child, childCancel := context.WithTimeout(probeCtx, externalProxyTestTimeout)
 			defer childCancel()
-			ip, latency, probeErr := s.probeProxyCandidate(child, candidate, input, dohURL, host)
+			ip, latency, probeErr := probe(s, child, candidate, input, dohURL, host)
 			if probeErr != nil {
 				probeErr = sanitizeProxyPoolError(probeErr, candidates)
 			}
@@ -699,6 +728,12 @@ func (s *ExternalNodes) TestProxy(ctx context.Context, input ExternalProxyTestIn
 			}
 		} else {
 			result.Failed++
+			switch {
+			case isExternalProxyTestDNSError(outcome.err):
+				result.DNSFailed++
+			case isExternalProxyTestTimeout(outcome.err):
+				result.TimedOut++
+			}
 			lastError = outcome.err.Error()
 		}
 	}
@@ -749,6 +784,49 @@ func (s *ExternalNodes) validateTestCandidate(ctx context.Context, candidate pro
 		return ensureExternalHostPublic(ctx, candidate.Input.Host, allowPrivate)
 	}
 	return ensureProxyAddressAllowed(ctx, candidate.URI, allowPrivate)
+}
+
+func isExternalProxyTestDNSError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errExternalHostUnresolved) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	text := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"无法解析目标域名", "no such host", "nodename nor servname provided",
+		"temporary failure in name resolution", "server misbehaving", "lookup ",
+	} {
+		if strings.Contains(text, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func isExternalProxyTestTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	text := strings.ToLower(err.Error())
+	for _, needle := range []string{"timeout", "timed out", "超时", "deadline exceeded"} {
+		if strings.Contains(text, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *ExternalNodes) probeProxyCandidate(ctx context.Context, candidate proxyPoolCandidate, input ExternalProxyTestInput, dohURL, host string) (string, int64, error) {
