@@ -41,12 +41,22 @@ type appearance struct {
 	CustomNotice     string             `json:"custom_notice"`
 	ThemeID          string             `json:"theme_id"`
 	// Nextin 一键登录配置不包含任何密钥，站点标识本就会写进 App 深链。
-	NextinLoginEnabled     bool   `json:"nextin_login_enabled"`
-	NextinSiteIdentifier   string `json:"nextin_site_identifier"`
-	NextinLoginTitle       string `json:"nextin_login_title"`
-	NextinLoginDescription string `json:"nextin_login_description"`
-	NextinLoginIconURL     string `json:"nextin_login_icon_url"`
-	NextinLoginDeepLink    string `json:"nextin_login_deep_link"`
+	NextinLoginEnabled       bool   `json:"nextin_login_enabled"`
+	NextinSiteIdentifier     string `json:"nextin_site_identifier"`
+	NextinLoginTitle         string `json:"nextin_login_title"`
+	NextinLoginDescription   string `json:"nextin_login_description"`
+	NextinLoginButton        string `json:"nextin_login_button"`
+	NextinLoginTitleZh       string `json:"nextin_login_title_zh"`
+	NextinLoginTitleVi       string `json:"nextin_login_title_vi"`
+	NextinLoginTitleEn       string `json:"nextin_login_title_en"`
+	NextinLoginDescriptionZh string `json:"nextin_login_description_zh"`
+	NextinLoginDescriptionVi string `json:"nextin_login_description_vi"`
+	NextinLoginDescriptionEn string `json:"nextin_login_description_en"`
+	NextinLoginButtonZh      string `json:"nextin_login_button_zh"`
+	NextinLoginButtonVi      string `json:"nextin_login_button_vi"`
+	NextinLoginButtonEn      string `json:"nextin_login_button_en"`
+	NextinLoginIconURL       string `json:"nextin_login_icon_url"`
+	NextinLoginDeepLink      string `json:"nextin_login_deep_link"`
 }
 
 func (h *Handler) config(*gin.Context) (any, error) { return PublicConfig(h.Settings.Get()), nil }
@@ -65,7 +75,12 @@ func PublicConfig(s *service.Settings) any {
 			CustomHTML: s.Appearance.CustomHTML, CustomNotice: s.Appearance.CustomNotice,
 			ThemeID: s.Appearance.ThemeID, NextinLoginEnabled: s.Appearance.NextinLoginEnabled,
 			NextinSiteIdentifier: s.Appearance.NextinSiteIdentifier, NextinLoginTitle: s.Appearance.NextinLoginTitle,
-			NextinLoginDescription: s.Appearance.NextinLoginDescription, NextinLoginIconURL: s.Appearance.NextinLoginIconURL,
+			NextinLoginDescription: s.Appearance.NextinLoginDescription, NextinLoginButton: s.Appearance.NextinLoginButton,
+			NextinLoginTitleZh: s.Appearance.NextinLoginTitleZh, NextinLoginTitleVi: s.Appearance.NextinLoginTitleVi,
+			NextinLoginTitleEn: s.Appearance.NextinLoginTitleEn, NextinLoginDescriptionZh: s.Appearance.NextinLoginDescriptionZh,
+			NextinLoginDescriptionVi: s.Appearance.NextinLoginDescriptionVi, NextinLoginDescriptionEn: s.Appearance.NextinLoginDescriptionEn,
+			NextinLoginButtonZh: s.Appearance.NextinLoginButtonZh, NextinLoginButtonVi: s.Appearance.NextinLoginButtonVi,
+			NextinLoginButtonEn: s.Appearance.NextinLoginButtonEn, NextinLoginIconURL: s.Appearance.NextinLoginIconURL,
 			NextinLoginDeepLink: s.Appearance.NextinLoginDeepLink,
 		},
 		ClientOnly: s.Client.ClientOnlyMode,

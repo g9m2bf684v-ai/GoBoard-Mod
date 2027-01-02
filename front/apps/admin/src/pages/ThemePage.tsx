@@ -22,6 +22,7 @@ import {
 import { settingsApi, type Settings, type SettingsGroup } from "../api/settings"
 import { useSiteSettings } from "../site-settings"
 import { AppearanceSettings } from "./settings/AppearanceSettings"
+import { LogoUploadField } from "./settings/LogoUploadField"
 import { Section, SettingsForm, type GroupProps } from "./settings/SettingsForm"
 
 // Theme configuration is a lightweight page for the React frontend: site name /
@@ -64,9 +65,10 @@ function ThemeForms({
       if (group === "site" || group === "appearance") reload()
     },
   })
+  const siteTab = tab("site")
   return (
     <div className="grid max-w-3xl gap-6">
-      <SettingsForm {...tab("site")}>
+      <SettingsForm {...siteTab}>
         {(fields) => (
           <Section title={t("站点品牌")}>
             <InputField
@@ -75,11 +77,10 @@ function ThemeForms({
               maxLength={64}
               required
             />
-            <InputField
-              label={t("站点图标网址")}
-              type="url"
-              placeholder="https://"
-              {...fields.value("logo_url")}
+            <LogoUploadField
+              siteName={settings.site.name}
+              value={settings.site.logo_url}
+              onSaved={(site) => siteTab.onSaved("site", site)}
             />
             <InputField
               fieldClassName="sm:col-span-2"

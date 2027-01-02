@@ -630,5 +630,11 @@
   "备份间隔应为 1 到 23 小时": "The backup interval must be from 1 to 23 hours.",
   "备份星期不正确": "Invalid backup weekday.",
   "请填写 Cron 表达式": "Enter a Cron expression.",
-  "Cron 表达式不正确": "Invalid Cron expression."
+  "Cron 表达式不正确": "Invalid Cron expression.",
+  "Nextin 卡片标题": "Nextin card title",
+  "Nextin 卡片描述": "Nextin card description",
+  "Nextin 按钮文字": "Nextin button label",
+  "请选择要上传的 Logo 文件": "Select a logo file to upload",
+  "Logo 不能超过 2 MB": "The logo must be 2 MB or smaller",
+  "仅支持 PNG、JPG、JPEG、WebP、ICO 图片": "Only PNG, JPG, JPEG, WebP and ICO images are supported"
 }

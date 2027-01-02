@@ -20,7 +20,7 @@ import (
 
 // unloggedBodies 中的接口整体不记录请求体：其中的密钥不一定能按键名识别，或者是与用户的对话。
 // 提现的备注可能含有收款账号，它保存在提现记录中。
-var unloggedBodies = []string{"/settings", "/payments", "/outbounds", "/external-nodes", "/legacy-themes", "/tickets", "/withdrawals"}
+var unloggedBodies = []string{"/settings", "/payments", "/outbounds", "/external-nodes", "/legacy-themes", "/tickets", "/withdrawals", "/upload"}
 
 // readOnlyRoutes 中的接口用 POST 提交，但不修改数据。
 var readOnlyRoutes = []string{"/users/summary"}

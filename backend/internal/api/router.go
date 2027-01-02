@@ -31,6 +31,7 @@ import (
 	"goboard/internal/risk"
 	"goboard/internal/service"
 	"goboard/internal/store"
+	"goboard/internal/upload"
 	v2nodesvc "goboard/internal/v2node"
 )
 
@@ -87,8 +88,9 @@ func (a *App) Run(ctx context.Context) {
 
 // Options 是兼容层的启动选项。原生 API 不依赖这些字段。
 type Options struct {
-	Compat   config.CompatConfig
-	Sessions compat.SessionStore
+	Compat    config.CompatConfig
+	Sessions  compat.SessionStore
+	UploadDir string
 }
 
 // New 保留原有调用方式（不启用任何兼容开关）。
@@ -111,6 +113,12 @@ func NewWithOptions(ctx context.Context, s *store.Store, jwtSecret []byte, trust
 	legacyThemes, err := legacytheme.New(themeDir)
 	if err != nil {
 		return nil, err
+	}
+	var uploads *upload.Store
+	if opts.UploadDir != "" {
+		if uploads, err = upload.New(opts.UploadDir); err != nil {
+			return nil, err
+		}
 	}
 	externalNodes := service.NewExternalNodes(s, settings)
 	if err := s.FillConfigTokens(ctx); err != nil {
@@ -232,6 +240,9 @@ func NewWithOptions(ctx context.Context, s *store.Store, jwtSecret []byte, trust
 		}
 		return "ok", nil
 	}).Gin)
+	if uploads != nil {
+		r.Match([]string{http.MethodGet, http.MethodHead}, "/uploads/*name", gin.WrapH(uploads))
+	}
 
 	(&user.Handler{
 		Accounts: accounts, Orders: orders, Payments: payments, Settings: settings, Stats: stats, Plans: subscriptions, Tracker: tracker,
@@ -246,6 +257,7 @@ func NewWithOptions(ctx context.Context, s *store.Store, jwtSecret []byte, trust
 		Backups: backups, System: system,
 		Commissions: commissions, Withdrawals: withdrawals, TelegramBot: bot, V2Node: v2node, Risk: riskSvc, Devices: devices, Guard: guardSvc,
 		SubSites: subSites, Webhooks: webhooks, LegacyThemes: legacyThemes, ExternalNodes: externalNodes,
+		Uploads: uploads,
 	}).Register(r.Group("/api/v1/admin"))
 	(&client.Handler{Subscriptions: subscriptions, Settings: settings, Devices: devices, Risk: riskSvc}).Register(r, opts.Compat.LegacySubscribe)
 	(&staff.Handler{

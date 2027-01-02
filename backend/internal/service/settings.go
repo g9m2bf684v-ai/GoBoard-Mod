@@ -33,6 +33,7 @@ import (
 	"goboard/internal/node"
 	"goboard/internal/store"
 	"goboard/internal/store/db"
+	"goboard/internal/upload"
 )
 
 // Settings 是全部系统设置，每个字段是一组，对应 setting 表的一行。
@@ -297,9 +298,20 @@ type AppearanceSettings struct {
 	NextinLoginEnabled bool `json:"nextin_login_enabled"`
 	// NextinSiteIdentifier 是 @NextinApp_bot 分配的站点标识，用于生成 App 深链。
 	NextinSiteIdentifier string `json:"nextin_site_identifier"`
-	// NextinLoginTitle 与 NextinLoginDescription 允许管理员调整卡片文案。
+	// NextinLoginTitle、NextinLoginDescription 与 NextinLoginButton 为空时由用户端按当前语言自动显示。
 	NextinLoginTitle       string `json:"nextin_login_title"`
 	NextinLoginDescription string `json:"nextin_login_description"`
+	NextinLoginButton      string `json:"nextin_login_button"`
+	// 以下是按语言覆盖的统一文案；为空时继续使用上面的统一文案或自动翻译。
+	NextinLoginTitleZh       string `json:"nextin_login_title_zh"`
+	NextinLoginTitleVi       string `json:"nextin_login_title_vi"`
+	NextinLoginTitleEn       string `json:"nextin_login_title_en"`
+	NextinLoginDescriptionZh string `json:"nextin_login_description_zh"`
+	NextinLoginDescriptionVi string `json:"nextin_login_description_vi"`
+	NextinLoginDescriptionEn string `json:"nextin_login_description_en"`
+	NextinLoginButtonZh      string `json:"nextin_login_button_zh"`
+	NextinLoginButtonVi      string `json:"nextin_login_button_vi"`
+	NextinLoginButtonEn      string `json:"nextin_login_button_en"`
 	// NextinLoginIconURL 为空时用户端使用内置的 Nextin 图标。
 	NextinLoginIconURL string `json:"nextin_login_icon_url"`
 	// NextinLoginDeepLink 是 App 深链模板，支持 {siteIdentifier}、{authData} 与 {apiDomain} 占位符。
@@ -310,10 +322,21 @@ const (
 	ThemeClassic   = "classic"
 	ThemeEZGoBoard = "ez-goboard"
 
-	defaultNextinLoginTitle       = "Nextin One-Click Login"
-	defaultNextinLoginDescription = "Sign in to Nextin from the web without re-entering your password."
-	defaultNextinLoginDeepLink    = "nextin://install-config?siteIdentifier={siteIdentifier}&authData={authData}"
+	defaultNextinLoginDeepLink = "nextin://install-config?siteIdentifier={siteIdentifier}&authData={authData}"
+
+	// 旧版本把英文文案写进了默认设置，加载时识别并清空，改由用户端 i18n 显示。
+	legacyNextinLoginTitle       = "Nextin One-Click Login"
+	legacyNextinLoginDescription = "Sign in to Nextin from the web without re-entering your password."
 )
+
+func (s *AppearanceSettings) clearLegacyNextinDefaults() {
+	if s.NextinLoginTitle == legacyNextinLoginTitle {
+		s.NextinLoginTitle = ""
+	}
+	if s.NextinLoginDescription == legacyNextinLoginDescription {
+		s.NextinLoginDescription = ""
+	}
+}
 
 // PluginSettings 是编译进程序的安全扩展配置。只支持受控的内置 Webhook，
 // 不加载运行时可执行代码，避免任意插件获得数据库与面板权限。
@@ -472,8 +495,7 @@ func defaultSettings() *Settings {
 		},
 		Appearance: AppearanceSettings{
 			ThemeColor: "#4F46E5", DefaultColorMode: "system", AllowCustomTheme: true, ExternalOrigins: []string{},
-			ThemeID: ThemeClassic, NextinLoginTitle: defaultNextinLoginTitle,
-			NextinLoginDescription: defaultNextinLoginDescription, NextinLoginDeepLink: defaultNextinLoginDeepLink,
+			ThemeID: ThemeClassic, NextinLoginDeepLink: defaultNextinLoginDeepLink,
 		},
 		Plugins:     PluginSettings{WebhookEvents: append([]string{}, webhookEvents...)},
 		LegacyTheme: LegacyThemeSettings{Configs: map[string]map[string]any{}},
@@ -679,7 +701,7 @@ func (s *SiteSettings) normalize() (err error) {
 		}
 	}
 	s.SubscribeURLs = orEmpty(s.SubscribeURLs)
-	if err := normalizeImageURL("站点图标", &s.LogoURL); err != nil {
+	if err := normalizeLogoURL("站点图标", &s.LogoURL); err != nil {
 		return err
 	}
 	if err := normalizeURL("服务条款", &s.TosURL); err != nil {
@@ -782,7 +804,7 @@ func (s *SafeSettings) CaptchaSiteKey() string {
 }
 
 // apiPaths 是后端接口和静态文件占用的第一段路径。
-var apiPaths = []string{"api", "node", "healthz", "assets", "admin", "staff"}
+var apiPaths = []string{"api", "node", "healthz", "uploads", "assets", "admin", "staff"}
 
 // userPages 是用户端页面的第一段路径，与 front/apps/user/src/App.tsx 的路由保持一致。
 var userPages = []string{"", "login", "logout", "register", "forgot-password", "mail-login", "servers", "account", "notices", "knowledge", "tickets", "plans", "orders", "invites", "gift-cards", "traffic", "devices"}
@@ -1101,16 +1123,33 @@ func (s *AppearanceSettings) normalize() error {
 		return httpx.Invalid("用户端主题不正确")
 	}
 	s.NextinLoginTitle = strings.TrimSpace(s.NextinLoginTitle)
-	if s.NextinLoginTitle == "" {
-		s.NextinLoginTitle = defaultNextinLoginTitle
-	}
 	s.NextinLoginDescription = strings.TrimSpace(s.NextinLoginDescription)
-	if s.NextinLoginDescription == "" {
-		s.NextinLoginDescription = defaultNextinLoginDescription
+	s.NextinLoginButton = strings.TrimSpace(s.NextinLoginButton)
+	s.clearLegacyNextinDefaults()
+	for _, localized := range []struct {
+		label httpx.Term
+		value *string
+		max   int
+	}{
+		{"Nextin 卡片标题", &s.NextinLoginTitleZh, 80},
+		{"Nextin 卡片标题", &s.NextinLoginTitleVi, 80},
+		{"Nextin 卡片标题", &s.NextinLoginTitleEn, 80},
+		{"Nextin 卡片描述", &s.NextinLoginDescriptionZh, 240},
+		{"Nextin 卡片描述", &s.NextinLoginDescriptionVi, 240},
+		{"Nextin 卡片描述", &s.NextinLoginDescriptionEn, 240},
+		{"Nextin 按钮文字", &s.NextinLoginButtonZh, 40},
+		{"Nextin 按钮文字", &s.NextinLoginButtonVi, 40},
+		{"Nextin 按钮文字", &s.NextinLoginButtonEn, 40},
+	} {
+		*localized.value = strings.TrimSpace(*localized.value)
+		if err := normalizeText(localized.label, localized.value, localized.max); err != nil {
+			return err
+		}
 	}
 	if err := firstError(
 		normalizeText("Nextin 卡片标题", &s.NextinLoginTitle, 80),
 		normalizeText("Nextin 卡片描述", &s.NextinLoginDescription, 240),
+		normalizeText("Nextin 按钮文字", &s.NextinLoginButton, 40),
 	); err != nil {
 		return err
 	}
@@ -1180,6 +1219,16 @@ func normalizeURL(label httpx.Term, s *string) error {
 		return httpx.Invalidf("%s应为 http 或 https 网址，且不能包含引号、括号、反斜杠和空格", label)
 	}
 	return nil
+}
+
+// normalizeLogoURL 允许管理员上传后保存到本站 /uploads/ 下的 Logo，也兼容外部 HTTPS 图片。
+func normalizeLogoURL(label httpx.Term, s *string) error {
+	s0 := strings.TrimSpace(*s)
+	*s = s0
+	if s0 == "" || upload.IsLogoURL(s0) {
+		return nil
+	}
+	return normalizeImageURL(label, s)
 }
 
 // normalizeImageURL 与 normalizeURL 相同，但要求 https：浏览器会拦截 https 页面中的 http 图片。
@@ -1281,6 +1330,7 @@ func loadSettings(rows []db.Setting, err error) (*Settings, error) {
 			}
 		}
 	}
+	settings.Appearance.clearLegacyNextinDefaults()
 	return settings, nil
 }
 

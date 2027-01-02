@@ -63,7 +63,7 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	first, rest, nested := strings.Cut(path, "/")
 	switch first {
-	case "api", "node", "healthz", s.Subscribe.Path:
+	case "api", "node", "healthz", "uploads", s.Subscribe.Path:
 		p.api.ServeHTTP(w, r)
 		return
 	}

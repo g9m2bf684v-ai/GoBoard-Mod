@@ -30,6 +30,18 @@ const (
 // 收完请求体才查询会话：否则可以先发送请求头，等会话注销或账号被封禁后再补完请求体，操作仍会执行。
 // 令牌的签名在读取之前校验，没有登录过的访客不能占用内存。
 func (h *Handler) Require(c *gin.Context) {
+	h.require(c, httpx.ReadBody)
+}
+
+// RequireWithLimit 与 Require 相同，但允许上传接口使用更大的请求体。
+// 仍然先校验令牌签名，再完整读取请求体，最后确认数据库中的会话。
+func (h *Handler) RequireWithLimit(limit int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h.require(c, func(c *gin.Context) error { return httpx.ReadBodyLimit(c, limit) })
+	}
+}
+
+func (h *Handler) require(c *gin.Context, readBody func(*gin.Context) error) {
 	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 	if !ok {
 		httpx.Abort(c, httpx.ErrUnauthorized)
@@ -40,7 +52,7 @@ func (h *Handler) Require(c *gin.Context) {
 		httpx.Abort(c, err)
 		return
 	}
-	if err := httpx.ReadBody(c); err != nil {
+	if err := readBody(c); err != nil {
 		httpx.Abort(c, err)
 		return
 	}

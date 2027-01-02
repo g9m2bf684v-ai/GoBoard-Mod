@@ -160,7 +160,12 @@ func Abort(c *gin.Context, err error) {
 
 // ReadBody 把请求体读入内存，之后的处理不再等待客户端。超过上限、超时或没有发完时返回 ErrBadRequest。
 func ReadBody(c *gin.Context) error {
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
+	return ReadBodyLimit(c, maxBodyBytes)
+}
+
+// ReadBodyLimit 与 ReadBody 相同，但允许指定上限。只用于明确需要更大请求体的上传接口。
+func ReadBodyLimit(c *gin.Context, limit int64) error {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	if err != nil {
 		return ErrBadRequest
 	}

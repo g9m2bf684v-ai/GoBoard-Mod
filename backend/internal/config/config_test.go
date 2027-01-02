@@ -237,3 +237,31 @@ func TestLoadCompatEnvWithoutConfigFile(t *testing.T) {
 		t.Fatalf("prefixes should be empty: %+v", cfg.Compat)
 	}
 }
+
+func TestLoadUploadDir(t *testing.T) {
+	t.Run("web dir parent", func(t *testing.T) {
+		writeTestConfig(t, "{}")
+		clearCompatEnv(t)
+		t.Setenv("GOBOARD_WEB_DIR", "/srv/goboard/web")
+		t.Setenv("GOBOARD_UPLOAD_DIR", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.UploadDir != "/srv/goboard/data/uploads" {
+			t.Fatalf("upload dir = %q", cfg.UploadDir)
+		}
+	})
+	t.Run("explicit env", func(t *testing.T) {
+		writeTestConfig(t, "{}")
+		clearCompatEnv(t)
+		t.Setenv("GOBOARD_UPLOAD_DIR", "/var/lib/goboard/uploads")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.UploadDir != "/var/lib/goboard/uploads" {
+			t.Fatalf("upload dir = %q", cfg.UploadDir)
+		}
+	})
+}

@@ -6,7 +6,7 @@ import {
 } from "@goboard/shared/components/fields"
 import { TagsField } from "@goboard/shared/components/tags-field"
 import { ThemePicker } from "@goboard/shared/components/theme-provider"
-import { t } from "@goboard/shared/lib/i18n"
+import { msg, t } from "@goboard/shared/lib/i18n"
 import { useState } from "react"
 
 import type { SiteSettings } from "../../api/settings"
@@ -141,12 +141,14 @@ export function AppearanceSettings({
                 "站点标识由 @NextinApp_bot 分配。图标留空时使用内置 Nextin 图标。"
               )}
             </p>
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              {t("标题、描述和按钮留空时，按用户当前语言自动显示；填写后作为所有语言的统一文案。")}
+            </p>
             <InputField
               fieldClassName="sm:col-span-2"
               label={t("Nextin 卡片标题")}
               {...fields.value("nextin_login_title")}
               maxLength={80}
-              placeholder="Nextin One-Click Login"
             />
             <TextareaField
               fieldClassName="sm:col-span-2"
@@ -154,7 +156,12 @@ export function AppearanceSettings({
               {...fields.value("nextin_login_description")}
               rows={2}
               maxLength={240}
-              placeholder="Sign in to Nextin from the web without re-entering your password."
+            />
+            <InputField
+              fieldClassName="sm:col-span-2"
+              label={t("Nextin 按钮文字")}
+              {...fields.value("nextin_login_button")}
+              maxLength={40}
             />
             <InputField
               fieldClassName="sm:col-span-2"
@@ -172,6 +179,41 @@ export function AppearanceSettings({
                 "支持 {siteIdentifier}、{authData}、{apiDomain} 占位符，启用时必须包含 {authData}。深链会暴露当前登录令牌，请只配置可信地址。"
               )}
             </p>
+          </Section>
+          <Section title={t("Nextin 文案按语言覆盖")}>
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              {t("留空时使用统一文案；统一文案也留空时按用户语言自动显示。")}
+            </p>
+            <div className="grid gap-4 sm:col-span-2 md:grid-cols-3">
+              {([
+                { code: "zh", label: msg("简体中文") },
+                { code: "vi", label: msg("越南语") },
+                { code: "en", label: msg("英语") },
+              ] as const).map(({ code, label }) => (
+                <div
+                  key={code}
+                  className="grid content-start gap-3 rounded-lg border bg-muted/30 p-3"
+                >
+                  <p className="text-sm font-medium">{t(label)}</p>
+                  <InputField
+                    label={t("标题")}
+                    {...fields.value(`nextin_login_title_${code}` as const)}
+                    maxLength={80}
+                  />
+                  <TextareaField
+                    label={t("描述")}
+                    {...fields.value(`nextin_login_description_${code}` as const)}
+                    rows={2}
+                    maxLength={240}
+                  />
+                  <InputField
+                    label={t("按钮文字")}
+                    {...fields.value(`nextin_login_button_${code}` as const)}
+                    maxLength={40}
+                  />
+                </div>
+              ))}
+            </div>
           </Section>
         </>
       )}

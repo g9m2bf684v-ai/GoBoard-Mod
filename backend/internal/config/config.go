@@ -67,6 +67,8 @@ type Config struct {
 	WebDir string
 	// ThemeDir 是旧 Vue 主题目录；为空时使用 WebDir/themes
 	ThemeDir string
+	// UploadDir 是管理员上传文件（如站点图标）的目录。
+	UploadDir string
 	// Compat 是旧面板兼容开关。来自 config.yaml 的 compat 段。
 	Compat CompatConfig
 	// Redis 只用于 compat.legacy_sessions 读取 v3board 会话。
@@ -82,6 +84,7 @@ func Load() (*Config, error) {
 		MySQLClient: cmp.Or(os.Getenv("GOBOARD_MYSQL"), "mysql"),
 		WebDir:      os.Getenv("GOBOARD_WEB_DIR"),
 		ThemeDir:    os.Getenv("GOBOARD_THEME_DIR"),
+		UploadDir:   os.Getenv("GOBOARD_UPLOAD_DIR"),
 		AMQPURL:     os.Getenv("GOBOARD_AMQP_URL"),
 		Compat:      CompatConfig{LegacySessionDB: 1},
 		Redis: RedisConfig{
@@ -114,6 +117,13 @@ func Load() (*Config, error) {
 	}
 	if c.ThemeDir == "" && c.WebDir != "" {
 		c.ThemeDir = filepath.Join(c.WebDir, "themes")
+	}
+	if c.UploadDir == "" {
+		if c.WebDir != "" {
+			c.UploadDir = filepath.Join(filepath.Dir(c.WebDir), "data", "uploads")
+		} else {
+			c.UploadDir = filepath.Join("data", "uploads")
+		}
 	}
 	if err := c.loadCompat(); err != nil {
 		return nil, err

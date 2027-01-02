@@ -10,6 +10,7 @@ node_modules/
 /front/packages/*/dist/
 /backend/bin/
 /web/
+/data/
 *.tsbuildinfo
 *.log
 

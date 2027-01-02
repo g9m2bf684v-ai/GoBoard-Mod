@@ -150,6 +150,16 @@ export interface AppearanceSettings {
   nextin_site_identifier: string
   nextin_login_title: string
   nextin_login_description: string
+  nextin_login_button: string
+  nextin_login_title_zh: string
+  nextin_login_title_vi: string
+  nextin_login_title_en: string
+  nextin_login_description_zh: string
+  nextin_login_description_vi: string
+  nextin_login_description_en: string
+  nextin_login_button_zh: string
+  nextin_login_button_vi: string
+  nextin_login_button_en: string
   nextin_login_icon_url: string
   nextin_login_deep_link: string
 }
@@ -289,6 +299,11 @@ export interface ServerInfo {
   server_time: string
 }
 
+export interface LogoUploadResult {
+  url: string
+  site: SiteSettings
+}
+
 export const settingsApi = {
   get: (signal: AbortSignal) =>
     client.get<Settings & ServerInfo>("/settings", signal),
@@ -298,4 +313,11 @@ export const settingsApi = {
     group: Group,
     settings: Partial<Settings[Group]>
   ) => client.put<Settings[Group]>(`/settings/${group}`, settings),
+
+  // 上传站点图标并立即写入 site.logo_url
+  uploadLogo: (file: File) => {
+    const form = new FormData()
+    form.append("file", file)
+    return client.postForm<LogoUploadResult>("/upload/logo", form)
+  },
 }

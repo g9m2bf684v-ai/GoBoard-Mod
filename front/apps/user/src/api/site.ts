@@ -34,6 +34,16 @@ export interface SiteConfig {
     nextin_site_identifier: string
     nextin_login_title: string
     nextin_login_description: string
+    nextin_login_button: string
+    nextin_login_title_zh: string
+    nextin_login_title_vi: string
+    nextin_login_title_en: string
+    nextin_login_description_zh: string
+    nextin_login_description_vi: string
+    nextin_login_description_en: string
+    nextin_login_button_zh: string
+    nextin_login_button_vi: string
+    nextin_login_button_en: string
     nextin_login_icon_url: string
     nextin_login_deep_link: string
   }

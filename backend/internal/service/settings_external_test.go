@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
 	"goboard/internal/guard"
+	storedb "goboard/internal/store/db"
 )
 
 func TestExternalSettingsNormalize(t *testing.T) {
@@ -152,8 +154,9 @@ func TestAppearanceThemeAndNextinNormalize(t *testing.T) {
 		NextinLoginEnabled:     true,
 		NextinSiteIdentifier:   "site_01",
 		NextinLoginDeepLink:    "nextin://install-config?siteIdentifier={siteIdentifier}&authData={authData}",
-		NextinLoginTitle:       "Nextin One-Click Login",
-		NextinLoginDescription: "Sign in to Nextin from the web without re-entering your password.",
+		NextinLoginTitle:       "Đăng nhập nhanh Nextin",
+		NextinLoginDescription: "Đăng nhập Nextin không cần nhập mật khẩu",
+		NextinLoginButton:      "Đăng nhập",
 	}
 	if err := valid.normalize(); err != nil {
 		t.Fatal(err)
@@ -166,15 +169,32 @@ func TestAppearanceThemeAndNextinNormalize(t *testing.T) {
 	if err := empty.normalize(); err != nil {
 		t.Fatal(err)
 	}
-	if empty.ThemeID != ThemeClassic || empty.NextinLoginTitle == "" || empty.NextinLoginDescription == "" || empty.NextinLoginDeepLink == "" {
+	if empty.ThemeID != ThemeClassic || empty.NextinLoginTitle != "" || empty.NextinLoginDescription != "" || empty.NextinLoginButton != "" || empty.NextinLoginDeepLink != defaultNextinLoginDeepLink {
 		t.Fatalf("defaults = %+v", empty)
 	}
-	spaces := AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", NextinLoginTitle: "  ", NextinLoginDescription: "  ", NextinLoginDeepLink: "  "}
+	spaces := AppearanceSettings{ThemeColor: "#4F46E5", DefaultColorMode: "system", NextinLoginTitle: "  ", NextinLoginDescription: "  ", NextinLoginButton: "  ", NextinLoginDeepLink: "  "}
 	if err := spaces.normalize(); err != nil {
 		t.Fatal(err)
 	}
-	if spaces.NextinLoginTitle != defaultNextinLoginTitle || spaces.NextinLoginDescription != defaultNextinLoginDescription || spaces.NextinLoginDeepLink != defaultNextinLoginDeepLink {
+	if spaces.NextinLoginTitle != "" || spaces.NextinLoginDescription != "" || spaces.NextinLoginButton != "" || spaces.NextinLoginDeepLink != defaultNextinLoginDeepLink {
 		t.Fatalf("whitespace defaults = %+v", spaces)
+	}
+	legacy := AppearanceSettings{
+		ThemeColor: "#4F46E5", DefaultColorMode: "system",
+		NextinLoginTitle: legacyNextinLoginTitle, NextinLoginDescription: legacyNextinLoginDescription,
+	}
+	if err := legacy.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.NextinLoginTitle != "" || legacy.NextinLoginDescription != "" {
+		t.Fatalf("legacy defaults not cleared: %+v", legacy)
+	}
+	loaded, err := loadSettings([]storedb.Setting{{Name: "appearance", Value: []byte(`{"nextin_login_title":"Nextin One-Click Login","nextin_login_description":"Sign in to Nextin from the web without re-entering your password."}`)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Appearance.NextinLoginTitle != "" || loaded.Appearance.NextinLoginDescription != "" {
+		t.Fatalf("legacy defaults not cleared on load: %+v", loaded.Appearance)
 	}
 
 	for _, bad := range []AppearanceSettings{
@@ -186,6 +206,28 @@ func TestAppearanceThemeAndNextinNormalize(t *testing.T) {
 	} {
 		if err := bad.normalize(); err == nil {
 			t.Errorf("invalid theme settings accepted: %+v", bad)
+		}
+	}
+}
+
+func TestSiteLogoUploadPathNormalize(t *testing.T) {
+	logo := "/uploads/logo_" + strings.Repeat("a", 64) + ".png"
+	valid := SiteSettings{Name: "GoBoard", Currency: "CNY", CurrencySymbol: "¥", LogoURL: logo}
+	if err := valid.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if valid.LogoURL != logo {
+		t.Fatalf("logo = %q", valid.LogoURL)
+	}
+	for _, bad := range []string{
+		"/uploads/logo_" + strings.Repeat("a", 64) + ".svg",
+		"/uploads/../logo_" + strings.Repeat("a", 64) + ".png",
+		"/uploads/logo_short.png",
+		"http://example.com/logo.png",
+	} {
+		settings := SiteSettings{Name: "GoBoard", Currency: "CNY", CurrencySymbol: "¥", LogoURL: bad}
+		if err := settings.normalize(); err == nil {
+			t.Errorf("invalid logo path accepted: %q", bad)
 		}
 	}
 }

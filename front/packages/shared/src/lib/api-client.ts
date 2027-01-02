@@ -54,6 +54,21 @@ export class ApiClient {
     return this.write<T>("POST", path, body)
   }
 
+  // multipart/form-data 上传。浏览器负责设置 boundary，不能手动设置 Content-Type。
+  async postForm<T>(path: string, form: FormData): Promise<T> {
+    const response = await this.fetch(path, { method: "POST", body: form })
+    const body = await this.parseBody(response)
+    if (
+      !response.ok ||
+      typeof body !== "object" ||
+      body === null ||
+      !("data" in body)
+    ) {
+      throw ApiError.fromBody(response.status, body)
+    }
+    return body.data as T
+  }
+
   put<T>(path: string, body: unknown): Promise<T> {
     return this.write<T>("PUT", path, body)
   }

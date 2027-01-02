@@ -6,6 +6,7 @@ import {
 import { TagsField } from "@goboard/shared/components/tags-field"
 import { t } from "@goboard/shared/lib/i18n"
 
+import { LogoUploadField } from "./LogoUploadField"
 import type { Plan } from "../../api/plans"
 import {
   NumberField,
@@ -34,12 +35,10 @@ export function SiteSettings({
               maxLength={64}
               required
             />
-            <InputField
-              label={t("站点图标网址")}
-              {...fields.value("logo_url")}
-              type="url"
-              maxLength={2048}
-              placeholder="https://"
+            <LogoUploadField
+              siteName={props.settings.name}
+              value={props.settings.logo_url}
+              onSaved={(site) => props.onSaved("site", site)}
             />
             <InputField
               label={t("站点描述")}

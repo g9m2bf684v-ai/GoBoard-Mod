@@ -561,13 +561,14 @@ set_env_value() {
 ensure_conf() {
     local key value pair
     [[ -e $CONF ]] || return 0
-    for pair in "GOBOARD_WEB_DIR=$BIN_DIR/web" "GOBOARD_BACKUP_DIR=$BACKUP_DEFAULT" "GOBOARD_MYSQLDUMP=mysqldump" "GOBOARD_MYSQL=mysql"; do
+    for pair in "GOBOARD_WEB_DIR=$BIN_DIR/web" "GOBOARD_UPLOAD_DIR=$BIN_DIR/data/uploads" "GOBOARD_BACKUP_DIR=$BACKUP_DEFAULT" "GOBOARD_MYSQLDUMP=mysqldump" "GOBOARD_MYSQL=mysql"; do
         key=${pair%%=*}; value=${pair#*=}
         if [[ -z $(env_value "$key") ]]; then
             set_env_value "$CONF" "$key" "'$value'"
         fi
     done
     install -d -o goboard -g goboard -m 700 "$(env_value GOBOARD_BACKUP_DIR)" 2>/dev/null || true
+    install -d -o goboard -g goboard -m 755 "$(env_value GOBOARD_UPLOAD_DIR)" 2>/dev/null || true
 }
 
 install_declared_user() {
@@ -1566,6 +1567,7 @@ write_fresh_conf() {
     set_env_value "$tmp/goboard.env" GOBOARD_AMQP_URL "'$AMQP_URL'"
     set_env_value "$tmp/goboard.env" GOBOARD_LISTEN "'127.0.0.1:${PORT:-8080}'"
     set_env_value "$tmp/goboard.env" GOBOARD_WEB_DIR "'$BIN_DIR/web'"
+    set_env_value "$tmp/goboard.env" GOBOARD_UPLOAD_DIR "'$BIN_DIR/data/uploads'"
     set_env_value "$tmp/goboard.env" GOBOARD_BACKUP_DIR "'$BACKUP_DEFAULT'"
     set_env_value "$tmp/goboard.env" GOBOARD_MYSQLDUMP "'mysqldump'"
     set_env_value "$tmp/goboard.env" GOBOARD_MYSQL "'mysql'"

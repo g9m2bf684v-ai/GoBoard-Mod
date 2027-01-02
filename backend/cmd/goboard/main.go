@@ -106,7 +106,7 @@ func run(args []string) error {
 		return err
 	}
 	defer s.DB.Close()
-	app, err := api.NewWithOptions(ctx, s, cfg.JWTSecret, cfg.TrustedProxies, cfg.ThemeDir, api.Options{Compat: cfg.Compat, Sessions: sessions})
+	app, err := api.NewWithOptions(ctx, s, cfg.JWTSecret, cfg.TrustedProxies, cfg.ThemeDir, api.Options{Compat: cfg.Compat, Sessions: sessions, UploadDir: cfg.UploadDir})
 	if err != nil {
 		return err
 	}

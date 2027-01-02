@@ -25,9 +25,21 @@ EZ-GoBoard 是 GoBoard 用户端内置的第二套 React/TS 主题。它保留�
 | `启用 Nextin 一键登录` | 打开后，EZ-GoBoard 首页顶部显示 Nextin 卡片。 |
 | `Nextin 站点标识` | `@NextinApp_bot` 分配的站点标识。启用时必填。 |
 | `Nextin 图标网址` | 可选；留空使用内置的 Nextin 图标。只接受 HTTPS。 |
-| `Nextin 卡片标题` | 卡片标题与按钮文字，默认 `Nextin One-Click Login`。 |
-| `Nextin 卡片描述` | 卡片说明，默认 `Sign in to Nextin from the web without re-entering your password.`。 |
+| `Nextin 卡片标题` | 所有语言的统一标题。留空时按用户语言自动显示。 |
+| `Nextin 卡片描述` | 所有语言的统一描述。留空时按用户语言自动显示。 |
+| `Nextin 按钮文字` | 所有语言的统一按钮文字。留空时按用户语言自动显示。 |
+| `Nextin 文案按语言覆盖` | 可选。分别填写简体中文、越南语、英语的标题、描述和按钮，优先级高于统一文案。 |
 | `Nextin 深链模板` | 跳转地址模板。启用时必须包含 `{authData}` 占位符。 |
+
+默认文案由用户端 i18n 提供：
+
+| 语言 | 标题 | 描述 | 按钮 |
+| --- | --- | --- | --- |
+| 简体中文 | `Nextin 一键登录` | `无需密码直接登录 Nextin` | `一键登录` |
+| Tiếng Việt | `Đăng nhập nhanh Nextin` | `Đăng nhập Nextin không cần nhập mật khẩu` | `Đăng nhập` |
+| English | `Nextin One-Click Login` | `Sign in without re-entering your password` | `Login` |
+
+优先级从高到低为：同语言覆盖字段 → 统一文案 → 用户端 i18n 默认值。旧版本默认保存的英文标题和描述会在加载设置时识别并忽略，管理员保存后即可从数据库中移除。
 
 默认深链模板为：
 
@@ -48,7 +60,21 @@ Nextin 卡片仅在以下条件同时满足时显示：启用开关打开、站�
 
 登录页的“记住我”只在浏览器中记住邮箱，方便下次预填；GoBoard 的登录令牌、会话时长和退出逻辑保持原样。
 
-## 3. 与现有站点配置同步
+## 3. 站点 Logo 上传
+
+管理端 `主题配置 → 站点品牌` 和 `系统配置 → 站点` 都提供 Logo 上传组件：
+
+- 显示当前 Logo，未设置时显示站点名称首字母。
+- `上传 Logo` 选择 `.png`、`.jpg`、`.jpeg`、`.webp`、`.ico` 文件，上传后立即写入 `site.logo_url`，无需再点外层表单保存。
+- `删除 Logo` 清空 `site.logo_url`，恢复默认图标。
+- 折叠的 `或输入 URL` 仍可填写外部 HTTPS 图片地址。
+- 错误会在组件内显示，前端会先检查扩展名和 2 MB 大小限制。
+
+上传接口为 `POST /api/v1/admin/upload/logo`，只接受管理员会话。服务端会同时检查扩展名、HTTP 嗅探出的 MIME、图片文件头和结构，拒绝 SVG、伪装格式和超过 2 MB 的文件。文件按内容哈希保存为 `logo_<sha256>.<ext>`，存放在 `GOBOARD_UPLOAD_DIR`（默认是 `GOBOARD_WEB_DIR` 上级目录的 `data/uploads`），通过公开的 `/uploads/` 路由以不可变缓存提供，并带有 `X-Content-Type-Options: nosniff`。
+
+安装脚本会设置并创建 `/usr/local/goboard/data/uploads`。手动部署时应确保该目录由运行 GoBoard 的用户持有并可写。上传目录不在数据库备份中，需要和网站文件一起备份。
+
+## 4. 与现有站点配置同步
 
 EZ-GoBoard 直接读取 GoBoard 的公开站点配置，不单独保存一份副本：
 
@@ -64,25 +90,29 @@ EZ-GoBoard 直接读取 GoBoard 的公开站点配置，不单独保存一份副
 
 浏览器首屏通过 `appearance.js` 读取内嵌站点配置，在绘制前写入 `data-ui-theme`，避免默认主题闪烁。
 
-## 4. 第三方登录
+## 5. 第三方登录
 
 认证页的第三方登录区域由站点配置中的 `login_providers` 能力列表驱动：数组为空时整个区域不显示；存在提供方时按 `id`、`label`、`url` 渲染对应入口。
 
 当前 GoBoard 后端没有启用第三方 OAuth/Telegram 网页登录接口，因此默认不会显示该区域，页面也不会伪造登录入口。后续接入提供方时，只需要让后端在公开配置中返回对应列表，不需要修改主题组件。
 
-## 5. 源码位置
+## 6. 源码位置
 
 - `front/apps/user/src/theme/ez/`：主题布局、认证页、首页、Nextin 卡片与样式。
+- `front/apps/user/src/theme/ez/nextin-copy.ts`：Nextin 文案的语言覆盖优先级。
 - `front/apps/user/src/theme.ts`：主题标识与当前主题判断。
 - `front/apps/admin/src/pages/settings/ThemeFamilyField.tsx`：管理端主题选择卡片。
 - `front/apps/admin/src/pages/settings/AppearanceSettings.tsx`：主题与 Nextin 配置表单。
+- `front/apps/admin/src/pages/settings/LogoUploadField.tsx`：管理端 Logo 上传组件。
 - `front/packages/shared/public/appearance.js`：首屏主题标记。
-- `backend/internal/service/settings.go`：主题和 Nextin 配置的默认值与校验。
+- `backend/internal/service/settings.go`：主题、Nextin 与 Logo 配置的默认值和校验。
 - `backend/internal/api/user/config.go`：向用户端公开主题与 Nextin 配置。
+- `backend/internal/upload/`：Logo 存储、格式校验和 `/uploads/` 静态服务。
+- `backend/internal/api/admin/upload_logo.go`：管理员 Logo 上传接口。
 - `front/packages/shared/public/images/nextin-icon.jpg`：内置 Nextin 图标。
 - `front/packages/shared/public/flags/`：语言切换使用的旗帜资源。
 
-## 6. 构建与检查
+## 7. 构建与检查
 
 ```bash
 cd front
@@ -96,8 +126,9 @@ pnpm --filter @goboard/admin build
 
 ```bash
 cd backend
-go test ./internal/service -run TestAppearanceThemeAndNextinNormalize
+go vet ./...
+go test -race -count=1 ./...
 go build ./cmd/goboard
 ```
 
-主题不需要数据库迁移。旧的 `appearance` 设置缺少新字段时会使用默认值：主题为 `classic`，Nextin 为关闭状态。
+Theme 不需要数据库迁移。旧的 `appearance` 设置缺少新字段时会使用默认值：主题为 `classic`，Nextin 为关闭状态。

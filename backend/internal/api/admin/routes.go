@@ -14,6 +14,7 @@ import (
 	"goboard/internal/risk"
 	"goboard/internal/service"
 	"goboard/internal/store"
+	"goboard/internal/upload"
 	"goboard/internal/v2node"
 )
 
@@ -53,6 +54,7 @@ type Handler struct {
 	Webhooks           *service.Webhooks
 	LegacyThemes       *legacytheme.Manager
 	ExternalNodes      *service.ExternalNodes
+	Uploads            *upload.Store
 
 	basePath string
 }
@@ -63,6 +65,9 @@ func (h *Handler) Register(r *gin.RouterGroup) {
 	r.Use(h.requireAdminHost)
 	s := &session.Handler{Audience: auth.AudienceAdmin, Accounts: h.Accounts}
 	r.POST("/auth/login", httpx.Handler(s.Login).Gin)
+
+	// 图片上传允许更大的请求体，且不把文件内容写入管理员操作日志。
+	r.POST("/upload/logo", s.RequireWithLimit(upload.MaxLogoRequestBytes), h.logWrites, h.uploadLogo)
 
 	private := r.Group("", s.Require, h.logWrites)
 	private.GET("/profile", httpx.Handler(s.Profile).Gin)

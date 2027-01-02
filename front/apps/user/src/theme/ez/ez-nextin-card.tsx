@@ -1,15 +1,13 @@
 import { Toast } from "@goboard/shared/components/toast"
-import { t } from "@goboard/shared/lib/i18n"
-import { ArrowUpRight, LoaderCircle } from "lucide-react"
+import { I18n, t } from "@goboard/shared/lib/i18n"
+import { LoaderCircle } from "lucide-react"
 import { useState } from "react"
 
 import { tokens } from "../../api/client"
 import { useSiteConfig } from "../../site-config"
+import { nextinCopy } from "./nextin-copy"
 
 const DEFAULT_ICON = "/images/nextin-icon.jpg"
-const DEFAULT_TITLE = "Nextin One-Click Login"
-const DEFAULT_DESCRIPTION =
-  "Sign in to Nextin from the web without re-entering your password."
 const DEFAULT_TEMPLATE =
   "nextin://install-config?siteIdentifier={siteIdentifier}&authData={authData}"
 
@@ -44,8 +42,10 @@ export function EzNextinCard() {
   }
 
   const nextin = appearance
-  const title = nextin.nextin_login_title || DEFAULT_TITLE
-  const description = nextin.nextin_login_description || DEFAULT_DESCRIPTION
+  const copy = nextinCopy(nextin, I18n.language)
+  const title = copy.title || t("Nextin 一键登录")
+  const description = copy.description || t("无需密码直接登录 Nextin")
+  const button = copy.button || t("一键登录")
   const icon =
     !failedIcon && nextin.nextin_login_icon_url
       ? nextin.nextin_login_icon_url
@@ -73,22 +73,21 @@ export function EzNextinCard() {
   return (
     <section className="ez-nextin" aria-labelledby="nextin-title">
       <span aria-hidden className="ez-nextin-accent" />
-      <div className="ez-nextin-head">
-        <span className="ez-nextin-icon">
-          <img
-            src={icon}
-            alt=""
-            onError={() => setFailedIcon(true)}
-            className="size-full rounded-[1.05rem] object-cover"
-          />
-        </span>
-        <div className="ez-nextin-copy">
-          <span className="ez-nextin-kicker">{t("极速入口")}</span>
-          <h2 id="nextin-title" className="ez-nextin-title">
-            {title}
-          </h2>
-          <p className="ez-nextin-desc">{description}</p>
-        </div>
+      <span className="ez-nextin-icon">
+        <img
+          src={icon}
+          alt=""
+          onError={() => setFailedIcon(true)}
+          className="size-full object-cover"
+        />
+      </span>
+      <div className="ez-nextin-copy">
+        <h2 id="nextin-title" className="ez-nextin-title" title={title}>
+          {title}
+        </h2>
+        <p className="ez-nextin-desc" title={description}>
+          {description}
+        </p>
       </div>
       <button
         type="button"
@@ -96,12 +95,10 @@ export function EzNextinCard() {
         onClick={openNextin}
         disabled={opening}
       >
-        {opening ? (
-          <LoaderCircle aria-hidden className="size-5 animate-spin" />
-        ) : (
-          <ArrowUpRight aria-hidden className="size-5" />
+        {opening && (
+          <LoaderCircle aria-hidden className="size-4 animate-spin" />
         )}
-        <span>{title}</span>
+        <span>{button}</span>
       </button>
     </section>
   )

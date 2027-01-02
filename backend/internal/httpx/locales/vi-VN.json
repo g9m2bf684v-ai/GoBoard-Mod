@@ -630,5 +630,11 @@
   "备份间隔应为 1 到 23 小时": "Khoảng cách sao lưu phải từ 1 đến 23 giờ.",
   "备份星期不正确": "Thứ trong tuần sao lưu không hợp lệ.",
   "请填写 Cron 表达式": "Vui lòng nhập biểu thức Cron.",
-  "Cron 表达式不正确": "Biểu thức Cron không hợp lệ."
+  "Cron 表达式不正确": "Biểu thức Cron không hợp lệ.",
+  "Nextin 卡片标题": "Tiêu đề thẻ Nextin",
+  "Nextin 卡片描述": "Mô tả thẻ Nextin",
+  "Nextin 按钮文字": "Chữ trên nút Nextin",
+  "请选择要上传的 Logo 文件": "Vui lòng chọn tệp Logo cần tải lên",
+  "Logo 不能超过 2 MB": "Logo không được vượt quá 2 MB",
+  "仅支持 PNG、JPG、JPEG、WebP、ICO 图片": "Chỉ hỗ trợ ảnh PNG, JPG, JPEG, WebP, ICO"
 }
