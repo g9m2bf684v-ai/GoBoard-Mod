@@ -252,6 +252,26 @@ func TestLoadUploadDir(t *testing.T) {
 			t.Fatalf("upload dir = %q", cfg.UploadDir)
 		}
 	})
+	t.Run("executable fallback", func(t *testing.T) {
+		writeTestConfig(t, "{}")
+		clearCompatEnv(t)
+		t.Setenv("GOBOARD_WEB_DIR", "")
+		t.Setenv("GOBOARD_UPLOAD_DIR", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		if want := filepath.Join(filepath.Dir(exe), "data", "uploads"); cfg.UploadDir != want {
+			t.Fatalf("upload dir = %q, want %q", cfg.UploadDir, want)
+		}
+	})
 	t.Run("explicit env", func(t *testing.T) {
 		writeTestConfig(t, "{}")
 		clearCompatEnv(t)
@@ -264,4 +284,24 @@ func TestLoadUploadDir(t *testing.T) {
 			t.Fatalf("upload dir = %q", cfg.UploadDir)
 		}
 	})
+}
+
+func TestDefaultUploadDir(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		webDir     string
+		executable string
+		want       string
+	}{
+		{"absolute web dir", "/srv/goboard/web", "/opt/goboard/goboard", "/srv/goboard/data/uploads"},
+		{"executable dir", "", "/usr/local/goboard/goboard", "/usr/local/goboard/data/uploads"},
+		{"relative web dir", "web", "/opt/goboard/goboard", "/opt/goboard/data/uploads"},
+		{"no stable path", "", "", "data/uploads"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := defaultUploadDir(test.webDir, test.executable); got != test.want {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
 }

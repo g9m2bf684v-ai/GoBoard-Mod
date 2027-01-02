@@ -3,7 +3,7 @@ package upload
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -51,7 +51,7 @@ var contentTypes = map[string]string{
 	"ico":  "image/x-icon",
 }
 
-// Store 使用固定目录保存上传文件。文件名由内容哈希生成，不包含用户输入。
+// Store 使用固定目录保存上传文件。文件名由随机字节生成，不包含用户输入。
 type Store struct {
 	dir string
 }
@@ -67,6 +67,17 @@ func New(dir string) (*Store, error) {
 		return nil, fmt.Errorf("解析上传目录失败：%w", err)
 	}
 	return &Store{dir: abs}, nil
+}
+
+// Dir 返回实际使用的绝对上传目录，用于启动诊断和错误日志。
+func (s *Store) Dir() string { return s.dir }
+
+// EnsureDir 创建上传目录。权限不足或路径不是目录时返回带有目录路径的错误。
+func (s *Store) EnsureDir() error {
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return fmt.Errorf("创建上传目录 %s 失败：%w", s.dir, err)
+	}
+	return nil
 }
 
 // SaveLogo 校验并保存图片，返回可直接用于设置项的 /uploads/ 路径。
@@ -93,10 +104,13 @@ func (s *Store) SaveLogo(filename string, r io.Reader) (string, error) {
 	if detected != format {
 		return "", ErrLogoInvalid
 	}
-	sum := sha256.Sum256(data)
-	name := "logo_" + hex.EncodeToString(sum[:]) + "." + format
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return "", fmt.Errorf("创建上传目录失败：%w", err)
+	var random [32]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", fmt.Errorf("生成上传文件名失败：%w", err)
+	}
+	name := "logo_" + hex.EncodeToString(random[:]) + "." + format
+	if err := s.EnsureDir(); err != nil {
+		return "", err
 	}
 	path := filepath.Join(s.dir, name)
 	file, err := os.CreateTemp(s.dir, ".logo-*")

@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 User=goboard
+WorkingDirectory=/usr/local/goboard
 EnvironmentFile=/etc/goboard/goboard.env
 ExecStart=/usr/local/goboard/goboard
 Restart=on-failure

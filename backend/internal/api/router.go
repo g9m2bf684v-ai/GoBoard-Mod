@@ -119,6 +119,11 @@ func NewWithOptions(ctx context.Context, s *store.Store, jwtSecret []byte, trust
 		if uploads, err = upload.New(opts.UploadDir); err != nil {
 			return nil, err
 		}
+		if err := uploads.EnsureDir(); err != nil {
+			slog.Warn("上传目录初始化失败，站点图标上传将不可用", "dir", uploads.Dir(), "err", err)
+		} else {
+			slog.Info("上传目录已就绪", "dir", uploads.Dir())
+		}
 	}
 	externalNodes := service.NewExternalNodes(s, settings)
 	if err := s.FillConfigTokens(ctx); err != nil {

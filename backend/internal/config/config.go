@@ -119,11 +119,8 @@ func Load() (*Config, error) {
 		c.ThemeDir = filepath.Join(c.WebDir, "themes")
 	}
 	if c.UploadDir == "" {
-		if c.WebDir != "" {
-			c.UploadDir = filepath.Join(filepath.Dir(c.WebDir), "data", "uploads")
-		} else {
-			c.UploadDir = filepath.Join("data", "uploads")
-		}
+		exe, _ := os.Executable()
+		c.UploadDir = defaultUploadDir(c.WebDir, exe)
 	}
 	if err := c.loadCompat(); err != nil {
 		return nil, err
@@ -135,6 +132,23 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// defaultUploadDir 在不使用 systemd 工作目录的情况下也给出稳定的上传目录。
+// 优先跟随绝对路径的 GOBOARD_WEB_DIR，否则使用可执行文件旁的 data/uploads。
+func defaultUploadDir(webDir, executable string) string {
+	if filepath.IsAbs(webDir) {
+		return filepath.Join(filepath.Dir(webDir), "data", "uploads")
+	}
+	if executable != "" {
+		if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+			executable = resolved
+		}
+		if filepath.IsAbs(executable) {
+			return filepath.Join(filepath.Dir(executable), "data", "uploads")
+		}
+	}
+	return filepath.Join("data", "uploads")
 }
 
 // configFile 是兼容配置的位置。旧安装没有该文件时按默认值（全部关闭）运行。

@@ -19,9 +19,13 @@ type logoUploadResponse struct {
 	Site service.SiteSettings `json:"site"`
 }
 
+// 上传目录不可写属于服务器故障，不把文件系统路径返回给客户端；详细原因只写日志。
+var errLogoStorage = httpx.New(http.StatusInternalServerError, "upload_storage", "无法保存上传文件，请检查服务器上传目录权限")
+
 // uploadLogo 保存管理员上传的站点图标，并立即更新 site.logo_url。
 func (h *Handler) uploadLogo(c *gin.Context) {
 	if h.Uploads == nil {
+		slog.ErrorContext(c.Request.Context(), "上传存储未初始化")
 		httpx.Abort(c, httpx.ErrBusy)
 		return
 	}
@@ -40,7 +44,7 @@ func (h *Handler) uploadLogo(c *gin.Context) {
 	defer file.Close()
 	url, err := h.Uploads.SaveLogo(header.Filename, file)
 	if err != nil {
-		writeUploadError(c, err)
+		h.writeUploadError(c, err)
 		return
 	}
 	old := h.Settings.Get().Site.LogoURL
@@ -66,13 +70,14 @@ func (h *Handler) uploadLogo(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": logoUploadResponse{URL: url, Site: h.Settings.Get().Site}})
 }
 
-func writeUploadError(c *gin.Context, err error) {
+func (h *Handler) writeUploadError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, upload.ErrLogoTooLarge):
 		httpx.Abort(c, httpx.Invalid("Logo 不能超过 2 MB"))
 	case errors.Is(err, upload.ErrLogoInvalid):
 		httpx.Abort(c, httpx.Invalid("仅支持 PNG、JPG、JPEG、WebP、ICO 图片"))
 	default:
-		httpx.Abort(c, err)
+		slog.ErrorContext(c.Request.Context(), "保存上传 Logo 失败", "dir", h.Uploads.Dir(), "err", err)
+		httpx.Abort(c, errLogoStorage)
 	}
 }

@@ -568,11 +568,33 @@ ensure_conf() {
         fi
     done
     install -d -o goboard -g goboard -m 700 "$(env_value GOBOARD_BACKUP_DIR)" 2>/dev/null || true
-    install -d -o goboard -g goboard -m 755 "$(env_value GOBOARD_UPLOAD_DIR)" 2>/dev/null || true
+    local upload_dir
+    upload_dir=$(env_value GOBOARD_UPLOAD_DIR)
+    if [[ -n $upload_dir ]] && ! install -d -o goboard -g goboard -m 755 "$upload_dir"; then
+        echo "警告：无法创建上传目录 $upload_dir，请检查权限或 GOBOARD_UPLOAD_DIR" >&2
+    fi
+    if [[ -n $upload_dir && -d $upload_dir ]]; then
+        if ! chown goboard:goboard "$upload_dir" || ! chmod 755 "$upload_dir"; then
+            echo "警告：无法修正上传目录所有者或权限：$upload_dir，请手动执行 chown goboard:goboard 和 chmod 755" >&2
+        fi
+    fi
 }
 
 install_declared_user() {
     id goboard >/dev/null 2>&1 || useradd --system --shell /usr/sbin/nologin --home-dir /usr/local/goboard goboard
+}
+
+# 旧版本的 unit 没有 WorkingDirectory；相对路径在 systemd 下会落到根目录。
+ensure_unit_working_directory() {
+    local tmpf
+    [[ -f $UNIT ]] || return 0
+    if grep -q '^[[:space:]]*WorkingDirectory=' "$UNIT"; then
+        return 0
+    fi
+    tmpf=$(mktemp)
+    awk '1; !added && /^\[Service\]$/ { print "WorkingDirectory=/usr/local/goboard"; added = 1 }' "$UNIT" >"$tmpf"
+    cat "$tmpf" >"$UNIT"
+    rm -f "$tmpf"
 }
 
 # Replace only the released files; the directory also holds backups and rollback points.
@@ -586,6 +608,7 @@ install_files() {
         mv "$file" "$BIN_DIR/"
     done
     chmod 755 "$BIN_DIR/goboard"
+    ensure_unit_working_directory
     [[ -e $UNIT ]] || install -m 644 "$BIN_DIR/goboard.service" "$UNIT"
     systemctl daemon-reload
 }

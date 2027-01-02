@@ -70,9 +70,17 @@ Nextin 卡片仅在以下条件同时满足时显示：启用开关打开、站�
 - 折叠的 `或输入 URL` 仍可填写外部 HTTPS 图片地址。
 - 错误会在组件内显示，前端会先检查扩展名和 2 MB 大小限制。
 
-上传接口为 `POST /api/v1/admin/upload/logo`，只接受管理员会话。服务端会同时检查扩展名、HTTP 嗅探出的 MIME、图片文件头和结构，拒绝 SVG、伪装格式和超过 2 MB 的文件。文件按内容哈希保存为 `logo_<sha256>.<ext>`，存放在 `GOBOARD_UPLOAD_DIR`（默认是 `GOBOARD_WEB_DIR` 上级目录的 `data/uploads`），通过公开的 `/uploads/` 路由以不可变缓存提供，并带有 `X-Content-Type-Options: nosniff`。
+上传接口为 `POST /api/v1/admin/upload/logo`，只接受管理员会话。服务端会同时检查扩展名、HTTP 嗅探出的 MIME、图片文件头和结构，拒绝 SVG、伪装格式和超过 2 MB 的文件。文件由服务器随机命名并规范扩展名为 `logo_<random>.<ext>`，存放在 `GOBOARD_UPLOAD_DIR`（未设置时优先使用绝对路径 `GOBOARD_WEB_DIR` 上级目录的 `data/uploads`，否则使用可执行文件旁的 `data/uploads`），通过公开的 `/uploads/` 路由以不可变缓存提供，并带有 `X-Content-Type-Options: nosniff`。
 
-安装脚本会设置并创建 `/usr/local/goboard/data/uploads`。手动部署时应确保该目录由运行 GoBoard 的用户持有并可写。上传目录不在数据库备份中，需要和网站文件一起备份。
+安装脚本会设置并创建 `/usr/local/goboard/data/uploads`；更新旧安装时会补上 `GOBOARD_UPLOAD_DIR` 和 systemd 的 `WorkingDirectory=/usr/local/goboard`。未配置 `GOBOARD_UPLOAD_DIR` 且未配置绝对路径的 `GOBOARD_WEB_DIR` 时，程序会使用可执行文件所在目录下的 `data/uploads`，不再依赖进程当前目录。手动部署时应确保该目录由运行 GoBoard 的用户持有并可写，例如：
+
+```bash
+sudo install -d -o goboard -g goboard -m 755 /usr/local/goboard/data/uploads
+sudo chown goboard:goboard /usr/local/goboard/data/uploads
+sudo chmod 755 /usr/local/goboard/data/uploads
+```
+
+上传目录不可写时，接口会返回服务器错误的安全提示，详细路径和原因写入 GoBoard 日志（例如 `journalctl -u goboard -n 100`），不会返回给浏览器。上传目录不在数据库备份中，需要和网站文件一起备份。
 
 ## 4. 与现有站点配置同步
 

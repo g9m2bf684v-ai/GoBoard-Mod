@@ -92,6 +92,32 @@ func TestSaveLogoFormats(t *testing.T) {
 	}
 }
 
+func TestSaveLogoCreatesMissingDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data", "uploads")
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("directory should not exist yet: %v", err)
+	}
+	store, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, err := store.SaveLogo("logo.png", bytes.NewReader(PNGBytes(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.IsDir() || info.Mode().Perm()&0o700 != 0o700 {
+		t.Fatalf("upload dir mode = %v", info.Mode())
+	}
+	name, _ := LogoName(url)
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSaveLogoRejectsInvalidAndLarge(t *testing.T) {
 	store, err := New(t.TempDir())
 	if err != nil {
@@ -117,6 +143,30 @@ func TestSaveLogoRejectsInvalidAndLarge(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, test.want)
 			}
 		})
+	}
+}
+
+func TestSaveLogoUsesFreshRandomName(t *testing.T) {
+	store, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := PNGBytes(t)
+	first, err := store.SaveLogo("logo.png", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.SaveLogo("logo.png", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatalf("same content got the same filename: %q", first)
+	}
+	for _, url := range []string{first, second} {
+		if !IsLogoURL(url) {
+			t.Fatalf("invalid logo URL: %q", url)
+		}
 	}
 }
 
